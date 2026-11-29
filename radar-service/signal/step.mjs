@@ -14,6 +14,7 @@ import { evaluateMomentum5m, momentumMessage, momentumMode, allocateLongSlots, M
 import { ema as emaSeries } from '../opportunity/indicators.mjs';
 import { evaluateSignal, M15, SIG } from './evaluate.mjs';
 import { btcContext, btcContextLines } from './btc-context.mjs';
+import { briefingSymbols } from './top5-briefing.mjs';
 import { btcGate, btcGateMode, btcGateLines } from './btc-gate.mjs';
 import { collectBtcDerivatives } from './btc-derivatives.mjs';
 import { escHtml } from '../format.mjs';
@@ -89,7 +90,7 @@ export async function scanSignalMarket({ fetcher = fetch, now, sg = {} } = {}) {
     calls: 2, groups: Object.fromEntries(Object.entries(picked.groups).map(([k, v]) => [k, v.length])) };
 }
 const validWatchSymbol = sym => typeof sym === 'string' && /^[A-Z0-9]+USDT$/.test(sym);
-export function watchlist(state, sg, now, paper = null, limit = SIGNAL_WATCH_LIMIT, prioritizeEma = false) {
+export function watchlist(state, sg, now, paper = null, limit = SIGNAL_WATCH_LIMIT, prioritizeEma = false, env = process.env) {
   const max = Number.isInteger(limit) && limit >= 1 ? limit : SIGNAL_WATCH_LIMIT;
   const watch = [], seen = new Set();
   const add = (sym, pinned = false) => {
@@ -116,6 +117,7 @@ export function watchlist(state, sg, now, paper = null, limit = SIGNAL_WATCH_LIM
   opp.filter(([, c]) => c.stage >= 2)
     .sort((a, b) => b[1].stage - a[1].stage || b[1].lastBarT - a[1].lastBarT || a[0].localeCompare(b[0]))
     .forEach(([sym]) => add(sym));
+  for (const sym of briefingSymbols(state, now, env)) add(sym);
   opp.filter(([, c]) => c.stage === 1 && recent(c.lastBarT, 2 * H1))
     .sort((a, b) => b[1].lastBarT - a[1].lastBarT || a[0].localeCompare(b[0]))
     .forEach(([sym]) => add(sym));
@@ -139,8 +141,8 @@ export function watchlist(state, sg, now, paper = null, limit = SIGNAL_WATCH_LIM
 
 // 활성/모의 포지션과 2단계 이상 관찰을 매 슬롯 우선 검증한다.
 // 나머지는 80개 후보 중 마지막 정밀 분석이 가장 오래된 순서로 순환한다.
-export function expandedWatchlist(state, sg, now, paper = null, marketPool = null, limit = SIGNAL_WATCH_LIMIT, prioritizeEma = false) {
-  const legacy = watchlist(state, sg, now, paper, limit, prioritizeEma);
+export function expandedWatchlist(state, sg, now, paper = null, marketPool = null, limit = SIGNAL_WATCH_LIMIT, prioritizeEma = false, env = process.env) {
+  const legacy = watchlist(state, sg, now, paper, limit, prioritizeEma, env);
   if (!Array.isArray(marketPool) || !marketPool.length) return legacy;
   const watch = [], seen = new Set(), add = sym => {
     if (!validWatchSymbol(sym) || seen.has(sym) || watch.length >= limit) return;
@@ -162,6 +164,7 @@ export function expandedWatchlist(state, sg, now, paper = null, marketPool = nul
     const c = state.opportunity?.coins?.[sym];
     if (c?.stage >= 2 && c.dir && Number.isFinite(c.lastBarT) && c.lastBarT <= now && now - c.lastBarT <= 6 * H1) add(sym);
   }
+  for (const sym of briefingSymbols(state, now, env)) add(sym);
   if (prioritizeEma) for (const sym of EMA_PRIORITY) add(sym);
   const fastTarget = Math.min(limit, Math.max(12, watch.length));
   for (const sym of legacy) { if (watch.length >= fastTarget) break; add(sym); }
@@ -202,7 +205,7 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
     catch (error) { marketError = String(error.message).slice(0, 100); }
   }
   if (expired('afterMarket')) return { mode, timedOut: true };
-  const watch = scanAll ? null : expandedWatchlist(state, sg, now, paper, market?.symbols, SIGNAL_WATCH_LIMIT, emaEnabled);
+  const watch = scanAll ? null : expandedWatchlist(state, sg, now, paper, market?.symbols, SIGNAL_WATCH_LIMIT, emaEnabled, env);
   if (!scanAll && !watch.length) return { mode, skipped: 'no-watchlist' };
 
   const base = { mode, watching: watch?.length ?? 0, analyzed: 0, candidates: 0, observing: 0, invalidated: 0, pending: 0, excluded: 0,
