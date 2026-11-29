@@ -15,6 +15,7 @@ import { ema as emaSeries } from '../opportunity/indicators.mjs';
 import { evaluateSignal, M15, SIG } from './evaluate.mjs';
 import { btcContext, btcContextLines } from './btc-context.mjs';
 import { btcGate, btcGateMode, btcGateLines } from './btc-gate.mjs';
+import { regime, researchCandidate, dayStats, kstDay } from './daily-opportunity.mjs';
 import { collectBtcDerivatives } from './btc-derivatives.mjs';
 import { escHtml } from '../format.mjs';
 import { watchDecorate } from '../watch-button.mjs';
@@ -398,6 +399,18 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
   const gateMode = btcGateMode(env), btcHour = hourData.coins?.['BTC-USDT-SWAP'];
   const btc1h = hourData.btc1h ?? (btcHour?.status === 'fresh' ? btcHour.c1h : null);
   const btcFor = i => btcContext({btc4h:hourData.btc4h,btc1h,coin1h:rows.find(r=>r.symbol===i.symbol)?.c1h,dir:i.event.ev.dir,at:i.event.ev.triggerCloseT});
+  // Read-only experiments on already-collected candles; no additional requests or delivery routing.
+  const contextRegime = regime(btc1h, hourData.btc4h, now);
+  const research = { regime: contextRegime, checked: 0, results: [], rejected: {} };
+  for (const r of rows) {
+    const c = m15.coins[r.instId];
+    if (c?.status !== 'fresh' || !r.c1h || !r.c4h) continue;
+    research.checked++;
+    const x = researchCandidate({ btcRegime: contextRegime, coinRegime: regime(r.c1h,r.c4h,now), c15:c.c15, at:now });
+    if (x.status === 'OBSERVE') research.results.push({ symbol:r.symbol,...x });
+    else research.rejected[x.reason] = (research.rejected[x.reason] ?? 0) + 1;
+  }
+  base.regimeResearch = research;
   const gates = new Map();
   if(gateMode !== 'off' && cand.length){
     let b15=m15.coins?.['BTC-USDT-SWAP']?.status==='fresh'?m15.coins['BTC-USDT-SWAP'].c15:null,b5=null,derivatives=null;
@@ -477,6 +490,7 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
   }
 
   attach();
+  const opportunityDay = dayStats(sg, now);
   if (accMode === 'on') sg.accumulation = { ...(sg.accumulation ?? {}), breakouts: accBreakouts, autoInterest: autoInterest.records };
   // 성공적으로 분석한 후보만 최종 시각을 기록한다. 실패/미분석 종목은 다음 슬롯에서 다시 앞선다.
   if (market?.symbols?.length && base.analyzed > 0) {
@@ -597,7 +611,7 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
         return; // separate live alert only: no trade journal, EMA state, RICH300 feed or auto-order
       }
       (i.channel === 'ema' ? sg.emaCoins : sg.coins)[i.symbol] = i.committed;
-      if (i.event.type === 'candidate') dy.candidates += 1; else dy.invalidated += 1;
+      if (i.event.type === 'candidate') { dy.candidates += 1; if (assumed) opportunityDay.assumed += 1; else opportunityDay.confirmed += 1; } else dy.invalidated += 1;
       if (feedEnabled(env)) {                                                                    // RICH300 피드: Telegram 전달이 *확인된* 알림만. 두 번 시도해도 확정되지 않아 '전달된 것으로 간주'한 경우(assumed)는 자동 추적 대상에서 제외한다.
         if (assumed) base.feedExcluded = (base.feedExcluded ?? 0) + 1;
         else { try { feedPush(sg, i.event.type === 'candidate' ? feedEntryOf(i.symbol, i.event.ev, { now }) : feedInvalidatedOf(i.symbol, i.event, { now }), now); } catch { /* 피드 기록 실패가 알림 경로에 번지지 않는다 */ } }
@@ -614,7 +628,7 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
   for (const k of Object.keys(sg.daily)) if (!Array.from({ length: 14 }, (_, d) => dayKey(now - d * 86400000)).includes(k)) delete sg.daily[k];
   sg.health = { at: now, analyzed: base.analyzed, candidates: base.candidates, calls: base.calls };
   await safeSave();
-  const summary = { ...base, sentMessages: sent, sendError: sendFail ? String(sendFail.message).slice(0, 80) : null, saveError, dailySent: dy.candidates };
+  const summary = { ...base, sentMessages: sent, sendError: sendFail ? String(sendFail.message).slice(0, 80) : null, saveError, dailySent: dy.candidates, opportunityKst: { date: kstDay(now), ...opportunityDay } };
   log(JSON.stringify({ signal: summary }));
   return summary;
 }
