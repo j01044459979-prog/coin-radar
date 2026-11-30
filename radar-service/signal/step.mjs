@@ -543,7 +543,7 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
         const png = await Promise.race([renderChart(x.i.symbol, x.i.event.ev, barsMap[x.i.symbol], x.m.scale ? { plan: x.m.scale.plan, ...(x.m.scale.reference ? {reference:x.m.scale.reference}: {}) } : {}), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('chart timeout')), CHART_TIMEOUT_MS); })]);
         const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc });
         const gateCaption = x.gate ? baseCaption+'\n'+(gateMode==='preview'?'BTC 필터 실험 · 추천 제한 미적용':'BTC 필터 통과')+'\n'+btcGateLines(x.gate).join('\n') : baseCaption;
-        const caption = scaleCaption(gateCaption, x.m, x.m.r9 ? x.m.r9.plain.length : 0);
+        const caption = x.m.scale?.reference ? [baseCaption.split('\n').slice(0,3).join('\n'), x.gate ? `BTC 환경 ${x.gate.score}/100 · ${gateMode==='preview'?'실험':'필터 통과'}` : '', x.m.scale.compact, '※ 가격 참고 · 비용 제외'].filter(Boolean).join('\n') : scaleCaption(gateCaption, x.m, x.m.r9 ? x.m.r9.plain.length : 0);
         const mergedCaption = caption===null || [...caption].length>1000 ? null : r9Caption(caption, x.m);
         if (mergedCaption === null) { x.m.chartError = 'RICH300 button caption too long; text fallback'; x.m.photo = undefined; }
         else x.m.photo = { png, caption: mergedCaption };
