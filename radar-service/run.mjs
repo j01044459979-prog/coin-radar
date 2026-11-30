@@ -11,7 +11,7 @@ import { runAfterCycle } from './opportunity/integrate.mjs';
 import { runSignalAfterCycle } from './signal/integrate.mjs';   // 실시간 신호(feature flag RADAR_SIGNAL, default off)
 import { sendBriefing } from './signal/top5-briefing.mjs';
 import { createDigest } from './signal/digest.mjs';               // 관찰 알림 1시간 통합(RADAR_WATCH_DIGEST, 기본 on)
-import { quietMode, mutedSender } from './quiet.mjs';          // P1: RADAR_TELEGRAM_QUIET(기본 off)
+import { quietMode, mutedSender, focusAlerts } from './quiet.mjs';          // P1: RADAR_TELEGRAM_QUIET(기본 off)
 
 // 모드: --preview(수집·출력만) | --once(1회 실행, GitHub Actions용) | --telegram-test(연결 확인 메시지 1건) | 기본(상시 루프)
 const args = new Set(process.argv.slice(2));
@@ -38,7 +38,7 @@ const collect = process.env.RADAR_SOURCE === 'binance' ? createCollector() : cre
 const news = (st, now) => refreshNews(st, now);
 const tokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
 // Opportunity radar runs after the regular cycle and never throws; it is a no-op unless RADAR_OPPORTUNITY=preview|on.
-const quiet = quietMode(process.env), muted = mutedSender();   // 조용한 모드: OPPORTUNITY 는 분석·상태 갱신을 그대로 하고 Telegram 전송만 무음 처리한다
+const focus = focusAlerts(process.env), quiet = focus || quietMode(process.env), muted = mutedSender();   // 조용한 모드: OPPORTUNITY 는 분석·상태 갱신을 그대로 하고 Telegram 전송만 무음 처리한다
 const opportunity = options => runAfterCycle({ state, save, env: process.env, ...options, ...(quiet ? { send: muted.send } : {}) }).catch(() => null);
 // Signal (15m trigger) runs after the opportunity radar and never throws; it is a no-op unless RADAR_SIGNAL=preview|on.
 const signal = options => runSignalAfterCycle({ state, save, env: process.env, ...options }).catch(() => null);
@@ -116,11 +116,13 @@ if (args.has('--gate')) {
   const sendPhotoRaw = telegramPhotoSender(process.env.TELEGRAM_BOT_TOKEN, process.env.TELEGRAM_CHAT_ID);
   // 🟡 관심종목 관찰 알림만 모아 매 시 1회 통합 전송한다(RADAR_WATCH_DIGEST, 기본 on). 🟢/🔴 진입 검토·🚨 포지션 관리·정기 보고(cycle)는 즉시 그대로 간다.
   const digest = createDigest(state, process.env), send = digest.wrapSend(sendRaw), sendPhoto = digest.wrapPhoto(sendPhotoRaw);
+  // Discard pending observation-only digests on focus-mode entry, so they cannot leak later.
+  if (focus && Object.keys(digest.state.items).length) { digest.state.items = {}; await save(state); }
   const render = renderChart;
   let snapshot = null;
   const collectForCycle = async (...args) => { snapshot = null; const result = await collect(...args); snapshot = { ...result, at: Date.now() }; return result; };
   const top5 = async () => {
-    try { const r = await sendBriefing({ state, snapshot, now: Date.now(), send: sendRaw, save, env: process.env, quiet }); if (!r.skipped || r.skipped !== 'off-or-not-due') console.log('TOP5 ' + JSON.stringify(r)); }
+    try { const r = await sendBriefing({ state, snapshot, now: Date.now(), send: sendRaw, save, env: process.env, quiet: quiet && !focus, silent: focus }); if (!r.skipped || r.skipped !== 'off-or-not-due') console.log('TOP5 ' + JSON.stringify(r)); }
     catch { console.log('TOP5 isolated error'); }
   };
   if (args.has('--once')) {
@@ -131,7 +133,7 @@ if (args.has('--gate')) {
     console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet })));
     await opportunity({ send });
     await signal({ send, sendPhoto });                                      // A급 신호·무효화는 항상 그대로 전송
-    { const d = await digest.flush(sendRaw, Date.now()); console.log('DIGEST ' + JSON.stringify({ on: digest.on, ...d, pending: Object.keys(digest.state.items).length })); }
+    if (!focus) { const d = await digest.flush(sendRaw, Date.now()); console.log('DIGEST ' + JSON.stringify({ on: digest.on, ...d, pending: Object.keys(digest.state.items).length })); }
     if (digest.dirty) { await save(state); digest.clean(); }
     await top5();
     if (quiet) console.log('QUIET ' + JSON.stringify({ mode: 'on', mutedOpportunityMessages: muted.stat.count, reportMuted: state.reportMuted ?? null }));
@@ -142,7 +144,7 @@ if (args.has('--gate')) {
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { stopped = true; clearTimeout(timer); wake?.(); });
     while (!stopped) {
       snapshot = null;
-      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render, sendPhoto: sendPhotoRaw }))); await opportunity({ send }); await signal({ send, sendPhoto }); await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); }
+      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await opportunity({ send }); await signal({ send, sendPhoto }); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); }
       catch { console.error('분석/알림 처리 실패: 다음 주기에 재확인'); }
       // Start shortly after each 5-minute boundary, never overlap cycles.
       if (!stopped) await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, 300000 - Date.now() % 300000 + 5000); });

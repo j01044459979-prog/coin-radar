@@ -76,3 +76,25 @@ test('deduplicates per symbol, recognizes breakout as stage-one qualified, rejec
   const c = accumulationAutoInterests(a.records, [], NOW + 31 * 86400000);
   assert.equal(c.total, 0, '30-day stale interests expire');
 });
+
+test('focus: accumulation auto-registers without any observation alert', async () => {
+  const state = {}, sent = [];
+  const input = { now: NOW, state,
+    env: { RADAR_FOCUS_ALERTS: 'on', RADAR_SIGNAL: 'on', RADAR_ACCUMULATION_WATCH: 'on',
+      RADAR_DONCHIAN: 'off', RADAR_EMA_PULLBACK: 'off',
+      RADAR_RICH300_FEED: 'on' },
+    save: async () => {}, send: async text => sent.push(text),
+    collectHour: async () => ({ calls: 0, coins: Object.fromEntries(symbols.map(sym =>
+      [sym.replace('USDT', '-USDT-SWAP'),
+        { symbol: sym, status: 'fresh', c1h: hour, c4h: [] }])),
+      btc4h: null }),
+    collectM15: async () => ({ coins: {}, calls: 0 }),
+    analyze: () => ({ status: 'ok', stage: 0 }),
+    scanAll: true, force: true };
+  const first = await signalStep(input);
+  assert.equal(first.accumulation.observed, symbols.length);
+  assert.equal(first.accumulation.autoInterestTotal, symbols.length);
+  assert.equal(first.accumulation.selected, 0);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(state.signal.coins, {});
+});

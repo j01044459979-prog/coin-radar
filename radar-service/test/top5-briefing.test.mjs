@@ -46,3 +46,12 @@ test('save failure prevents send, ambiguous delivery is not retried',async()=>{
   assert.equal((await sendBriefing({...args,save:async()=>{}})).status,'delivery-unconfirmed');
   assert.equal((await sendBriefing({...args,save:async()=>{}})).skipped,'already-attempted');
 });
+
+test('focus: TOP5 remains internal and supplies scan priority without sending',async()=>{
+  const state={}, sent=[], saves=[];
+  const args={state,snapshot:{rows:[row('AAAUSDT')],at:now},now,env,save:async s=>saves.push(structuredClone(s)),send:async s=>sent.push(s),silent:true};
+  assert.equal((await sendBriefing(args)).status,'internal-only');
+  assert.equal(sent.length,0);assert.equal(saves[0].top5Briefing.status,'internal-only');
+  assert.deepEqual(briefingSymbols(state,now,env),['AAAUSDT']);
+  assert.equal((await sendBriefing(args)).skipped,'already-attempted');
+});

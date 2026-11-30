@@ -19,6 +19,7 @@ import { btcGate, btcGateMode, btcGateLines } from './btc-gate.mjs';
 import { collectBtcDerivatives } from './btc-derivatives.mjs';
 import { escHtml } from '../format.mjs';
 import { watchDecorate } from '../watch-button.mjs';
+import { focusAlerts } from '../quiet.mjs';
 import { accumulationAutoInterests } from './auto-interest.mjs';
 import { ACCUMULATION, ACC_RETEST, accumulationMode, accumulationWatch, accumulationMessage,
   anchorOfBreakout, accumulationRetest, accumulationRetestMessage } from './accumulation.mjs';
@@ -118,6 +119,10 @@ export function watchlist(state, sg, now, paper = null, limit = SIGNAL_WATCH_LIM
     .sort((a, b) => b[1].stage - a[1].stage || b[1].lastBarT - a[1].lastBarT || a[0].localeCompare(b[0]))
     .forEach(([sym]) => add(sym));
   for (const sym of briefingSymbols(state, now, env)) add(sym);
+  if (focusAlerts(env)) Object.entries(sg.accumulation?.autoInterest ?? {})
+    .filter(([sym, c]) => validWatchSymbol(sym) && recent(c?.lastSeenAt, 2 * H1))
+    .sort((a, b) => b[1].lastSeenAt - a[1].lastSeenAt || a[0].localeCompare(b[0]))
+    .slice(0, 8).forEach(([sym]) => add(sym));
   opp.filter(([, c]) => c.stage === 1 && recent(c.lastBarT, 2 * H1))
     .sort((a, b) => b[1].lastBarT - a[1].lastBarT || a[0].localeCompare(b[0]))
     .forEach(([sym]) => add(sym));
@@ -434,8 +439,10 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
     }
     return { i, btc, gate:g, m: r9Decorate(scaleDecorate(part,i.symbol,i.event.ev,env),i.symbol,i.event.ev,env) };
   });
+  // Focus mode keeps the analysis/automatic interests above; observation-only events never reach Telegram.
+  const focus = focusAlerts(env);
   // Stage 3 has priority over new watch alerts, but never displaces legacy entry/invalidation.
-  for (const a of accRetestAlerts.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
+  if (!focus) for (const a of accRetestAlerts.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
     msgs.push({
       i: { symbol: a.symbol, channel: 'accumulation', accKey: a.key, accSignal: a.entry,
         event: { type: 'watch', id: 'ACC:RETEST:' + a.symbol + ':' + a.entry.breakoutAt + ':' + a.entry.asOf },
@@ -444,7 +451,7 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
         { symbol: a.symbol, source: 'C', dir: 'WATCH', at: a.entry.asOf }, env),
     });
   }
-  for (const a of dcAlerts.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
+  if (!focus) for (const a of dcAlerts.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
     msgs.push({
       i: { symbol: a.symbol, channel: 'donchian', dcKey: a.key, dcSignal: a.entry,
         event: { type: 'watch', id: 'DC:' + a.key + ':' + a.entry.asOf },
@@ -453,11 +460,11 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
     });
   }
   base.donchian.selected = msgs.filter(x => x.i.channel === 'donchian').length;
-  for (const a of momAlerts.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
+  if (!focus) for (const a of momAlerts.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
     msgs.push({ i: { symbol: a.symbol, channel: 'momentum', momKey: a.key, event: { type: 'watch', id: 'MOM5:' + a.symbol + ':' + a.entry.asOf }, committed: null }, m: momentumMessage(a.symbol, a.entry, { btcLines: btcContextLines(a.btc, a.symbol, 'LONG') }) });
   }
   base.momentum.selected = msgs.filter(x => x.i.channel === 'momentum').length;
-  for (const a of accWatch.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
+  if (!focus) for (const a of accWatch.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
     msgs.push({
       i: { symbol: a.symbol, channel: 'accumulation', accKey: a.key, accSignal: a.entry,
         event: { type: 'watch', id: 'ACC:' + a.key + ':' + a.entry.asOf },
