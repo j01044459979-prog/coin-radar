@@ -16,7 +16,7 @@ export function referencePlan({dir,entry,stop,targets=[],swing=false}){
 export function referenceLines(p){
  if(!p)return [];
  const fmt=priceFmt;
- return ['동일 수량 가정 · 가격 기준 · 비용 제외',...p.rows.map((x,i)=>`${i+1}차 ${fmt(x.price)} / 평균 ${fmt(x.average)} / 손절 ${signedPct(x.stopPct)}`),
+ return ['동일 수량 가정 · 가격 기준 · 비용 제외',...p.rows.map((x,i)=>`${i+1}차 ${fmt(x.price)} / 누적 평균 ${fmt(x.average)} / 손절 ${signedPct(x.stopPct)}`),
   ...p.targets.map((x,i)=>`TP${i+1} ${fmt(x.price)} / 1차 기준 ${signedPct(x.firstPct)} / 3차 평균 ${signedPct(x.averagePct)}`),
   ...(p.targets.length?[]:['고정 익절폭 없음 · 채널 이탈 청산']),
   '2·3차는 구조 확인 후 검토 · 분할 성과 미검증'];
