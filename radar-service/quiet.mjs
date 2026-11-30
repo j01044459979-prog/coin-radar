@@ -10,3 +10,6 @@ export function mutedSender() {
   const send = async () => { stat.count += 1; return { ok: true, muted: true, result: { message_id: 0 } }; };
   return { send, stat };
 }
+
+// Focus mode suppresses observation-only delivery, not analysis or confirmed signal invalidations.
+export const focusAlerts = (env = process.env) => String(env?.RADAR_FOCUS_ALERTS ?? '').trim().toLowerCase() === 'on';

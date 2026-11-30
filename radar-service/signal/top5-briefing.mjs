@@ -69,15 +69,16 @@ export function briefingSymbols(state,now,env) {
 }
 // Persist an attempted slot before sending. Unknown delivery (timeout/crash) is not
 // retried to avoid duplicate alerts; explicit Telegram failures are logged.
-export async function sendBriefing({state,snapshot,now,send,save,env,quiet=false}) {
+export async function sendBriefing({state,snapshot,now,send,save,env,quiet=false,silent=false}) {
   const slot=briefingSlot(now);
   if(!briefingEnabled(env)||!slot||quiet||state.quiet?.hour===Math.floor(now/H))return {skipped:'off-or-not-due'};
   if(state.top5Briefing?.slot===slot.key)return {skipped:'already-attempted'};
   if(!snapshot||!Array.isArray(snapshot.rows)||!snapshot.rows.length||!fresh(snapshot.at,now,15*M))return {skipped:'no-fresh-snapshot'};
   const old=state.top5Briefing, previous=Array.isArray(old?.items)?old.items:[];
   const brief=buildBriefing(snapshot.rows,now,slot,previous,snapshot.stats,snapshot.failures?.length??0);
-  state.top5Briefing={slot:slot.key,at:now,items:brief.items,status:'attempted'};
+  state.top5Briefing={slot:slot.key,at:now,items:brief.items,status:silent?'internal-only':'attempted'};
   try{await save(state);}catch{state.top5Briefing=old;return {skipped:'save-failed'};}
+  if(silent)return {status:'internal-only',slot:slot.key,selected:brief.items.length};
   try{await send(brief.text);state.top5Briefing.status='sent';}
   catch{state.top5Briefing.status='delivery-unconfirmed';}
   try{await save(state);}catch{return {status:state.top5Briefing.status,save:'failed'};}
