@@ -8,7 +8,7 @@ import { pnlComputeAll } from './pnl.mjs';
 import { watchAssessMarket, watchTrend, watchVolRatio, wAligned, wAgainst, wFmt, wHhmm } from './watch.mjs';
 
 export const FOLLOW_HOUR_MS = 3600000;
-export const FOLLOW_REPORT_INTERVAL_MS = 2 * FOLLOW_HOUR_MS; // regular reports every 2 hours; emergency 15m monitoring remains unchanged
+export const FOLLOW_REPORT_INTERVAL_MS = 4 * FOLLOW_HOUR_MS; // regular reports every 4 hours; emergency 15m monitoring remains unchanged
 export const FOLLOW_MAX_POSITIONS = 12; // prevent unlimited API calls or alert floods per run
 export const FOLLOW_RETRY_MS = 10 * 60000;
 export const FOLLOW_MAX_STALE_MS = 10 * 60000;
@@ -326,7 +326,7 @@ export function followReport({ signal, market, btcMarket = null, now, enteredAt,
   const dir = signal.dir;
   const evidence = urgent ? [] : followDecisionEvidence({ signal, market, btcMarket, now, assessment: a });
   return [
-    urgent ? '🚨 포지션 관리 · 전략 변경 경고' : '🚨 포지션 관리 · 2시간 점검',
+    urgent ? '🚨 포지션 관리 · 전략 변경 경고' : '🚨 포지션 관리 · 4시간 점검',
     signal.symbolId.replace(/USDT$/, '') + ' ' + dir + ' · ' + time + ' KST',
     '🔎 판단: [' + a.status + '] ' + (urgent ? a.verdict : evidence[evidence.length - 1].replace('종합 판단: ', '')),
     '진입 응답: ' + new Date(enteredAt + 9 * FOLLOW_HOUR_MS).toISOString().slice(11,16) + ' KST (실제 체결 미확인)',
