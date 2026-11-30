@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
-import {telegramSender,jsonRequest} from '../service.mjs';
+import {telegramSender,telegramPhotoSender,jsonRequest} from '../service.mjs';
 import {H4,MAX_AGE} from './swing-alert.mjs';
+import {referencePlan,renderReferenceChart} from './price-chart.mjs';
 const data=JSON.parse(readFileSync(process.argv[2],'utf8')),now=Date.now();
 if(data.slot!==Math.floor(now/H4)*H4||now-data.slot>MAX_AGE||data.rows?.length!==1)process.exit(0);
 const row=data.rows[0],sig=row.signal;
@@ -10,5 +11,10 @@ const t=res?.data?.[0],p=Number(t?.last),ts=Number(t?.ts),at=Date.now(),s=sig.di
 if(res.code!=='0'||!Number.isFinite(p)||!Number.isFinite(ts)||at-ts>120000||ts>at||at-data.slot>MAX_AGE||Math.abs(p-sig.entry)>.25*sig.risk||(p-sig.stop)*s<=0)process.exit(0);
 if(sig.strategy!=='DONCHIAN'&&((sig.target-p)*s-p*.006)/((p-sig.stop)*s)<1.5)process.exit(0);
 if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.TELEGRAM_CHAT_ID)throw Error('Telegram not configured');
-await telegramSender(process.env.TELEGRAM_BOT_TOKEN,process.env.TELEGRAM_CHAT_ID)(row.text.replace(/^현재가 .*$/m,'발송 직전 확인가 '+Number(p.toPrecision(8))),{html:false});
+const text=row.text.replace(/^현재가 .*$/m,'발송 직전 확인가 '+Number(p.toPrecision(8)));
+const plan=referencePlan({dir:sig.dir,entry:sig.entry,stop:sig.stop,targets:sig.strategy==='DONCHIAN'?[]:[sig.target],swing:true});
+let png=null;try{png=await renderReferenceChart(row.symbol,plan,row.bars,{tf:'4H',closeAt:sig.signalAt,validUntil:sig.signalAt+MAX_AGE});}catch{console.log('Chart unavailable; text fallback');}
+if(Date.now()-data.slot>MAX_AGE)process.exit(0);
+if(png&&text.length<=1024)await telegramPhotoSender(process.env.TELEGRAM_BOT_TOKEN,process.env.TELEGRAM_CHAT_ID)(png,text);
+else await telegramSender(process.env.TELEGRAM_BOT_TOKEN,process.env.TELEGRAM_CHAT_ID)(text,{html:false});
 console.log('Swing research candidate delivered');

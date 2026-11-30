@@ -64,6 +64,9 @@ jobs:
         with:
           name: swing-validation
           path: .swing-validation
+      - name: Install chart renderer
+        continue-on-error: true
+        run: npm ci --prefix radar-service --no-audit --no-fund
       - name: Scan qualified directions
         id: scan
         run: |

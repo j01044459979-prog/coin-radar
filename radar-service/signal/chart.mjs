@@ -5,6 +5,7 @@ import { C, esc, renderPng, textW } from '../chart.mjs';
 import { fmtPrice, priceDecimals } from '../format.mjs';
 import { baseName, signalDeadline, strategyLabel } from './message.mjs';
 import { btcContextLines } from './btc-context.mjs';
+import { buildReferenceSvg,renderReferenceChart } from './price-chart.mjs';
 
 export const SIGNAL_CHART = Object.freeze({ W: 1080, H: 1560, BARS: 56 });
 const { W, H, BARS } = SIGNAL_CHART;
@@ -117,6 +118,7 @@ function drawPlanPanel(add, pv, ev, f, { PX, PW, T, B }) {
 export const TEST_BANNER = '테스트 · 가상 데이터 · 매매 금지';
 // opts.test: 연결 확인용 가상 신호임을 이미지 상단 띠와 차트 워터마크로 표시한다(운영 신호에는 쓰지 않는다).
 export function buildSignalSvg(symbol, ev, c15, opts = {}) {
+  if(opts.reference&&!opts.test)return buildReferenceSvg(symbol,opts.reference,validateInputs(symbol,ev,c15),{tf:'15m',closeAt:ev.triggerCloseT,validUntil:ev.validUntil});
   const bars = validateInputs(symbol, ev, c15), n = bars.length;
   const L = ev.dir === 'LONG', accent = DIR_COLOR[ev.dir], dec = priceDecimals(ev.entry), f = v => fmtPrice(v, dec);
   const pv = opts.plan ? planView(opts.plan, ev) : null;                                       // 분할 계획이 없거나 검증 실패 → 기존 차트

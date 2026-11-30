@@ -27,11 +27,11 @@ const eligible=scanMarket({instruments,tickers}).eligible.filter(x=>x.turnover>=
 const found=[];let errors=0;
 for(const x of eligible){
  if(Date.now()-slot>MAX_AGE)break;
- try{const b=await candles(x.instId);for(const signal of swingSignals({coin:b,btc,at:slot}))if(cohorts[signal.strategy+':'+signal.dir])found.push({symbol:x.instId,signal});}
+ try{const b=await candles(x.instId);for(const signal of swingSignals({coin:b,btc,at:slot}))if(cohorts[signal.strategy+':'+signal.dir])found.push({symbol:x.instId,signal,bars:b.slice(-48)});}
  catch{errors++;}
 }
 if(errors>Math.max(2,eligible.length*.2)){write([]);console.log('Excessive data errors');process.exit(0);}
 const fresh=await get('/market/tickers?instType=SWAP'),prices=new Map(fresh.map(x=>[x.instId,x]));
 const now=Date.now(), rows=selectSwingCandidates(found.map(x=>({...x,price:Number(prices.get(x.symbol)?.last),priceAt:Number(prices.get(x.symbol)?.ts)})),cohorts,now);
-write(rows.map(x=>({symbol:x.symbol,signal:x.signal,text:swingAlertText(x)})));
+write(rows.map(x=>({symbol:x.symbol,signal:x.signal,bars:x.bars,text:swingAlertText(x)})));
 console.log('Qualified cohorts:',Object.keys(cohorts).join(','),'selected:',rows.length);

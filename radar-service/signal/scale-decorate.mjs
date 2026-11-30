@@ -3,6 +3,7 @@
 //  · 앱(RICH 300)이 [진입했어] 때 실제 평가액으로 계획을 다시 계산해 보여 주므로, 여기 숫자는 가정 평가액 기준이다.
 import { escHtml, fmtPrice } from '../format.mjs';
 import { splanBuild, splanLines } from './scale.mjs';
+import {referencePlan,referenceLines} from './price-chart.mjs';
 
 export const scaleEnabled = (env = process.env) => String(env?.RADAR_SCALE_PLAN ?? '').trim().toLowerCase() === 'on';
 export const scaleEquity = (env = process.env) => { const v = Number(String(env?.RADAR_PLAN_EQUITY ?? '').trim()); return Number.isFinite(v) && v >= 10 && v <= 1e7 ? v : 300; };
@@ -24,8 +25,9 @@ export function scaleDecorate(part, symbol, ev, env = process.env) {
   if(priceOnly(env)&&part.kind==='candidate'){
     const stages=priceStages(ev);if(!stages)return part;
     const rows=stages.map((x,i)=> (i+1)+'단계 '+fmtPrice(x.price)+' · 누적 평균 '+fmtPrice(x.average));
-    const full=['3단계 분할 진입 (동일 수량 가정)',...rows,'※ 가격 도달만으로 추가 진입 금지 · 구조/손절 유효성 재확인','※ 실제 체결 평균 아님'];
-    return {...part,text:part.text+'\n\n'+full.map(escHtml).join('\n'),plain:(part.plain??'')+'\n\n'+full.join('\n'),scale:{priceOnly:true,compact:full.join('\n')}};
+    const ref=referencePlan({dir:ev.dir,entry:ev.entry,stop:ev.stop,targets:[ev.t1?.price,ev.t2?.price]});
+    const full=['3단계 분할 진입 (동일 수량 가정)',...referenceLines(ref),'※ 가격 도달만으로 추가 진입 금지 · 구조/손절 유효성 재확인','※ 실제 체결 평균 아님'];
+    return {...part,text:part.text+'\n\n'+full.map(escHtml).join('\n'),plain:(part.plain??'')+'\n\n'+full.join('\n'),scale:{priceOnly:true,reference:ref,compact:full.join('\n')}};
   }
   if (!scaleEnabled(env) || part.kind !== 'candidate') return part;
   const plan = scalePlanFor(symbol, ev, env); if (!plan) return part;

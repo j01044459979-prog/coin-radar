@@ -1,5 +1,6 @@
 // Research candidate notification, never an order or a live-promotion certificate.
 import {D, STRATEGIES, DIRECTIONS} from './swing.mjs';
+import {referencePlan,referenceLines} from './price-chart.mjs';
 export const H4=14400000, MAX_AGE=45*60000;
 const good=x=>Number.isFinite(x)&&x>0;
 export function qualifiedCohorts(report,now){
@@ -32,10 +33,11 @@ export function selectSwingCandidates(rows,cohorts,now,limit=1){
 }
 export function swingAlertText(x){
   const s=x.signal,f=n=>Number(n.toPrecision(8)).toString(),names={EMA:'EMA 눌림목',DONCHIAN:'돈치안 터틀',SQUEEZE:'압축 리테스트'};
+  const plan=referencePlan({dir:s.dir,entry:s.entry,stop:s.stop,targets:x.target===null?[]:[x.target],swing:true});
   return [`${s.dir==='LONG'?'🟢':'🔴'} RICH300 스윙 진입 검토 (모의 검증)`,x.symbol.replace('-USDT-SWAP','USDT')+' '+s.dir+' · '+names[s.strategy],
     '일봉·4H / BTC 방향 일치','현재가 '+f(x.price),'검토 범위 '+f(x.low)+' ~ '+f(x.high),'무효화 '+f(s.stop),
     x.target===null?'청산 기준: 반대 20봉 채널 종가 이탈':'목표 참고가 '+f(x.target),
     '거래대금 '+s.vol.toFixed(2)+'배 · 검토 만료 '+new Date(s.signalAt+MAX_AGE).toLocaleString('sv-SE',{timeZone:'Asia/Seoul'})+' KST',
     '표본 외 '+x.score.trades+'건 · PF '+x.score.profitFactor.toFixed(2)+' · 평균 '+x.score.expectancyR.toFixed(2)+'R',
-    '실거래 권고 아님 · 실제 펀딩·포트폴리오 검증 전 · 추격 금지'].join('\n');
+    ...referenceLines(plan),'실거래 권고 아님 · 실제 펀딩·포트폴리오 검증 전 · 추격 금지'].join('\n');
 }
