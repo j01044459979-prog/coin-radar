@@ -1,0 +1,25 @@
+name: swing-backtest
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: swing-backtest
+  cancel-in-progress: true
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests
+        run: node --test radar-service/test/swing.test.mjs
+      - name: Public candle backtest
+        run: node radar-service/signal/swing-backtest-cli.mjs "$RUNNER_TEMP/swing-backtest.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swing-research
+          path: ${{ runner.temp }}/swing-backtest.json
