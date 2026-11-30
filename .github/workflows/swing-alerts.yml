@@ -1,0 +1,101 @@
+name: swing-alerts
+on:
+  schedule:
+    - cron: '10 */4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/swing-alerts.yml'
+      - 'radar-service/signal/swing*.mjs'
+permissions:
+  contents: read
+concurrency:
+  group: swing-alerts
+  cancel-in-progress: false
+jobs:
+  validation:
+    if: github.ref == 'refs/heads/main' && vars.RADAR_SWING_ALERTS != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        run: node --test radar-service/test/swing*.test.mjs
+      - name: Weekly versioned validation key
+        id: key
+        run: echo "key=swing-validation-v1-$(date -u +%G-%V)-${{ hashFiles('radar-service/signal/swing.mjs','radar-service/signal/swing-backtest*.mjs','radar-service/opportunity/indicators.mjs') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: validation
+        with:
+          path: .swing-validation
+          key: ${{ steps.key.outputs.key }}
+      - name: Read-only public-data validation
+        if: steps.validation.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .swing-validation
+          node radar-service/signal/swing-backtest-cli.mjs .swing-validation/report.json
+      - uses: actions/cache/save@v4
+        if: steps.validation.outputs.cache-hit != 'true'
+        with:
+          path: .swing-validation
+          key: ${{ steps.key.outputs.key }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swing-validation
+          path: .swing-validation/report.json
+          if-no-files-found: error
+          include-hidden-files: true
+  alerts:
+    needs: validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: swing-validation
+          path: .swing-validation
+      - name: Scan qualified directions
+        id: scan
+        run: |
+          node radar-service/signal/swing-alert-cli.mjs .swing-validation/report.json swing-candidates.json
+          node -e "const x=require('./swing-candidates.json');require('fs').appendFileSync(process.env.GITHUB_OUTPUT,'slot='+x.slot+'\ncount='+x.rows.length+'\n')"
+      - uses: actions/cache/restore@v4
+        if: steps.scan.outputs.count == '1'
+        id: duplicate
+        with:
+          path: .swing-reservation
+          key: swing-reserved-v1-${{ steps.scan.outputs.slot }}
+      - name: Reserve slot before notification
+        if: steps.scan.outputs.count == '1' && steps.duplicate.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .swing-reservation
+          cp swing-candidates.json .swing-reservation/reserved.json
+      - uses: actions/cache/save@v4
+        if: steps.scan.outputs.count == '1' && steps.duplicate.outputs.cache-hit != 'true'
+        with:
+          path: .swing-reservation
+          key: swing-reserved-v1-${{ steps.scan.outputs.slot }}
+      - name: Verify reservation before sending
+        if: steps.scan.outputs.count == '1' && steps.duplicate.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .swing-reservation
+          key: swing-reserved-v1-${{ steps.scan.outputs.slot }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: Send research candidate only
+        if: steps.scan.outputs.count == '1' && steps.duplicate.outputs.cache-hit != 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node radar-service/signal/swing-alert-send.mjs swing-candidates.json

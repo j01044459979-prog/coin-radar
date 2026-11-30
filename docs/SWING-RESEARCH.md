@@ -1,3 +1,6 @@
 # December swing research — not live
 Six independent EMA / Donchian / compression-retest LONG and SHORT cohorts. Confirmed UTC daily/4H trend, BTC alignment, relative strength, shock veto, no chase, next-open simulation and conservative stop-first. Donchian exits on opposite 20-bar channel, others use a provisional 2.5R target. 126-bar maximum horizon. No live alert integration, no orders.
 The 240-day experiment is split chronologically 60/40 with three cost assumptions. Funding, portfolio correlation, realistic live fills, historical universe bias, and directional performance must be evaluated before any promotion. Do not interpret these uncalibrated rules or synthetic tests as evidence of profitability. No automatic promotion. Existing radar alerts remain unchanged in this PR.
+
+## Research candidate notifications
+The isolated swing-alerts workflow is enabled unless RADAR_SWING_ALERTS=off. It refreshes public-data validation weekly and scans after each UTC 4H close. Direction-specific sample size, holdout expectancy, PF and cost stress thresholds are provisional research gates, not a live promotion. A maximum of one candidate per slot, fresh price, no chase, and durable slot reservation before Telegram. No RICH300 trade buttons, live positions, or orders; actual historical funding and portfolio validation remain outstanding. Existing radar is unchanged.
