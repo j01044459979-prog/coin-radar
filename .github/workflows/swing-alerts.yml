@@ -10,6 +10,8 @@ on:
       - 'radar-service/signal/swing*.mjs'
 permissions:
   contents: read
+env:
+  RADAR_SWING_MODE: ${{ vars.RADAR_SWING_MODE || 'forward' }}
 concurrency:
   group: swing-alerts
   cancel-in-progress: false
@@ -28,24 +30,27 @@ jobs:
       - name: Tests
         run: node --test radar-service/test/swing*.test.mjs
       - name: Weekly versioned validation key
+        if: env.RADAR_SWING_MODE == 'gated'
         id: key
         run: echo "key=swing-validation-v1-$(date -u +%G-%V)-${{ hashFiles('radar-service/signal/swing.mjs','radar-service/signal/swing-backtest*.mjs','radar-service/opportunity/indicators.mjs') }}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
+        if: env.RADAR_SWING_MODE == 'gated'
         id: validation
         with:
           path: .swing-validation
           key: ${{ steps.key.outputs.key }}
       - name: Read-only public-data validation
-        if: steps.validation.outputs.cache-hit != 'true'
+        if: env.RADAR_SWING_MODE == 'gated' && steps.validation.outputs.cache-hit != 'true'
         run: |
           mkdir -p .swing-validation
           node radar-service/signal/swing-backtest-cli.mjs .swing-validation/report.json
       - uses: actions/cache/save@v4
-        if: steps.validation.outputs.cache-hit != 'true'
+        if: env.RADAR_SWING_MODE == 'gated' && steps.validation.outputs.cache-hit != 'true'
         with:
           path: .swing-validation
           key: ${{ steps.key.outputs.key }}
       - uses: actions/upload-artifact@v4
+        if: env.RADAR_SWING_MODE == 'gated'
         with:
           name: swing-validation
           path: .swing-validation/report.json
@@ -61,13 +66,14 @@ jobs:
         with:
           node-version: 22
       - uses: actions/download-artifact@v4
+        if: env.RADAR_SWING_MODE == 'gated'
         with:
           name: swing-validation
           path: .swing-validation
       - name: Install chart renderer
         continue-on-error: true
         run: npm ci --prefix radar-service --no-audit --no-fund
-      - name: Scan qualified directions
+      - name: Scan enabled swing directions
         id: scan
         run: |
           node radar-service/signal/swing-alert-cli.mjs .swing-validation/report.json swing-candidates.json

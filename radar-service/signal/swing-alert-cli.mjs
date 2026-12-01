@@ -4,11 +4,14 @@ import {jsonRequest} from '../service.mjs';
 import {scanMarket} from '../universe.mjs';
 import {parseCandles} from '../opportunity/collect.mjs';
 import {swingSignals} from './swing.mjs';
-import {H4,MAX_AGE,qualifiedCohorts,selectSwingCandidates,swingAlertText} from './swing-alert.mjs';
-const [reportPath,outPath]=process.argv.slice(2), report=JSON.parse(readFileSync(reportPath,'utf8')), started=Date.now(),slot=Math.floor(started/H4)*H4;
+import {H4,MAX_AGE,qualifiedCohorts,forwardCohorts,selectSwingCandidates,swingAlertText} from './swing-alert.mjs';
+const [reportPath,outPath]=process.argv.slice(2), mode=process.env.RADAR_SWING_MODE||'gated';
+if(!['gated','forward'].includes(mode))throw Error('Invalid RADAR_SWING_MODE');
+const report=mode==='gated'?JSON.parse(readFileSync(reportPath,'utf8')):null, started=Date.now(),slot=Math.floor(started/H4)*H4;
 const write=rows=>writeFileSync(outPath,JSON.stringify({slot,rows}));
-const cohorts=qualifiedCohorts(report,started);
-if(!Object.keys(cohorts).length||started-slot>MAX_AGE){write([]);console.log('No qualified cohorts or stale slot');process.exit(0);}
+const cohorts=mode==='forward'?forwardCohorts():qualifiedCohorts(report,started);
+if(started-slot>MAX_AGE){write([]);console.log('Stale swing slot');process.exit(0);}
+if(!Object.keys(cohorts).length){write([]);console.log('No qualified cohorts');process.exit(0);}
 const base='https://www.okx.com/api/v5', pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function get(p){const r=await jsonRequest(base+p,{timeoutMs:10000});if(r.code!=='0'||!Array.isArray(r.data))throw Error('OKX data unavailable');await pause(150);return r.data;}
 async function candles(id){
@@ -23,7 +26,7 @@ async function candles(id){
 const btc=await candles('BTC-USDT-SWAP');
 if(btc.at(-1)?.t+H4!==slot||btc.length<360){write([]);process.exit(0);}
 const instruments=await get('/public/instruments?instType=SWAP'),tickers=await get('/market/tickers?instType=SWAP');
-const eligible=scanMarket({instruments,tickers}).eligible.filter(x=>x.turnover>=1e6&&report.symbols.includes(x.instId)).sort((a,b)=>b.turnover-a.turnover).slice(0,30);
+const eligible=scanMarket({instruments,tickers}).eligible.filter(x=>x.turnover>=1e6&&(mode==='forward'||report.symbols.includes(x.instId))).sort((a,b)=>b.turnover-a.turnover).slice(0,30);
 const found=[];let errors=0;
 for(const x of eligible){
  if(Date.now()-slot>MAX_AGE)break;
@@ -34,4 +37,4 @@ if(errors>Math.max(2,eligible.length*.2)){write([]);console.log('Excessive data 
 const fresh=await get('/market/tickers?instType=SWAP'),prices=new Map(fresh.map(x=>[x.instId,x]));
 const now=Date.now(), rows=selectSwingCandidates(found.map(x=>({...x,price:Number(prices.get(x.symbol)?.last),priceAt:Number(prices.get(x.symbol)?.ts)})),cohorts,now);
 write(rows.map(x=>({symbol:x.symbol,signal:x.signal,bars:x.bars,text:swingAlertText(x)})));
-console.log('Qualified cohorts:',Object.keys(cohorts).join(','),'selected:',rows.length);
+console.log('Swing mode:',mode,'cohorts:',Object.keys(cohorts).join(','),'raw candidates:',found.length,'selected:',rows.length);
