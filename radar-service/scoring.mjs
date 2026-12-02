@@ -22,7 +22,7 @@ export function triggerDistance(row, dir) {
 }
 
 // 점수 구성(합계 100). 각 항목: {score, max, note}
-export function scoreRow(row, dir, mtf, btc) {
+export function scoreRow(row, dir, mtf, btc, {btcDirection=true}={}) {
   const parts = {}, missing = [];
   // 1) 다중 시간대 정합성 20: 15분 6 · 1시간 7 · 4시간 7. 동일 방향 만점, 횡보 절반, 역행·미확인 0
   const tfw = { '15m': 6, '1H': 7, '4H': 7 };
@@ -58,19 +58,21 @@ export function scoreRow(row, dir, mtf, btc) {
     b = x >= 0.1 ? 10 : x > -0.1 ? 7 : x >= -0.5 ? 3 : 0;
     bnote = `BTC 15분 ${btc.change15.toFixed(2)}%`;
   } else missing.push('BTC 15분 변동');
-  parts.btc = { score: b, max: WEIGHTS.btc, note: bnote };
+  if (btcDirection) parts.btc = { score: b, max: WEIGHTS.btc, note: bnote };
+  else { const i=missing.indexOf('BTC 15분 변동'); if(i>=0) missing.splice(i,1); }
   // 7) 변동성·이격 10: 기준선 이격(5) + ATR/가격(5)
   const gapAtr = dist ? Math.abs(row.price - dist.level) / row.atr : null;
   const gapPts = gapAtr === null ? 0 : gapAtr <= 0.5 ? 5 : gapAtr <= 1 ? 3 : gapAtr <= 2 ? 1 : 0;
   const a = row.atrPct;
   const volPts = !Number.isFinite(a) ? 0 : a <= 0.5 ? 5 : a <= 1 ? 4 : a <= 2 ? 2 : a <= 3 ? 1 : 0;
   parts.volatility = { score: gapPts + volPts, max: WEIGHTS.volatility, note: `이격 ${gapAtr === null ? '-' : gapAtr.toFixed(2)} ATR · ATR ${Number(a).toFixed(2)}%` };
-  const total = Math.round(Object.values(parts).reduce((s, p) => s + p.score, 0) * 10) / 10;
+  const total = Math.round(Object.values(parts).reduce((s, p) => s + p.score, 0) * (btcDirection ? 1 : 100/90) * 10) / 10;
   return { total, parts, missing };
 }
 
 // 필수 차단: 점수와 무관하게 신호/후보 발송 금지
-export function blockers(row, dir, btc) {
+export function blockers(row, dir, btc, {btcDirection=true}={}) {
+  if (!btcDirection) return [];
   const out = [];
   if (!btc || !Number.isFinite(btc.change15)) out.push('BTC 데이터 없음');
   else if ((dir === 'LONG' && btc.change15 < -0.5) || (dir === 'SHORT' && btc.change15 > 0.5)) out.push('BTC 15분 0.5% 초과 역행');

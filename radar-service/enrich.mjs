@@ -16,15 +16,15 @@ export function mtfConflict(dir, mtf) {
 }
 
 // 예비 점수(상위 시간대 제외)로 MTF 조회 대상을 고른다. 호출 수 절약용.
-export function preliminary(row, btc) {
+export function preliminary(row, btc, options={}) {
   const dir = biasOf(row);
   if (!dir) return { dir: null, score: 0 };
-  const s = scoreRow(row, dir, null, btc);
+  const s = scoreRow(row, dir, null, btc, options);
   return { dir, score: s.total };
 }
 
 // rows: 분석 완료(applyBtcFilter 이후) 행. mtfBySymbol: {SYMBOL:{'15m':trend,'1H':trend,'4H':trend}}
-export function enrich(rows, mtfBySymbol = {}) {
+export function enrich(rows, mtfBySymbol = {}, options={}) {
   const btc = rows.find(r => r.symbol === 'BTCUSDT');
   return rows.map(row => {
     const dir = biasOf(row);
@@ -32,7 +32,7 @@ export function enrich(rows, mtfBySymbol = {}) {
     const slim = mtf ? Object.fromEntries(Object.entries(mtf).map(([tf, t]) => [tf, { tf: t.tf, dir: t.dir, label: t.label, arrow: t.arrow, basis: t.basis, lastClosedAt: t.lastClosedAt,
       resistance: t.resistance?.slice(-6), support: t.support?.slice(-6) }])) : null;
     if (!dir) return { ...row, mtf: slim, candidate: null };
-    const score = scoreRow(row, dir, slim, btc);
+    const score = scoreRow(row, dir, slim, btc, options);
     const plan = planOf(row, dir, slim);
     const { met, unmet } = unmetConditions(row, dir);
     const conflict = mtfConflict(dir, slim);
@@ -40,8 +40,8 @@ export function enrich(rows, mtfBySymbol = {}) {
     // 강한 조건 행은 단일 무효화 기준을 쓴다: 시나리오 손절선과 동일 값
     const stop = plan && row.direction === dir ? plan.stop : row.stop;
     return { ...row, stop, mtf: slim, candidate: {
-      dir, score: score.total, parts: score.parts, missing: score.missing, blockers: blockers(row, dir, btc), dist: triggerDistance(row, dir),
-      met, unmet, plan, risk: riskOf(row, dir, slim, plan, btc), mtfConflict: conflict,
+      dir, score: score.total, parts: score.parts, missing: score.missing, blockers: blockers(row, dir, btc, options), dist: triggerDistance(row, dir),
+      met, unmet, plan, risk: riskOf(row, dir, slim, plan, btc, options), mtfConflict: conflict,
     } };
   });
 }

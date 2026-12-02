@@ -19,7 +19,7 @@ function okData(body, what) {
 export const internalSymbol = instId => instId.replace(/-USDT-SWAP$/, 'USDT');
 
 // config: max(정밀 분석 상한), topTurnover, movers, rotation, minTurnover / budgetMs: 종목 수집 시간 예산 / mtfTop: 상위 시간대 조회 후보 수
-export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, config = {}, budgetMs = 150000, mtfTop = 6 } = {}) {
+export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, config = {}, budgetMs = 150000, mtfTop = 6, btcDirection = true } = {}) {
   const stats = { calls: 0 };
   const get = async path => { stats.calls++; const body = await jsonRequest(base + path, {}, fetcher); if (gapMs) await pause(gapMs); return body; };
   // 상위 시간대: OKX 확정(confirm=1) 캔들만 사용. 실패는 해당 시간대만 '미확인' 처리하고 5분 레이더는 계속 동작한다.
@@ -83,10 +83,10 @@ export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, con
       }
     }
     if (!rows.length) throw new Error('모든 종목 수집 실패');
-    const filtered = applyBtcFilter(rows);
+    const filtered = applyBtcFilter(rows, {btcDirection});
     // MTF 조회 대상: BTC + 강한 후보 + 예비 점수 상위 mtfTop종목 (호출 수 절약)
     const btcRow = filtered.find(r => r.symbol === 'BTCUSDT');
-    const ranked2 = filtered.filter(r => r.symbol !== 'BTCUSDT').map(r => ({ r, p: preliminary(r, btcRow) }))
+    const ranked2 = filtered.filter(r => r.symbol !== 'BTCUSDT').map(r => ({ r, p: preliminary(r, btcRow, {btcDirection}) }))
       .sort((a, b) => (b.r.strong - a.r.strong) || (b.p.score - a.p.score));
     const targets = [...new Set([...(btcRow ? [btcRow] : []), ...ranked2.slice(0, mtfTop).map(x => x.r)])];
     const mtf = {}, charts = {}; let blocked = Boolean(stopped), mtfSkipped = 0;
@@ -113,7 +113,7 @@ export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, con
       liquidityExcluded: sel.liquidityExcluded, minTurnover: sel.cfg.minTurnover, turnoverPct: { p10: pct(0.1), p25: pct(0.25), p50: pct(0.5), p75: pct(0.75), p90: pct(0.9) },
       rotation: { reinit: rotation.reinit, swept: rotation.swept, neverAnalyzed: rotation.neverAnalyzed, lastGapMs: rotation.lastGapMs, lastMissed: rotation.lastMissed, missedTotal: rotation.missedTotal, maxGapMs: rotation.maxGapMs, oldestAt: rotation.oldestAt },
     };
-    return { rows: enrich(filtered, mtf), failures, charts, market: market.eligible, rotation, backoffMs: stopped ? waitMs(stopped.status, stopped.retryAfter) : 0, limit: stopped && { status: stopped.status, retryAfter: stopped.retryAfter, stage: stopped.stage, partial: true, analyzed: analyzedIds.length, skipped: skipped.length, mtfSkipped },
+    return { rows: enrich(filtered, mtf, {btcDirection}), failures, charts, market: market.eligible, rotation, backoffMs: stopped ? waitMs(stopped.status, stopped.retryAfter) : 0, limit: stopped && { status: stopped.status, retryAfter: stopped.retryAfter, stage: stopped.stage, partial: true, analyzed: analyzedIds.length, skipped: skipped.length, mtfSkipped },
       stats: { calls: stats.calls, ms: Date.now() - started, mtfSymbols: Object.keys(mtf).filter(k => ['15m', '1H', '4H'].some(tf => mtf[k][tf]?.dir !== 'UNKNOWN')), mtfAttempted: Object.keys(mtf).length, mtfSkipped, scan, universe: { selected: ids, eligible: sel.eligibleCount, priority: sel.priorityStatus, excluded, reasons: reasonCounts, categories: market.categoryCounts } } };
   };
 }

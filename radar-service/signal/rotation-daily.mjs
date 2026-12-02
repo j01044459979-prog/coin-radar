@@ -30,7 +30,6 @@ export function updateRotation(prev,market,rows,now){
   if(st.lastHour!==hour){
     st.lastHour=hour;
     const quotes=new Map(market.map(x=>[x.instId,x])), analysis=new Map((rows??[]).map(x=>[x.instId,x]));
-    const btc=analysis.get('BTC-USDT-SWAP');
     for(const [id,t] of Object.entries(st.tracks)){
       if(now-t.lastSeen>30*D)continue;
       const q=quotes.get(id);if(!valid(q?.last))continue;
@@ -46,10 +45,10 @@ export function updateRotation(prev,market,rows,now){
         t.low=Math.min(t.low,price);
         if(100*(t.low/t.peak-1)<-25)t.phase='invalid';
         else {
-          const r=analysis.get(id),h=r?.mtf?.['1H'],f=r?.mtf?.['4H'],b=btc?.mtf?.['1H'];
+          const r=analysis.get(id),h=r?.mtf?.['1H'],f=r?.mtf?.['4H'];
           const fresh=(v,span)=>Number.isFinite(v?.lastClosedAt)&&v.lastClosedAt<=now&&now-v.lastClosedAt<=span+120000;
           const rebound=100*(price/t.low-1);
-          if(rebound>=3&&drop<=-3&&fresh(h,H)&&fresh(f,4*H)&&fresh(b,H)&&h.dir==='UP'&&f.dir==='UP'&&b.dir!=='DOWN'&&b.dir!=='UNKNOWN'&&valid(h.support?.at(-2))&&h.support.at(-1)>h.support.at(-2)&&Number.isFinite(r.volume)&&r.volume>=1.5){
+          if(rebound>=3&&drop<=-3&&fresh(h,H)&&fresh(f,4*H)&&h.dir==='UP'&&f.dir==='UP'&&valid(h.support?.at(-2))&&h.support.at(-1)>h.support.at(-2)&&Number.isFinite(r.volume)&&r.volume>=1.5){
             t.phase='rebound';t.reboundAt=now;
             alerts.push({id,price,drop,rebound});
           }
