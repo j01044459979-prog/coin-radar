@@ -49,7 +49,7 @@ export function updateRotation(prev,market,rows,now){
           const r=analysis.get(id),h=r?.mtf?.['1H'],f=r?.mtf?.['4H'],b=btc?.mtf?.['1H'];
           const fresh=(v,span)=>Number.isFinite(v?.lastClosedAt)&&v.lastClosedAt<=now&&now-v.lastClosedAt<=span+120000;
           const rebound=100*(price/t.low-1);
-          if(rebound>=3&&drop<=-3&&fresh(h,H)&&fresh(f,4*H)&&fresh(b,H)&&h.dir==='UP'&&f.dir==='UP'&&b.dir!=='DOWN'&&b.dir!=='UNKNOWN'&&valid(h.prevLow)&&h.lastLow>h.prevLow&&Number.isFinite(r.volume)&&r.volume>=1.5){
+          if(rebound>=3&&drop<=-3&&fresh(h,H)&&fresh(f,4*H)&&fresh(b,H)&&h.dir==='UP'&&f.dir==='UP'&&b.dir!=='DOWN'&&b.dir!=='UNKNOWN'&&valid(h.support?.at(-2))&&h.support.at(-1)>h.support.at(-2)&&Number.isFinite(r.volume)&&r.volume>=1.5){
             t.phase='rebound';t.reboundAt=now;
             alerts.push({id,price,drop,rebound});
           }

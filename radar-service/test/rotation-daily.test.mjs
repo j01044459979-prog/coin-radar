@@ -26,7 +26,7 @@ test('daily send even in focus mode, no duplicate and no stale data',async()=>{
 test('rebound requires confirmed structure, BTC and volume',()=>{
  let r=updateRotation(null,market,[],now);
  r=updateRotation(r.state,[quote('AAA',85)],[],now+H);
- const at=now+2*H-1, trend={dir:'UP',lastClosedAt:at,prevLow:80,lastLow:85};
+ const at=now+2*H-1, trend={dir:'UP',lastClosedAt:at,support:[80,85]};
  const rows=[{instId:'AAA-USDT-SWAP',mtf:{'1H':trend,'4H':trend},volume:2},{instId:'BTC-USDT-SWAP',mtf:{'1H':trend}}];
  r=updateRotation(r.state,[quote('AAA',90)],rows,now+2*H);
  assert.equal(r.alerts.length,1);
