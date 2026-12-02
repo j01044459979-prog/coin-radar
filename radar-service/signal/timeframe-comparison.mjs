@@ -18,6 +18,8 @@ export function higherTrigger(bars,tf,closeT,dir){
 export function compareHigherFrames({a,c15,c1h,c4h,now},opts={}){
   const out={};if(!c15?.length)return out;
   const closeT=c15.at(-1).t+M15;
+  const baseline=evaluateSignal({a,c15,now},opts);
+  if(baseline.status==='CANDIDATE')out['15m']=baseline;
   for(const [name,tf,bars] of [['1H',H1,c1h],['4H',H4,c4h]]){
     const trigger=higherTrigger(bars,tf,closeT,a?.dir);
     if(!trigger)continue;
@@ -26,10 +28,10 @@ export function compareHigherFrames({a,c15,c1h,c4h,now},opts={}){
   }
   return out;
 }
-export const comparisonOpen=raw=>['1H','4H'].flatMap(k=>normalizePaper(raw?.[k]).open);
+export const comparisonOpen=raw=>['15m','1H','4H'].flatMap(k=>normalizePaper(raw?.[k]).open);
 export function comparisonStep(raw,evaluations,bars,now){
   const books={},summary={};
-  for(const tf of ['1H','4H']){
+  for(const tf of ['15m','1H','4H']){
     const book=normalizePaper(raw?.[tf]);
     // Bound extra pinned symbols. Existing positions are advanced even at capacity.
     const room=Math.max(0,8-book.open.length);
