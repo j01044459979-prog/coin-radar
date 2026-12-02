@@ -51,14 +51,14 @@ export function analyze(symbol, raw, now) {
     stop: direction === 'LONG' ? level - atr : direction === 'SHORT' ? level + atr : null };
 }
 
-export function applyBtcFilter(rows) {
+export function applyBtcFilter(rows, {btcDirection=true}={}) {
   const btc = rows.find(r => r.symbol === 'BTCUSDT');
   return rows.map(r => {
-    const strong = r.strong && Boolean(btc) &&
-      !(r.direction === 'LONG' && btc.change15 < -0.5) && !(r.direction === 'SHORT' && btc.change15 > 0.5);
+    const strong = r.strong && (!btcDirection || (Boolean(btc) &&
+      !(r.direction === 'LONG' && btc.change15 < -0.5) && !(r.direction === 'SHORT' && btc.change15 > 0.5)));
     // 보수형(상대적으로 보수적인 조건): BTC가 같은 방향이고 펀딩 과열·OI 과열·기준선 이격이 모두 작을 때. 나머지 강한 조건은 공격형. 수익률과 무관한 규칙 분류.
     const aligned = btc && (r.direction === 'LONG' ? btc.change15 >= 0 : btc.change15 <= 0);
-    const safe = strong && aligned && Math.abs(r.funding) <= 0.02 && r.oi15 <= 5 && Math.abs(r.price - r.level) <= 0.5 * r.atr;
+    const safe = strong && (!btcDirection || aligned) && Math.abs(r.funding) <= 0.02 && r.oi15 <= 5 && Math.abs(r.price - r.level) <= 0.5 * r.atr;
     return { ...r, strong, grade: strong ? (safe ? '보수형' : '공격형') : null };
   });
 }

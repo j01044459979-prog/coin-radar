@@ -29,7 +29,7 @@ export function planOf(row, dir, mtf) {
   };
 }
 
-export function riskOf(row, dir, mtf, plan, btc) {
+export function riskOf(row, dir, mtf, plan, btc, {btcDirection=true}={}) {
   const f = []; let pts = 0;
   const add = (p, text) => { pts += p; f.push(text); };
   const opposite = tf => { const t = mtf?.[tf]; return t && ((dir === 'LONG' && t.dir === 'DOWN') || (dir === 'SHORT' && t.dir === 'UP')); };
@@ -37,8 +37,8 @@ export function riskOf(row, dir, mtf, plan, btc) {
   if (opposite('1H')) add(1, '1시간 추세와 역행');
   const unknownTf = ['15m', '1H', '4H'].filter(tf => !mtf?.[tf] || mtf[tf].dir === 'UNKNOWN');
   if (unknownTf.length) add(1, `${unknownTf.join('/')} 추세 미확인`);
-  if (btc && ((dir === 'LONG' && btc.change15 < -0.1) || (dir === 'SHORT' && btc.change15 > 0.1))) add(btc.change15 * (dir === 'LONG' ? -1 : 1) > 0.5 ? 3 : 2, 'BTC 단기 방향과 충돌');
-  if (!btc) add(3, 'BTC 데이터 없음');
+  if (btcDirection && btc && ((dir === 'LONG' && btc.change15 < -0.1) || (dir === 'SHORT' && btc.change15 > 0.1))) add(btc.change15 * (dir === 'LONG' ? -1 : 1) > 0.5 ? 3 : 2, 'BTC 단기 방향과 충돌');
+  if (btcDirection && !btc) add(3, 'BTC 데이터 없음');
   if (row.oi15 >= 3) add(1, `15분 OI 급증 (${row.oi15.toFixed(2)}%)`);
   else if (row.oi15 < 0) add(1, `15분 OI 감소 (${row.oi15.toFixed(2)}%) · 신규 참여 약함`);
   const fa = Math.abs(row.funding);
