@@ -33,7 +33,7 @@ function market(k, { fail15 = false, calls = [] } = {}) {
     return okx(url, init);
   };
 }
-async function scenario({ opp = true, sig = null, fail15 = false, throwSig = false, roundtrip = false, paper = false } = {}) {
+async function scenario({ opp = true, sig = null, fail15 = false, throwSig = false, roundtrip = false, paper = false, shortPaper = false } = {}) {
   const { analyze } = await import('../analysis.mjs'), main = [], oppMsgs = [], sigMsgs = [], calls = [], outs = [];
   let state = {}; const row0 = { ...analyze('BTCUSDT', rawMain(), MAIN_NOW), strong: true };
   const save = async () => {}, mainOpt = { collect: async () => ({ rows: [row0], failures: [] }), send: async t => main.push(t), save };
@@ -44,7 +44,7 @@ async function scenario({ opp = true, sig = null, fail15 = false, throwSig = fal
     await cycle({ ...mainOpt, now: MAIN_NOW + st.main, state });
     const now = sNow(st.k) + (st.dt ?? 0), f = market(st.k, { fail15, calls });
     if (opp) await runAfterCycle({ state, save, send: async t => oppMsgs.push(t), env: env('on'), out: () => {}, now, gapMs: 0, fetcher: f });
-    if (sig) await runSignalAfterCycle({ state, save, send: async t => sigMsgs.push(t), env: { RADAR_SIGNAL: sig, ...(paper ? { RADAR_SIGNAL_PAPER: 'on' } : {}) }, out: m => outs.push(m), now, gapMs: 0, fetcher: f, elapsedMs: 1000, ...(throwSig ? { collectHour: async () => { throw new Error('boom'); } } : {}) });
+    if (sig) await runSignalAfterCycle({ state, save, send: async t => sigMsgs.push(t), env: { RADAR_SIGNAL: sig, ...(paper ? { RADAR_SIGNAL_PAPER: 'on' } : {}), ...(shortPaper ? {RADAR_SHORT_TF_PAPER_ONLY:'on'} : {}) }, out: m => outs.push(m), now, gapMs: 0, fetcher: f, elapsedMs: 1000, ...(throwSig ? { collectHour: async () => { throw new Error('boom'); } } : {}) });
   }
   const { opportunity, signal, ...rest } = state; return { main, oppMsgs, sigMsgs, rest, opportunity, signal, state, calls, outs };
 }
@@ -97,3 +97,5 @@ test('통합: 모의 추적(preview + RADAR_SIGNAL_PAPER=on)은 전송 없이 st
     assert.ok(r.outs.some(l => l.startsWith('SIGNAL-PAPER [모의·미검증]')));
   }
 });
+
+test('short timeframe paper-only keeps analysis and records paper without new live candidates', async()=>{const r=await scenario({sig:'on',shortPaper:true,roundtrip:true});assert.equal(r.sigMsgs.length,0);assert.ok(r.signal.paper.open.length+r.signal.paper.closed.length>0);assert.ok(r.signal.paper.comparison['1H']);assert.ok(r.signal.paper.comparison['4H']);assert.ok(Object.values(r.signal.coins).every(c=>c.status!=='active'));assert.equal(r.signal.daily[new Date(sNow(0)).toISOString().slice(0,10)].candidates,0);});
