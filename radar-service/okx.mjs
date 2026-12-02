@@ -113,7 +113,7 @@ export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, con
       liquidityExcluded: sel.liquidityExcluded, minTurnover: sel.cfg.minTurnover, turnoverPct: { p10: pct(0.1), p25: pct(0.25), p50: pct(0.5), p75: pct(0.75), p90: pct(0.9) },
       rotation: { reinit: rotation.reinit, swept: rotation.swept, neverAnalyzed: rotation.neverAnalyzed, lastGapMs: rotation.lastGapMs, lastMissed: rotation.lastMissed, missedTotal: rotation.missedTotal, maxGapMs: rotation.maxGapMs, oldestAt: rotation.oldestAt },
     };
-    return { rows: enrich(filtered, mtf), failures, charts, rotation, backoffMs: stopped ? waitMs(stopped.status, stopped.retryAfter) : 0, limit: stopped && { status: stopped.status, retryAfter: stopped.retryAfter, stage: stopped.stage, partial: true, analyzed: analyzedIds.length, skipped: skipped.length, mtfSkipped },
+    return { rows: enrich(filtered, mtf), failures, charts, market: market.eligible, rotation, backoffMs: stopped ? waitMs(stopped.status, stopped.retryAfter) : 0, limit: stopped && { status: stopped.status, retryAfter: stopped.retryAfter, stage: stopped.stage, partial: true, analyzed: analyzedIds.length, skipped: skipped.length, mtfSkipped },
       stats: { calls: stats.calls, ms: Date.now() - started, mtfSymbols: Object.keys(mtf).filter(k => ['15m', '1H', '4H'].some(tf => mtf[k][tf]?.dir !== 'UNKNOWN')), mtfAttempted: Object.keys(mtf).length, mtfSkipped, scan, universe: { selected: ids, eligible: sel.eligibleCount, priority: sel.priorityStatus, excluded, reasons: reasonCounts, categories: market.categoryCounts } } };
   };
 }
