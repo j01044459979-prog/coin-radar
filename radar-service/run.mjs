@@ -11,6 +11,7 @@ import { runAfterCycle } from './opportunity/integrate.mjs';
 import { runSignalAfterCycle } from './signal/integrate.mjs';   // 실시간 신호(feature flag RADAR_SIGNAL, default off)
 import { sendBriefing } from './signal/top5-briefing.mjs';
 import { followBars } from './signal/multi-follow.mjs';
+import { notifyStudy } from './signal/multi-notice.mjs';
 import { multiStep } from './signal/multi-study.mjs';
 import { runShock } from './signal/shock.mjs';
 import { runRotation } from './signal/rotation-daily.mjs';
@@ -149,8 +150,12 @@ if (args.has('--gate')) {
       const r=multiStep(state.multiStudy,snapshot,extra,Date.now(),recovery.bars);
       r.state.retryAt=recovery.retryAt;
       r.report.followCalls=recovery.calls;
+      const previous=state.multiStudy;
       state.multiStudy=r.state;
-      await save(state);
+      const notice=await notifyStudy({state,previous,charts:snapshot.charts,follow:recovery.bars,
+        now:Date.now(),send:sendRaw,save,enabled:process.env.RADAR_MULTI_NOTICE==='on' &&
+          process.env.RADAR_MULTI_STUDY!=='paper' && !quietMode(process.env)});
+      console.log('MULTI-NOTICE '+JSON.stringify(notice));
       console.log('MULTI-STUDY '+JSON.stringify(r.report));
     } catch { console.log('MULTI-STUDY isolated error'); }
   };
