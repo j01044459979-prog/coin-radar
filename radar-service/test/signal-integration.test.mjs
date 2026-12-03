@@ -98,4 +98,4 @@ test('통합: 모의 추적(preview + RADAR_SIGNAL_PAPER=on)은 전송 없이 st
   }
 });
 
-test('short timeframe paper-only keeps analysis and records paper without new live candidates', async()=>{const r=await scenario({sig:'on',shortPaper:true,roundtrip:true});assert.equal(r.sigMsgs.length,0);assert.ok(r.signal.paper.open.length+r.signal.paper.closed.length>0);assert.ok(r.signal.paper.comparison['1H']);assert.ok(r.signal.paper.comparison['4H']);assert.ok(Object.values(r.signal.coins).every(c=>c.status!=='active'));assert.equal(r.signal.daily[new Date(sNow(0)).toISOString().slice(0,10)].candidates,0);});
+test('short timeframe paper-only keeps analysis and records paper without new live candidates', async()=>{const r=await scenario({sig:'on',shortPaper:true,roundtrip:true});assert.equal(r.sigMsgs.length,0);assert.ok(r.signal.paper.open.length+r.signal.paper.closed.length>0);assert.ok(r.signal.paper.comparison['1H']);assert.ok(r.signal.paper.comparison['4H']);assert.ok(r.signal.paper.entryStudy.books.breakout);assert.ok(Object.values(r.signal.coins).every(c=>c.status!=='active'));assert.equal(r.signal.daily[new Date(sNow(0)).toISOString().slice(0,10)].candidates,0);});

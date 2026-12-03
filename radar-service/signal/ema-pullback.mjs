@@ -27,31 +27,32 @@ export function emaConditionScore({ setup, near, volRel, netRR, riskAtr, chase }
   return Math.round(Object.values(parts).reduce((a, b) => a + b, 0));
 }
 
-export function emaSetup(c1h, c4h, now = Date.now()) {
-  if (!Array.isArray(c1h) || !Array.isArray(c4h) || c1h.length < 60 || c4h.length < 60) return null;
+export function emaSetup(c1h, c4h, now = Date.now(), rejected = null) {
+  const reject = key => { rejected?.(key); return null; };
+  if (!Array.isArray(c1h) || !Array.isArray(c4h) || c1h.length < 60 || c4h.length < 60) return reject('history');
   const last1 = c1h.at(-1), asOf = last1.t + H1;
-  if (asOf > now || now - asOf > 2 * H1) return null;
+  if (asOf > now || now - asOf > 2 * H1) return reject('stale');
   // Do not use a four-hour candle that closes later than the latest confirmed 1H candle.
   const done4 = c4h.filter(b => b.t + H4 <= asOf);
-  if (done4.length < 55) return null;
+  if (done4.length < 55) return reject('history');
   const last4 = done4.at(-1);
-  if (asOf - (last4.t + H4) >= H4) return null;
+  if (asOf - (last4.t + H4) >= H4) return reject('stale');
   const p1 = c1h.map(b => b.c), p4 = done4.map(b => b.c);
   const e20 = ema(p1, 20).at(-1), e50 = ema(p1, 50).at(-1);
   const f20 = ema(p4, 20).at(-1), f50 = ema(p4, 50).at(-1);
   const a1 = atr(c1h, 14).at(-1);
-  if (![e20, e50, f20, f50, a1].every(ok)) return null;
+  if (![e20, e50, f20, f50, a1].every(ok)) return reject('indicators');
   const long = e20 > e50 && f20 > f50 && last1.c > e50 && last4.c > f50;
   const short = e20 < e50 && f20 < f50 && last1.c < e50 && last4.c < f50;
-  if (!long && !short) return null;
+  if (!long && !short) return reject('trend');
   const s = long ? 1 : -1;
-  if (Math.abs(last1.c - e20) > EMA_RULES.proximityAtr * a1) return null;
+  if (Math.abs(last1.c - e20) > EMA_RULES.proximityAtr * a1) return reject('distance');
   const touched = c1h.slice(-4).some(b => b.l <= e20 + EMA_RULES.touchAtr * a1 && b.h >= e20 - EMA_RULES.touchAtr * a1);
-  if (!touched) return null;
+  if (!touched) return reject('touch');
   return { dir: long ? 'LONG' : 'SHORT', s, ema20: e20, ema50: e50, atr1: a1, asOf, c1h, c4h: done4, price: last1.c };
 }
 
-export function evaluateEmaPullback({ setup, c15, now }, { minRR = 1.5, validMin = 45 } = {}) {
+export function evaluateEmaPullback({ setup, c15, now }, { minRR = 1.5, validMin = 45, volumeFloor = EMA_RULES.volume } = {}) {
   if (!setup) return { status: 'WAIT', why: 'EMA 4H·1H 추세/EMA20 접근 대기' };
   const { dir, s, ema20: e20, ema50: e50, atr1: a1 } = setup;
   if (!Array.isArray(c15) || c15.length < SIG.minBars15) return { status: 'WAIT', why: 'EMA 15분봉 부족' };
@@ -74,7 +75,7 @@ export function evaluateEmaPullback({ setup, c15, now }, { minRR = 1.5, validMin
   const meanVol = amounts.length === 20 && amounts.every(q => Number.isFinite(q) && q >= 0)
     ? amounts.reduce((a, b) => a + b, 0) / amounts.length : null;
   const volRel = meanVol > 0 && Number.isFinite(last.q) ? last.q / meanVol : null;
-  if (volRel === null || volRel < EMA_RULES.volume) block('거래량 미확인/평균 미달');
+  if (volRel === null || volRel < volumeFloor) block('거래량 미확인/평균 미달');
   // Targets must be price levels actually seen on already confirmed hourly candles.
   const l = dir === 'LONG', candidates = [
     { price: l ? Math.max(...setup.c1h.slice(-73, -1).map(b => b.h)) : Math.min(...setup.c1h.slice(-73, -1).map(b => b.l)), source: '최근 1H 고저점' },

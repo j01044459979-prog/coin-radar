@@ -137,3 +137,13 @@ test('EMA diagnostics use stored closed records without changing them', () => {
   assert.equal(d.byScore.find(x => x.key === '70-79').n, 2);
   assert.equal(JSON.stringify(paper), before, 'read-only');
 });
+
+test('paper volume experiment preserves default EMA and rejects missing volume',()=>{
+  const {c1h,c4h,c15}=fixture(), setup=emaSetup(c1h,c4h,NOW);
+  const input={setup,c15,now:NOW};
+  c15.at(-1).q=900;
+  assert.equal(evaluateEmaPullback(input).status,'OBSERVE');
+  assert.equal(evaluateEmaPullback(input,{volumeFloor:0.8}).status,'CANDIDATE');
+  c15.at(-1).q=null;
+  assert.equal(evaluateEmaPullback(input,{volumeFloor:0.8}).status,'OBSERVE');
+});
