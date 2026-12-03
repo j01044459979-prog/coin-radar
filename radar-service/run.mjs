@@ -10,6 +10,7 @@ import { modeOf } from './opportunity/config.mjs';           // opportunity rada
 import { runAfterCycle } from './opportunity/integrate.mjs';
 import { runSignalAfterCycle } from './signal/integrate.mjs';   // 실시간 신호(feature flag RADAR_SIGNAL, default off)
 import { sendBriefing } from './signal/top5-briefing.mjs';
+import { runShock } from './signal/shock.mjs';
 import { runRotation } from './signal/rotation-daily.mjs';
 import { createDigest } from './signal/digest.mjs';               // 관찰 알림 1시간 통합(RADAR_WATCH_DIGEST, 기본 on)
 import { quietMode, mutedSender, focusAlerts } from './quiet.mjs';          // P1: RADAR_TELEGRAM_QUIET(기본 off)
@@ -121,10 +122,19 @@ if (args.has('--gate')) {
   if (focus && Object.keys(digest.state.items).length) { digest.state.items = {}; await save(state); }
   const render = renderChart;
   let snapshot = null;
-  const collectForCycle = async (...args) => { snapshot = null; const result = await collect(...args); snapshot = { ...result, at: Date.now() }; return result; };
+  const collectForCycle = async (...args) => { snapshot = null; const marketAt = Date.now(); const result = await collect(...args); snapshot = { ...result, marketAt, at: Date.now() }; return result; };
   const top5 = async () => {
     try { const r = await sendBriefing({ state, snapshot, now: Date.now(), send: sendRaw, save, env: process.env, quiet: quiet && !focus, silent: focus }); if (!r.skipped || r.skipped !== 'off-or-not-due') console.log('TOP5 ' + JSON.stringify(r)); }
     catch { console.log('TOP5 isolated error'); }
+  };
+  const shock = async () => {
+    if (process.env.RADAR_SOURCE === 'binance') return;
+    try {
+      const mode = process.env.RADAR_SHOCK || 'on';
+      const r = await runShock({state,snapshot,now:Date.now(),send:sendRaw,save,
+        mode:mode==='on' && quietMode(process.env) ? 'paper' : mode});
+      console.log('SHOCK '+JSON.stringify(r));
+    } catch { console.log('SHOCK isolated error'); }
   };
   const rotationPump = async () => { try { const r = await runRotation({state,snapshot,now:Date.now(),send:sendRaw,save,env:process.env}); if(!r.skipped) console.log('ROTATION '+JSON.stringify(r)); } catch { console.log('ROTATION isolated error'); } };
   if (args.has('--once')) {
@@ -133,7 +143,7 @@ if (args.has('--gate')) {
     state.lastSlot = Math.max(Number(state.lastSlot) || 0, Number.isFinite(slot) && process.env.RADAR_SLOT ? slot : slotOfTime(Date.now()));
     await save(state);
     console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet })));
-    await opportunity({ send });
+    await shock(); await opportunity({ send });
     await signal({ send, sendPhoto });                                      // A급 신호·무효화는 항상 그대로 전송
     if (!focus) { const d = await digest.flush(sendRaw, Date.now()); console.log('DIGEST ' + JSON.stringify({ on: digest.on, ...d, pending: Object.keys(digest.state.items).length })); }
     if (digest.dirty) { await save(state); digest.clean(); }
@@ -147,7 +157,7 @@ if (args.has('--gate')) {
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { stopped = true; clearTimeout(timer); wake?.(); });
     while (!stopped) {
       snapshot = null;
-      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await opportunity({ send }); await signal({ send, sendPhoto }); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); await rotationPump(); }
+      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await shock(); await opportunity({ send }); await signal({ send, sendPhoto }); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); await rotationPump(); }
       catch { console.error('분석/알림 처리 실패: 다음 주기에 재확인'); }
       // Start shortly after each 5-minute boundary, never overlap cycles.
       if (!stopped) await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, 300000 - Date.now() % 300000 + 5000); });
