@@ -60,6 +60,6 @@ test('OPPORTUNITY: 삼키는 전송기를 써도 분석·상태 갱신은 실제
 test('배선: 워크플로 기본값은 off, run.mjs 는 조용한 모드에서 A급 신호 전송기를 바꾸지 않는다', () => {
   const wf = readFileSync(new URL('../../.github/workflows/radar.yml', import.meta.url), 'utf8'), run = readFileSync(new URL('../run.mjs', import.meta.url), 'utf8');
   assert.match(wf, /RADAR_TELEGRAM_QUIET: \$\{\{ vars\.RADAR_TELEGRAM_QUIET \|\| 'off' \}\}/);
-  assert.match(run, /await signal\(\{ send, sendPhoto \}\)/); assert.match(run, /\.\.\.options, \.\.\.\(quiet \? \{ send: muted\.send \} : \{\}\)/);
+  assert.match(run, /await signal\(\{ send, sendPhoto, observeFrames \}\)/); assert.match(run, /\.\.\.options, \.\.\.\(quiet \? \{ send: muted\.send \} : \{\}\)/);
   assert.match(run, /quietReports: quiet/); assert.doesNotMatch(run, /RADAR_OPPORTUNITY.*= *'off'/);
 });
