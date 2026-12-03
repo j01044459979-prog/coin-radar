@@ -59,25 +59,26 @@ export function accumulationRetestPlan(x) {
     'ℹ️ %는 관심가 대비 가격변동 · 레버리지·비용 미반영',
   ];
 }
-export function accumulationWatch(c1h, now, P = ACCUMULATION) {
-  if (!Array.isArray(c1h) || c1h.length < P.minBars || !Number.isFinite(now)) return null;
+export function accumulationWatch(c1h, now, P = ACCUMULATION, rejected = null) {
+  const reject = key => { rejected?.(key); return null; };
+  if (!Array.isArray(c1h) || c1h.length < P.minBars || !Number.isFinite(now)) return reject('history');
   const cs = c1h.slice(-P.minBars);
-  if (!clean(cs)) return null;
+  if (!clean(cs)) return reject('clean');
   const last = cs.at(-1), closeT = last.t + H1;
-  if (closeT > now || now - closeT >= H1) return null; // no future/stale bars
+  if (closeT > now || now - closeT >= H1) return reject('stale'); // no future/stale bars
   const box = cs.slice(-P.boxBars - 1, -1);
   const upper = Math.max(...box.map(b => b.h)), lower = Math.min(...box.map(b => b.l));
   const boxPct = (upper - lower) / ((upper + lower) / 2) * 100;
-  if (!(boxPct >= P.minBoxPct && boxPct <= P.maxBoxPct)) return null;
+  if (!(boxPct >= P.minBoxPct && boxPct <= P.maxBoxPct)) return reject('box');
   // Prior 20h vs recent 20h. The trigger bar cannot manufacture its own "squeeze".
   const older = cs.slice(-45, -25), recent = cs.slice(-25, -5);
   const oldW = width(older.map(b => b.c)), newW = width(recent.map(b => b.c));
-  if (!(oldW > 0 && newW !== null && newW / oldW <= P.squeezeRatio)) return null;
+  if (!(oldW > 0 && newW !== null && newW / oldW <= P.squeezeRatio)) return reject('compression');
   const squeeze = newW / oldW;
   // Quote-turnover-weighted CMF / OBV are imperfect activity proxies, not proof of accumulation.
   const pressure = cs.slice(-21);
   const vol = pressure.slice(1).map(b => b.q), total = vol.reduce((s, v) => s + v, 0);
-  if (!(total > 0)) return null;
+  if (!(total > 0)) return reject('volume');
   let cmfSum = 0, flowSum = 0;
   for (let i = 1; i < pressure.length; i++) {
     const b = pressure[i], range = b.h - b.l;
@@ -85,9 +86,9 @@ export function accumulationWatch(c1h, now, P = ACCUMULATION) {
     flowSum += Math.sign(b.c - pressure[i - 1].c) * b.q;
   }
   const cmf = cmfSum / total, flow = flowSum / total;
-  if (!(cmf >= P.minCmf && flow >= P.minFlow)) return null;
+  if (!(cmf >= P.minCmf && flow >= P.minFlow)) return reject('flow');
   const meanQ = average(box.slice(-20).map(b => b.q));
-  if (!(meanQ > 0)) return null;
+  if (!(meanQ > 0)) return reject('meanVolume');
   const volMultiple = last.q / meanQ;
   const breakPct = (last.c / upper - 1) * 100;
   const upperWick = last.h - Math.max(last.c, last.o), candle = last.h - last.l;
@@ -96,7 +97,7 @@ export function accumulationWatch(c1h, now, P = ACCUMULATION) {
     candle > 0 && upperWick / candle <= 0.35 && box.at(-1).c <= upper;
   const near = breakPct <= 0 && breakPct >= -P.nearHighPct &&
     volMultiple >= 0.75 && volMultiple < P.breakoutVol * 1.4;
-  if (!breakout && !near) return null;
+  if (!breakout && !near) return reject('proximity');
   const stage = breakout ? 'BREAKOUT' : 'WATCH';
   const score = Math.min(100, Math.round(
     25 * Math.max(0, Math.min(1, (1 - squeeze) / 0.5)) +
@@ -105,7 +106,7 @@ export function accumulationWatch(c1h, now, P = ACCUMULATION) {
     15 * Math.max(0, Math.min(1, volMultiple / (breakout ? 2 : 1.4))) +
     15 * (breakout ? 1 : Math.max(0, 1 - Math.abs(breakPct) / P.nearHighPct))
   ));
-  if (score < 55) return null; // descriptive selection threshold, NOT win probability
+  if (score < 55) return reject('score'); // descriptive selection threshold, NOT win probability
   return { stage, score, upper, lower, boxPct, breakPct, squeeze,
     cmf, flow, volMultiple, asOf: closeT, close: last.c };
 }

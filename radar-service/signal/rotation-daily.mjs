@@ -26,13 +26,14 @@ export function updateRotation(prev,market,rows,now){
       t.lastSeen=now;
     }
   }
-  const alerts=[];
+  const alerts=[],blocked={};
+  const miss=key=>{blocked[key]=(blocked[key]??0)+1;};
   if(st.lastHour!==hour){
     st.lastHour=hour;
     const quotes=new Map(market.map(x=>[x.instId,x])), analysis=new Map((rows??[]).map(x=>[x.instId,x]));
     for(const [id,t] of Object.entries(st.tracks)){
       if(now-t.lastSeen>30*D)continue;
-      const q=quotes.get(id);if(!valid(q?.last))continue;
+      const q=quotes.get(id);if(!valid(q?.last)){miss('missingQuote');continue;}
       const price=q.last;
       if(price>=t.peak){
         if(t.phase==='rebound'){t.cycles++;t.phase='watch';}
@@ -48,7 +49,14 @@ export function updateRotation(prev,market,rows,now){
           const r=analysis.get(id),h=r?.mtf?.['1H'],f=r?.mtf?.['4H'];
           const fresh=(v,span)=>Number.isFinite(v?.lastClosedAt)&&v.lastClosedAt<=now&&now-v.lastClosedAt<=span+120000;
           const rebound=100*(price/t.low-1);
-          if(rebound>=3&&drop<=-3&&fresh(h,H)&&fresh(f,4*H)&&h.dir==='UP'&&f.dir==='UP'&&valid(h.support?.at(-2))&&h.support.at(-1)>h.support.at(-2)&&Number.isFinite(r.volume)&&r.volume>=1.5){
+          const checks={
+            rebound:rebound>=3, distance:drop<=-3, fresh:fresh(h,H)&&fresh(f,4*H),
+            trend:h?.dir==='UP'&&f?.dir==='UP',
+            support:valid(h?.support?.at(-2))&&h.support.at(-1)>h.support.at(-2),
+            volume:Number.isFinite(r?.volume)&&r.volume>=1.5
+          };
+          for(const [key,ok] of Object.entries(checks))if(!ok)miss(key);
+          if(Object.values(checks).every(Boolean)){
             t.phase='rebound';t.reboundAt=now;
             alerts.push({id,price,drop,rebound});
           }
@@ -57,7 +65,7 @@ export function updateRotation(prev,market,rows,now){
       t.lastPrice=price;t.drop=drop;t.checkedAt=now;
     }
   }
-  return {state:st,daily,alerts};
+  return {state:st,daily,alerts,blocked};
 }
 export function dailyText(st,date){
   const d=st.days[date],p=d.picks;
@@ -89,5 +97,5 @@ export async function runRotation({state,snapshot,now,send,save,env={}}){
   // Observation alert is isolated from existing entry pipeline. At most one batch per hour.
   if(r.alerts.length)try{await send(['♻️ 순환 펌핑 재상승 관찰',...r.alerts.map(a=>short(a.id)+' · 고점 대비 '+pct(a.drop)+' · 저점 반등 '+pct(a.rebound)),'1H/4H 상승 구조 및 거래량 회복 확인 · 진입 신호 아님'].join('\n'));}catch{console.log('ROTATION rebound delivery unconfirmed');}
   if(r.daily)await save(state);
-  return {daily:r.daily,status:r.daily?r.state.days[date].status:null,alerts:r.alerts.length};
+  return {daily:r.daily,status:r.daily?r.state.days[date].status:null,alerts:r.alerts.length,blocked:r.blocked};
 }

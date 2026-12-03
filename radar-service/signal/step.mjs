@@ -33,6 +33,7 @@ import { candidateMessage, invalidatedMessage, summaryLine } from './message.mjs
 import { r9Decorate, r9Caption } from './rich300.mjs';
 import { signalTransition } from './transition.mjs';
 import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
+import { studyStep } from './entry-study.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
 import { scaleDecorate, scaleCaption } from './scale-decorate.mjs';
@@ -229,12 +230,17 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
     return { ...base, failed: hourData.fatal.message, saveError };
   }
   // 1H·4H 분석 → 15분봉이 필요한 코인만 추린다
+  const rejected = {};
+  const track = prefix => key => {
+    const name = prefix+'_'+key;
+    rejected[name]=(rejected[name]??0)+1;
+  };
   const rows = [];
   for (const [instId, entry] of Object.entries(hourData.coins)) {
     const symbol = entry.symbol;
     if (entry.status !== 'fresh') { rows.push({ symbol, instId, why: entry.reason ?? entry.status, pending: entry.status === 'pending' }); continue; }
     rows.push({ symbol, instId, a: analyze(entry.c1h, entry.c4h, hourData.btc4h), c1h: entry.c1h,
-      ...(emaEnabled ? { ema: emaSetup(entry.c1h, entry.c4h, now) } : {}),
+      ...(emaEnabled ? { ema: emaSetup(entry.c1h, entry.c4h, now, track('ema')) } : {}),
       c4h: entry.c4h });
   }
   const need = rows.filter(r => r.a?.status === 'ok' && (r.a.stage >= 2 || sg.coins[r.symbol]?.status === 'active' || watchPaper?.open.some(t => t.symbol === r.symbol) || paper?.coins[r.symbol]?.status === 'active' ||
@@ -312,7 +318,7 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
   const accAll = accMode === 'off' ? [] : rows.flatMap(r => {
     if (!r.c1h) return [];
     try {
-      const entry = accumulationWatch(r.c1h, now);
+      const entry = accumulationWatch(r.c1h, now, ACCUMULATION, track('acc'));
       if (!entry) return [];
       const context = btcContext({ btc4h: hourData.btc4h, btc1h: btcHourly,
         coin1h: r.c1h, dir: 'LONG', at: entry.asOf });
@@ -373,7 +379,7 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
   const dcAll = dcMode !== 'on' ? [] : rows.flatMap(r => {
     if (!r.c1h || !r.c4h) return [];
     try {
-      const entry = evaluateDonchian(r.c1h, r.c4h, now);
+      const entry = evaluateDonchian(r.c1h, r.c4h, now, DONCHIAN, track('dc'));
       return entry ? [{ symbol: r.symbol, entry, key: r.symbol + ':' + entry.stage }] : [];
     } catch { return []; }
   }).sort((a, b) => Number(b.entry.stage === 'BREAKOUT') - Number(a.entry.stage === 'BREAKOUT') ||
@@ -487,6 +493,29 @@ export async function signalStep({ now, state, env = process.env, fetcher = fetc
     try { paperRunner(paper, { evaluations, bars: barsMap, now }); if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); paperChanged = true;
       if(shortPaperOnly) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
     catch (error) { base.paperError = String(error.message).slice(0, 80); }
+  }
+  if (shortPaperOnly && paperChanged && env.RADAR_ENTRY_STUDY !== 'off') {
+    try {
+      const inputs = rows.filter(r => barsMap[r.symbol]).map(r => ({
+        symbol:r.symbol, a:r.a, setup:emaEnabled ? r.ema : null, c15:barsMap[r.symbol]
+      }));
+      const routing = {...rejected,scanned:rows.length, analyzed:base.analyzed, evaluated:inputs.length,
+        emaSetups:base.emaSetups, focusSlots:Number(focus),
+        focusSuppressedDonchian:focus?dcAlerts.length:0, focusSuppressedAccumulation:focus?accWatch.length:0,
+        donchianEligible:dcEligible.length, donchianSelected:base.donchian.selected,
+        accumulationEligible:base.accumulation.eligible, accumulationSelected:base.accumulation.selected};
+      for (const r of rows) {
+        const key = r.a?.status === 'ok' ? 'stage'+r.a.stage : 'unavailable';
+        routing[key]=(routing[key]??0)+1;
+        for(const check of r.a?.checks??[]) if(!check.ok){
+          const reason='unmet_'+check.key;
+          routing[reason]=(routing[reason]??0)+1;
+        }
+      }
+      const study=studyStep(paper.entryStudy,inputs,barsMap,now,{minRR:cfg.minRR,validMin:cfg.validMin},routing);
+      paper.entryStudy=study.state;
+      base.entryStudy=study.summary;
+    } catch { base.entryStudyError=true; }
   }
   if (!live) {
     if (paperChanged) { const keep = normalizeSignal(state.signal); keep.paper = paper; state.signal = keep; await safeSave(); }   // preview 모드에서도 모의 기록(paper)만 저장한다(RADAR_SIGNAL_PAPER=on일 때만). 일일 집계·장부·슬롯 등 다른 신호 상태는 쓰지 않는다

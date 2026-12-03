@@ -15,18 +15,19 @@ const positive = n => Number.isFinite(n) && n > 0;
 const changePct = (value, basis) => ((value / basis) - 1) * 100;
 const timeKst = ms => new Date(ms + 9 * H1).toISOString().slice(5, 16).replace('T', ' ');
 
-export function evaluateDonchian(c1h, c4h, now, P = DONCHIAN) {
+export function evaluateDonchian(c1h, c4h, now, P = DONCHIAN, rejected = null) {
+  const reject = key => { rejected?.(key); return null; };
   if (!Number.isFinite(now) || !Array.isArray(c1h) || !Array.isArray(c4h) ||
-      c1h.length < 25 || c4h.length < P.trendEma + 2) return null;
+      c1h.length < 25 || c4h.length < P.trendEma + 2) return reject('history');
   const b4 = c4h.at(-1), b1 = c1h.at(-1);
   const close4 = b4.t + H4, close1 = b1.t + H1;
   if (close4 > now || close1 > now || now - close4 >= H4 ||
-      now - close1 >= 2 * H1) return null;
+      now - close1 >= 2 * H1) return reject('stale');
   const upper = priorHigh(c4h, c4h.length - 1, P.bars);
   const lower = priorLow(c4h, c4h.length - 1, P.bars);
   const a4 = atr(c4h, P.atrBars).at(-1);
   const e200 = ema(c4h.map(b => b.c), P.trendEma).at(-1);
-  if (![upper, lower, a4, e200].every(positive) || upper <= lower) return null;
+  if (![upper, lower, a4, e200].every(positive) || upper <= lower) return reject('indicators');
   const longTrend = b4.c > e200;
   const shortTrend = b4.c < e200;
   const longBreak = longTrend && b4.c > upper && b4.c > b4.o;
@@ -37,10 +38,10 @@ export function evaluateDonchian(c1h, c4h, now, P = DONCHIAN) {
       ((longBreak && chaseLong <= P.chaseAtr) || (shortBreak && chaseShort <= P.chaseAtr))) {
     const dir = longBreak ? 'LONG' : 'SHORT', sign = longBreak ? 1 : -1;
     const entry = b4.c, risk = P.stopAtr * a4;
-    if (!(risk / entry * 100 <= P.maxRiskPct)) return null;
+    if (!(risk / entry * 100 <= P.maxRiskPct)) return reject('risk');
     const stop = entry - sign * risk;
     const t1 = entry + sign * 2.5 * risk, t2 = entry + sign * 4 * risk;
-    if (![stop, t1, t2].every(positive)) return null;
+    if (![stop, t1, t2].every(positive)) return reject('price');
     const earlier = c4h.slice(-21, -1).map(b => b.q).filter(positive);
     const avgVol = earlier.length >= 10 ? earlier.reduce((a, b) => a + b, 0) / earlier.length : null;
     const volRel = avgVol && positive(b4.q) ? b4.q / avgVol : null;
@@ -61,7 +62,7 @@ export function evaluateDonchian(c1h, c4h, now, P = DONCHIAN) {
         score: Math.round(50 + 40 * (1 - (longNear ? distUp : distDown) / P.watchAtr)) };
     }
   }
-  return null;
+  return reject(longBreak || shortBreak ? (now-close4 > P.entryAgeMs ? 'age' : 'chase') : 'channel');
 }
 
 export function donchianMessage(symbol, signal) {
