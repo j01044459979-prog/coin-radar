@@ -70,7 +70,9 @@ export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, con
           oi: { symbol, openInterest: oi.oiCcy, time: oi.ts }, // 기초자산 수량 기준(가격 변동 영향 제외)
           history: history.map(h => ({ timestamp: h[0], sumOpenInterest: h[2], sumOpenInterestValue: h[3] })),
         };
-        rows.push({ ...analyze(symbol, raw, now + (Date.now() - started)), turnover24h: turn24[instId] ?? null, source: SOURCE.label, sourceUrl: `${base}/public/mark-price?instType=SWAP&instId=${instId}`, instId });
+        rows.push({ ...analyze(symbol, raw, now + (Date.now() - started)), periodHours:(Number(funding.fundingTime)-Number(funding.prevFundingTime))/3600000,
+          settles:Number(funding.fundingTime), fundingAt:Number(funding.ts),
+          turnover24h: turn24[instId] ?? null, source: SOURCE.label, sourceUrl: `${base}/public/mark-price?instType=SWAP&instId=${instId}`, instId });
         analyzedIds.push(instId);
         perSymbol = Math.max(perSymbol, Date.now() - t0);
       } catch (error) {
