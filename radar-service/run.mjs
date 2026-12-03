@@ -12,6 +12,7 @@ import { runSignalAfterCycle } from './signal/integrate.mjs';   // 실시간 신
 import { sendBriefing } from './signal/top5-briefing.mjs';
 import { followBars } from './signal/multi-follow.mjs';
 import { notifyStudy } from './signal/multi-notice.mjs';
+import { tenStep } from './signal/ten-study.mjs';
 import { multiStep } from './signal/multi-study.mjs';
 import { runShock } from './signal/shock.mjs';
 import { runRotation } from './signal/rotation-daily.mjs';
@@ -144,7 +145,17 @@ if (args.has('--gate')) {
   const study = async () => {
     const extra=frames;
     frames={};
-    if (!snapshot || process.env.RADAR_SOURCE==='binance' || process.env.RADAR_MULTI_STUDY==='off') return;
+    if (!snapshot || process.env.RADAR_SOURCE==='binance') return;
+    if (process.env.RADAR_TEN_STUDY !== 'off') {
+      try {
+        const frames4h={...Object.fromEntries(Object.entries(snapshot.charts??{}).map(([k,v])=>[k,v['4H']])),...extra};
+        const t=tenStep(state.tenStudy,frames4h,Date.now());
+        state.tenStudy=t.state;
+        await save(state);
+        console.log('TEN-STUDY '+JSON.stringify(t.report));
+      } catch { console.log('TEN-STUDY isolated error'); }
+    }
+    if (process.env.RADAR_MULTI_STUDY==='off') return;
     try {
       const recovery=await followBars(state.multiStudy,snapshot,Date.now());
       const r=multiStep(state.multiStudy,snapshot,extra,Date.now(),recovery.bars);

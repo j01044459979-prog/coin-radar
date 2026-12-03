@@ -61,6 +61,7 @@ jobs:
       RADAR_TELEGRAM_QUIET: ${{ vars.RADAR_TELEGRAM_QUIET || 'off' }}  # on이면 일반 후보(OPPORTUNITY)·정기 보고·사이클 긴급 알림의 Telegram 전송만 끈다(분석·상태·A급 신호·장애 알림은 유지). 기본 off = 기존 동작
       RADAR_MOMENTUM_5M: ${{ vars.RADAR_MOMENTUM_5M || 'experimental' }}   # 5분봉 상승 가속 모멘텀(LONG): off|experimental|on. 검증 통과 전에는 on이어도 🟡 실험 관찰로만 나가며(진입 검토 승격 없음), 진입 기록·주문 없음
       RADAR_TOP5_BRIEFING: ${{ vars.RADAR_TOP5_BRIEFING || 'on' }} # KST 06/12/17/23 watch-only; no extra market requests
+      RADAR_TEN_STUDY: ${{ vars.RADAR_TEN_STUDY || 'on' }}
       RADAR_MULTI_NOTICE: ${{ vars.RADAR_MULTI_NOTICE || 'on' }}
       RADAR_MULTI_STUDY: ${{ vars.RADAR_MULTI_STUDY || 'on' }}
       RADAR_SHOCK: ${{ vars.RADAR_SHOCK || 'on' }}
