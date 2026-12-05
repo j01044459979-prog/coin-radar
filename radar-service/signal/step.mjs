@@ -188,6 +188,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const cfg = signalSettings(env), mode = cfg.mode, fibSetting = fibMode(env), emaEnabled = String(env.RADAR_EMA_PULLBACK ?? '').toLowerCase() === 'on';
   // Independent opt-in for *new live* EMA alerts. Paper tracking and prior alert invalidations stay active.
   const shortPaperOnly = String(env.RADAR_SHORT_TF_PAPER_ONLY ?? 'off').toLowerCase() === 'on';
+  const compareTf = shortPaperOnly || String(env.RADAR_TF_COMPARISON ?? '').toLowerCase() === 'on';
   const emaLive = !shortPaperOnly && String(env.RADAR_EMA_LIVE ?? 'off').toLowerCase() === 'on';
   if (mode === 'off') return { mode, skipped: 'off' };
   const expired = name => { if (checkpoint) checkpoint(name); return clock() > deadline; };
@@ -200,7 +201,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   if (emaEnabled) sg.emaCoins ??= {};
   if (now < sg.retryAt) return { mode, skipped: 'backoff', until: sg.retryAt };
   const paperOn = cfg.paper || shortPaperOnly, paper = paperOn ? normalizePaper(sg.paper) : null;
-  const comparison = shortPaperOnly ? comparisonOpen(paper?.comparison) : [];
+  const comparison = compareTf ? comparisonOpen(paper?.comparison) : [];
   const watchPaper = comparison.length ? {...paper,open:[...(paper?.open??[]),...comparison]} : paper;                    // 모의매매 추적(기본 off)
   let saveError = null;
   const safeSave = async () => { try { await save(state); return true; } catch (error) { saveError = String(error.message).slice(0, 80); sg.lastError = `state save: ${saveError}`; return false; } };
@@ -292,7 +293,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     const ev = pullback ?? baseSignal;
     lines.push(summaryLine(r.symbol, ev));
     evaluations.push({ symbol: r.symbol, ev, a: r.a, c15: c.c15 }); barsMap[r.symbol] = c.c15;
-    if(shortPaperOnly) for(const [tf, signal] of Object.entries(compareHigherFrames({a:r.a,c15:c.c15,c1h:r.c1h,c4h:r.c4h,now},{minRR:cfg.minRR,validMin:cfg.validMin}))) higherEvaluations[tf].push({symbol:r.symbol,ev:signal,a:r.a,c15:c.c15});
+    if(compareTf) for(const [tf, signal] of Object.entries(compareHigherFrames({a:r.a,c15:c.c15,c1h:r.c1h,c4h:r.c4h,now},{minRR:cfg.minRR,validMin:cfg.validMin}))) higherEvaluations[tf].push({symbol:r.symbol,ev:signal,a:r.a,c15:c.c15});
     if (ev.status === 'OBSERVE') base.observing++;
     const tr = signalTransition(prev, ev, { symbol: r.symbol, a: r.a, c15: c.c15, now, cooldownMs: SIG.cooldownMs });
     if (tr.event && (!shortPaperOnly || tr.event.type !== 'candidate')) items.push({ symbol: r.symbol, event: tr.event, committed: tr.committed, score: ev.score ?? 0, rr: ev.t1?.net ?? 0 });
@@ -495,10 +496,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   let paperChanged = false;
   if (paperOn) {
     try { paperRunner(paper, { evaluations, bars: barsMap, now }); if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); paperChanged = true;
-      if(shortPaperOnly) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
+      if(compareTf) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
     catch (error) { base.paperError = String(error.message).slice(0, 80); }
   }
-  if (shortPaperOnly && paperChanged && env.RADAR_ENTRY_STUDY !== 'off') {
+  if (compareTf && paperChanged && env.RADAR_ENTRY_STUDY !== 'off') {
     try {
       const inputs = rows.filter(r => barsMap[r.symbol]).map(r => ({
         symbol:r.symbol, a:r.a, setup:emaEnabled ? r.ema : null, c15:barsMap[r.symbol]

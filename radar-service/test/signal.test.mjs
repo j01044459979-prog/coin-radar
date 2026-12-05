@@ -187,6 +187,7 @@ test('설정: 기본 off·잘못된 값은 안전한 기본값, 범위 검사', 
   const s = signalSettings({ RADAR_SIGNAL: 'on', RADAR_SIGNAL_VALID_MIN: '30', RADAR_SIGNAL_MIN_RR: '2.5', RADAR_SIGNAL_MAX_PER_DAY: '5' }); assert.deepEqual([s.validMin, s.minRR, s.maxPerDay], [30, 2.5, 5]);
   const bad = signalSettings({ RADAR_SIGNAL_VALID_MIN: '5', RADAR_SIGNAL_MIN_RR: '0.5', RADAR_SIGNAL_MAX_PER_DAY: '999' }); assert.deepEqual([bad.validMin, bad.minRR, bad.maxPerDay], [45, 1.5, 20]);
   assert.equal(signalSettings({ RADAR_SIGNAL_VALID_MIN: '45abc' }).validMin, 45);
+  assert.equal(signalSettings({ RADAR_SIGNAL_MAX_PER_DAY: 'unlimited' }).maxPerDay, Infinity);
 });
 
 // ── 실행 단계 ──
@@ -392,14 +393,15 @@ test('연결부: 꺼져 있으면 null·호출 없음, 시간 예산이 부족�
   const skipped = await runSignalAfterCycle({ state: oppState(), save: async () => {}, env: { RADAR_SIGNAL: 'on' }, send: async () => {}, elapsedMs: 290000, out: m => out.push(m) }); assert.equal(skipped.skipped, 'time-budget'); assert.match(out[0], /^SIGNAL .*time-budget/);
   const r = run({ env: { RADAR_SIGNAL: 'preview' } }); const logs = []; const res = await runSignalAfterCycle({ ...r.args, elapsedMs: 1000, out: m => logs.push(m), now: NOW }); assert.equal(res.candidates, 1); assert.ok(logs.some(l => l.startsWith('SIGNAL ') && l.includes('진입 후보'))); assert.ok(logs.some(l => l.includes('===== SIGNAL message')));
 });
-test('운영 파일: radar.yml의 스케줄·권한·동시성은 그대로이고 신호 변수 4개가 기본 off/안전값으로 추가됨, run.mjs는 예외를 삼키는 호출만 추가', () => {
+test('운영 파일: 기존 스케줄·읽기 권한·동시성 보존, 15분 후보 활성 및 일일 상한 해제, 모의 비교 유지', () => {
   const yml = readFileSync(new URL('../../.github/workflows/radar.yml', import.meta.url), 'utf8');
   assert.match(yml, /cron: '\*\/5 \* \* \* \*'/); assert.match(yml, /group: radar/); assert.match(yml, /timeout-minutes: 8/); assert.match(yml, /permissions:\n  contents: read\n  actions: read/);
-  assert.match(yml, /RADAR_SIGNAL: \$\{\{ vars\.RADAR_SIGNAL \|\| 'off' \}\}/); assert.match(yml, /RADAR_SIGNAL_VALID_MIN: \$\{\{ vars\.RADAR_SIGNAL_VALID_MIN \|\| '45' \}\}/); assert.match(yml, /RADAR_SIGNAL_MIN_RR: \$\{\{ vars\.RADAR_SIGNAL_MIN_RR \|\| '1\.5' \}\}/); assert.match(yml, /RADAR_SIGNAL_MAX_PER_DAY: \$\{\{ vars\.RADAR_SIGNAL_MAX_PER_DAY \|\| '20' \}\}/); assert.match(yml, /RADAR_SIGNAL_PAPER: \$\{\{ vars\.RADAR_SIGNAL_PAPER \|\| 'off' \}\}/);
+  assert.match(yml, /RADAR_SIGNAL: 'on'/); assert.match(yml, /RADAR_SIGNAL_VALID_MIN: \$\{\{ vars\.RADAR_SIGNAL_VALID_MIN \|\| '45' \}\}/); assert.match(yml, /RADAR_SIGNAL_MIN_RR: \$\{\{ vars\.RADAR_SIGNAL_MIN_RR \|\| '1\.5' \}\}/); assert.match(yml, /RADAR_SIGNAL_MAX_PER_DAY: 'unlimited'/); assert.match(yml, /RADAR_SIGNAL_PAPER: \$\{\{ vars\.RADAR_SIGNAL_PAPER \|\| 'off' \}\}/);
+  assert.match(yml, /RADAR_EMA_LIVE: 'on'/);
   assert.match(yml, /RADAR_OPPORTUNITY: \$\{\{ vars\.RADAR_OPPORTUNITY \|\| 'off' \}\}/);
   assert.ok(!/RADAR_OPPORTUNITY_(TOP|MIN_STAGE|MAX_PER_HOUR|MAX_PER_DAY|FIRST_RUN): .*vars\.RADAR_SIGNAL/.test(yml));
   const run = readFileSync(new URL('../run.mjs', import.meta.url), 'utf8');
-  assert.match(run, /const signal = options => runSignalAfterCycle\(\{ state, save, env: \{ \.\.\.process\.env, RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: 'on' \}, \.\.\.options \}\)\.catch\(\(\) => null\);/); assert.equal((run.match(/await signal\(/g) ?? []).length, 2);
+  assert.match(run, /const signal = options => runSignalAfterCycle\(\{ state, save, env: \{ \.\.\.process\.env, RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: process\.env\.RADAR_SHORT_TF_PAPER_ONLY \|\| 'off', RADAR_TF_COMPARISON: 'on' \}, \.\.\.options \}\)\.catch\(\(\) => null\);/); assert.equal((run.match(/await signal\(/g) ?? []).length, 2);
   assert.ok(run.indexOf('await opportunity({ send });\n    await signal({ send, sendPhoto, observeFrames });') > 0, '기회 레이더 뒤에서만 호출');
 });
 test('주문·계정 API 흔적이 없다: 신호 모듈은 공개 시세 GET과 Telegram 전송만 사용', () => {

@@ -5,7 +5,6 @@ const strength={aligned:'방향 일치',opposed:'방향 반대',middle:'중립',
 const kst=t=>new Date(t+9*H).toISOString().slice(5,16).replace('T',' ');
 const price=x=>Number(x.toPrecision(8)).toString();
 const id=p=>[p.symbol,p.name,p.start].join('/');
-const day=t=>Math.floor((t+9*H)/D);
 const pct=x=>(x>0?'+':'')+x.toFixed(2)+'%';
 
 function candidate(p,bars,now){
@@ -44,29 +43,25 @@ export async function notifyStudy({state,previous,charts,follow={},now,send,save
   const picks=s.open.filter(p=>p.noticeSince&&p.entry&&now-p.noticeSince<=5*F)
     .map(p=>candidate(p,follow[p.symbol]??charts?.[p.symbol]?.['5m'],now)).filter(Boolean)
     .filter(({p})=>!history.some(a=>a.ids.includes(id(p))||
-      (now-a.at<4*H&&a.symbols.includes(p.symbol))))
+      (now-a.at<4*H&&a.ids.some(k=>k.startsWith(p.symbol+'/'+p.name+'/')))))
     .sort((a,b)=>b.priority-a.priority||a.risk-b.risk||a.p.symbol.localeCompare(b.p.symbol));
   for(const p of fresh)p.noticeSince=now;
   result.eligible=picks.length;
   if(!picks.length){await save(state);return result;}
-  if(history.filter(a=>day(a.at)===day(now)).length>=4||history.some(a=>now-a.at<15*60000)){
-    result.status='limited';await save(state);return result;
+  let anyUnknown=false;
+  // Three per message for readability; send all distinct new observations, no daily or cross-symbol interval cap.
+  for(let i=0;i<picks.length;i+=3){
+    const batch=picks.slice(i,i+3);
+    const message=['🔎 리치 전략 관찰 · 검증 중',...batch.map(describe),
+      '한국시간 기준 · 실전 진입 추천이나 주문이 아닙니다. 고정 익절가 없이 모의 추적합니다.'].join('\n\n');
+    const record={at:now,ids:batch.map(x=>id(x.p)),symbols:batch.map(x=>x.p.symbol),status:'reserved'};
+    history.push(record);
+    await save(state);
+    try{await send(message);record.status='sent';}
+    catch{record.status='unconfirmed';anyUnknown=true;}
+    result.count+=batch.length;
+    await save(state);
   }
-  const batch=[];
-  for(const x of picks){
-    if(batch.some(y=>y.p.symbol===x.p.symbol))continue;
-    batch.push(x);
-    if(batch.length===3)break;
-  }
-  const message=['🔎 리치 전략 관찰 · 검증 중',...batch.map(describe),
-    '한국시간 기준 · 실전 진입 추천이나 주문이 아닙니다. 고정 익절가 없이 모의 추적합니다.'].join('\n\n');
-  const record={at:now,ids:batch.map(x=>id(x.p)),symbols:batch.map(x=>x.p.symbol),status:'reserved'};
-  history.push(record);
-  result.count=batch.length;
-  await save(state);
-  try{await send(message);record.status='sent';}
-  catch{record.status='unconfirmed';}
-  result.status=record.status;
-  await save(state);
+  result.status=anyUnknown?'unconfirmed':'sent';
   return result;
 }

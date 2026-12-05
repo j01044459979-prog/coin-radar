@@ -48,7 +48,7 @@ const tokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TE
 const focus = focusAlerts(process.env), quiet = focus || quietMode(process.env), muted = mutedSender();   // 조용한 모드: OPPORTUNITY 는 분석·상태 갱신을 그대로 하고 Telegram 전송만 무음 처리한다
 const opportunity = options => runAfterCycle({ state, save, env: process.env, ...options, ...(quiet ? { send: muted.send } : {}) }).catch(() => null);
 // Signal (15m trigger) runs after the opportunity radar and never throws; it is a no-op unless RADAR_SIGNAL=preview|on.
-const signal = options => runSignalAfterCycle({ state, save, env: { ...process.env, RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: 'on' }, ...options }).catch(() => null);
+const signal = options => runSignalAfterCycle({ state, save, env: { ...process.env, RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: process.env.RADAR_SHORT_TF_PAPER_ONLY || 'off', RADAR_TF_COMPARISON: 'on' }, ...options }).catch(() => null);
 
 if (args.has('--gate')) {
   // 실행 여부 판단만 한다(수집·전송 없음). 결과는 GITHUB_OUTPUT의 run=true|false, alert=true|false.
@@ -134,7 +134,7 @@ if (args.has('--gate')) {
     catch { console.log('PRICE-ZONES isolated error'); }
   };
   const top5 = async () => {
-    try { const r = await sendBriefing({ state, snapshot, now: Date.now(), send: sendRaw, save, env: process.env, quiet: quiet && !focus, silent: focus }); if (!r.skipped || r.skipped !== 'off-or-not-due') console.log('TOP5 ' + JSON.stringify(r)); }
+    try { const r = await sendBriefing({ state, snapshot, now: Date.now(), send: sendRaw, save, env: process.env, quiet: quietMode(process.env), silent: false }); if (!r.skipped || r.skipped !== 'off-or-not-due') console.log('TOP5 ' + JSON.stringify(r)); }
     catch { console.log('TOP5 isolated error'); }
   };
   const shock = async () => {

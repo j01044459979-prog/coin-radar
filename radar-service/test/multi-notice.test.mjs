@@ -42,17 +42,17 @@ test('no backlog, stale prices, invalid levels, excessive distance or muted send
     await notifyStudy(f);assert.equal(f.sent.length,0,kind);
   }
 });
-test('limit a batch to three, prioritize agreement, enforce daily cap',async()=>{
+test('send all distinct candidates across batches, prioritize agreement, ignore earlier daily counts',async()=>{
   const f=fixture();f.now=T+F;
   f.state.multiStudy.open=Array.from({length:5},(_,i)=>{
     const symbol='S'+i+'USDT';f.charts[symbol]={'5m':[f.b]};
     return {...f.p,symbol,entry:100,noticeSince:T,confirmed:i===4};
   });
   f.previous=structuredClone(f.state.multiStudy);
+  f.state.multiStudy.notices=Array.from({length:4},()=>({at:T-60000,ids:[],symbols:[]}));
   const r=await notifyStudy(f);
-  assert.equal(r.count,3);assert.match(f.sent[0].split('\n')[2],/S4USDT/);
-  f.state.multiStudy.notices=Array.from({length:4},()=>({at:T-7200000,ids:[],symbols:[]}));
-  assert.equal((await notifyStudy(f)).status,'limited');
+  assert.equal(r.count,5);assert.equal(f.sent.length,2);assert.match(f.sent[0].split('\n')[2],/S4USDT/);
+  assert.equal((await notifyStudy(f)).status,'idle');
 });
 test('failed reservation cannot send, ambiguous delivery cannot immediately repeat',async()=>{
   const f=fixture();f.p.entry=100;f.p.noticeSince=T;f.now=T+F;
