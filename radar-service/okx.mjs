@@ -19,7 +19,7 @@ function okData(body, what) {
 export const internalSymbol = instId => instId.replace(/-USDT-SWAP$/, 'USDT');
 
 // config: max(정밀 분석 상한), topTurnover, movers, rotation, minTurnover / budgetMs: 종목 수집 시간 예산 / mtfTop: 상위 시간대 조회 후보 수
-export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, config = {}, budgetMs = 150000, mtfTop = 6, btcDirection = true } = {}) {
+export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, config = {}, budgetMs = 150000, mtfTop = 6, btcDirection = true, priceZones = false } = {}) {
   const stats = { calls: 0 };
   const get = async path => { stats.calls++; const body = await jsonRequest(base + path, {}, fetcher); if (gapMs) await pause(gapMs); return body; };
   // 상위 시간대: OKX 확정(confirm=1) 캔들만 사용. 실패는 해당 시간대만 '미확인' 처리하고 5분 레이더는 계속 동작한다.
@@ -27,10 +27,13 @@ export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, con
     const out = {};
     for (const tf of ['15m', '1H', '4H']) {
       try {
-        const rows = okData(await get(`/market/candles?instId=${instId}&bar=${tf}&limit=100`), `${tf} 캔들`);
+        const rows = okData(await get(`/market/candles?instId=${instId}&bar=${tf}&limit=${priceZones && tf === '4H' ? 200 : 100}`), `${tf} 캔들`);
         const candles = rows.filter(r => r[8] === '1').reverse().map(r => { const h = Number(r[2]), l = Number(r[3]); return { t: Number(r[0]), o: Number(r[1]), h, l, c: Number(r[4]), end: Number(r[0]) + TF_MS[tf] - 1, ...parseCandleVolume(r, l, h) }; });
-        out[tf] = candles.some(c => !(c.o > 0 && c.h >= Math.max(c.o, c.c, c.l) && c.l > 0 && c.l <= Math.min(c.o, c.c))) ? trendOf(null, tf, now, '비정상 캔들') : trendOf(candles, tf, now);
-        if (keep && out[tf].dir !== 'UNKNOWN') keep[tf] = candles.slice(-100); // 검증(최신·연속·정상 OHLC)을 통과한 캔들만 차트에 사용
+        out[tf] = candles.some(c => !(c.o > 0 && c.h >= Math.max(c.o, c.c, c.l) && c.l > 0 && c.l <= Math.min(c.o, c.c))) ? trendOf(null, tf, now, '비정상 캔들') : trendOf(candles.slice(-100), tf, now);
+        if (keep && out[tf].dir !== 'UNKNOWN') {
+          keep[tf] = candles.slice(-100);
+          if (priceZones && tf === '4H') keep.zone4H = candles;
+        } // 검증(최신·연속·정상 OHLC)을 통과한 캔들만 차트에 사용
       } catch (error) {
         out[tf] = trendOf(null, tf, now); out[tf].basis = `수집 실패(${error.status ?? error.message})`;
         if (RESTRICTED.includes(error.status)) { out.blocked = { status: error.status, retryAfter: error.retryAfter || 0 }; break; } // 제한 응답이면 추가 호출 중단하고 원인·Retry-After를 상위로 전달
