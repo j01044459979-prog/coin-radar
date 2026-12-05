@@ -12,6 +12,7 @@ import { runSignalAfterCycle } from './signal/integrate.mjs';   // 실시간 신
 import { sendBriefing } from './signal/top5-briefing.mjs';
 import { followBars } from './signal/multi-follow.mjs';
 import { notifyStudy } from './signal/multi-notice.mjs';
+import { runZones } from './signal/price-zones.mjs';
 import { tenStep } from './signal/ten-study.mjs';
 import { multiStep } from './signal/multi-study.mjs';
 import { runShock } from './signal/shock.mjs';
@@ -40,7 +41,7 @@ const save = async data => {
   await rename(`${directory}/state.tmp`, `${directory}/state.json`);
 };
 // 기본 출처는 OKX. Binance 선택은 접근 가능한 네트워크에서만 쓰며 다른 거래소 가격을 대신 쓰지 않는다.
-const collect = process.env.RADAR_SOURCE === 'binance' ? createCollector() : createOkxCollector(fetch, {btcDirection:false});
+const collect = process.env.RADAR_SOURCE === 'binance' ? createCollector() : createOkxCollector(fetch, {btcDirection:false,priceZones:process.env.RADAR_PRICE_ZONES!=='off'});
 const news = (st, now) => refreshNews(st, now);
 const tokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
 // Opportunity radar runs after the regular cycle and never throws; it is a no-op unless RADAR_OPPORTUNITY=preview|on.
@@ -127,6 +128,11 @@ if (args.has('--gate')) {
   const render = renderChart;
   let snapshot = null;
   const collectForCycle = async (...args) => { snapshot = null; const marketAt = Date.now(); const result = await collect(...args); snapshot = { ...result, marketAt, at: Date.now() }; return result; };
+  const zones = async () => {
+    if (process.env.RADAR_SOURCE === 'binance') return;
+    try { const r = await runZones({state,snapshot,now:Date.now(),send:sendRaw,save,mode:process.env.RADAR_PRICE_ZONES||'on',quiet:quietMode(process.env)}); console.log('PRICE-ZONES '+JSON.stringify(r)); }
+    catch { console.log('PRICE-ZONES isolated error'); }
+  };
   const top5 = async () => {
     try { const r = await sendBriefing({ state, snapshot, now: Date.now(), send: sendRaw, save, env: process.env, quiet: quiet && !focus, silent: focus }); if (!r.skipped || r.skipped !== 'off-or-not-due') console.log('TOP5 ' + JSON.stringify(r)); }
     catch { console.log('TOP5 isolated error'); }
@@ -177,7 +183,7 @@ if (args.has('--gate')) {
     state.lastSlot = Math.max(Number(state.lastSlot) || 0, Number.isFinite(slot) && process.env.RADAR_SLOT ? slot : slotOfTime(Date.now()));
     await save(state);
     console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet })));
-    await shock(); await opportunity({ send });
+    await shock(); await zones(); await opportunity({ send });
     await signal({ send, sendPhoto, observeFrames });                                      // A급 신호·무효화는 항상 그대로 전송
     if (!focus) { const d = await digest.flush(sendRaw, Date.now()); console.log('DIGEST ' + JSON.stringify({ on: digest.on, ...d, pending: Object.keys(digest.state.items).length })); }
     if (digest.dirty) { await save(state); digest.clean(); }
@@ -191,7 +197,7 @@ if (args.has('--gate')) {
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { stopped = true; clearTimeout(timer); wake?.(); });
     while (!stopped) {
       snapshot = null;
-      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await shock(); await opportunity({ send }); await signal({ send, sendPhoto, observeFrames }); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); await rotationPump(); await study(); }
+      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await shock(); await zones(); await opportunity({ send }); await signal({ send, sendPhoto, observeFrames }); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); await rotationPump(); await study(); }
       catch { console.error('분석/알림 처리 실패: 다음 주기에 재확인'); }
       // Start shortly after each 5-minute boundary, never overlap cycles.
       if (!stopped) await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, 300000 - Date.now() % 300000 + 5000); });
