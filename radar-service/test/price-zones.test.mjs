@@ -33,7 +33,7 @@ test('alerts reserve before delivery, mute on quiet, dedup after send',async()=>
  const options={state,snapshot,now,save:async()=>{saves++},send:async m=>{assert.ok(saves>0);assert.match(m,/미검증/);sends++}};
  assert.equal((await runZones({...options,quiet:true})).status,'muted');
  assert.equal((await runZones(options)).status,'sent');
- assert.equal((await runZones(options)).status,'limited');
+ assert.equal((await runZones(options)).status,'idle');
  assert.equal(sends,1);
 });
 test('save error fails closed; no automatic order or notification',async()=>{
@@ -41,4 +41,34 @@ test('save error fails closed; no automatic order or notification',async()=>{
  const state={};
  const r=await runZones({state,snapshot,now,save:async()=>{throw Error('disk')},send:async()=>assert.fail('unexpected send')});
  assert.equal(r.status,'save-failed');assert.equal(state.priceZones,undefined);
+});
+
+test('15-minute confirmed reaction can precede hourly confirmation',()=>{
+ const q=15*60000;
+ const prev={t:now-2*q,o:101.2,h:101.4,l:100.9,c:101.1};
+ const last={t:now-q,o:101.1,h:101.6,l:100.7,c:101.4};
+ const r=candidates({symbol:'TESTUSDT',price:101.4,priceAt:now},series(),[],now,[prev,last]);
+ assert.ok(r.some(x=>x.side===1&&x.phase==='confirmed15'));
+ assert.ok(!candidates({symbol:'TESTUSDT',price:101.4,priceAt:now},series(),[],now,[prev,{...last,t:now}]).some(x=>x.phase==='confirmed15'));
+});
+test('all new symbols sent even after four earlier batches, with 3 only as message chunk size',async()=>{
+ const symbols=Array.from({length:8},(_,i)=>'TEST'+i+'USDT');
+ const snapshot={at:now,rows:symbols.map(symbol=>({symbol,price:101.4,priceAt:now})),charts:Object.fromEntries(symbols.map(symbol=>[symbol,{zone4H:series()}]))};
+ const state={priceZones:{history:Array.from({length:4},()=>({at:now-60000,keys:['OLD/1/approach']}))}};
+ const sent=[];
+ const r=await runZones({state,snapshot,now,save:async()=>{},send:async m=>sent.push(m)});
+ assert.equal(r.count,8);assert.equal(sent.length,3);
+ assert.ok(sent.every(m=>m.includes('누적 평균')));
+});
+test('notified zone invalidation uses a later confirmed 15-minute close, once',async()=>{
+ const q=15*60000;
+ const snapshot={at:now,rows:[{symbol:'TESTUSDT',price:101.4,priceAt:now}],charts:{TESTUSDT:{zone4H:series()}}};
+ const state={};const sent=[];
+ const opts={state,snapshot,now,save:async()=>{},send:async m=>sent.push(m)};
+ await runZones(opts);
+ const later=now+q;
+ const s2={at:later,rows:[],charts:{TESTUSDT:{'15m':[{t:now,o:101,h:101,l:99,c:99}]}}};
+ const res=await runZones({...opts,snapshot:s2,now:later});
+ assert.equal(res.invalidated,1);assert.match(sent.at(-1),/관찰 무효/);
+ assert.equal((await runZones({...opts,snapshot:s2,now:later})).invalidated,0);
 });
