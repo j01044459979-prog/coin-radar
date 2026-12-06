@@ -256,6 +256,9 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   // 1H·4H 분석 → 15분봉이 필요한 코인만 추린다
   const rejected = {};
+  // Diagnostic only: preserve the original decision and delivery path.
+  const audit = base.moveAudit = { at: now, rows: {}, deliveries: [] };
+  for (const sym of watch ?? []) audit.rows[sym] = { stage: 'hour-not-returned' };
   const track = prefix => key => {
     const name = prefix+'_'+key;
     rejected[name]=(rejected[name]??0)+1;
@@ -282,12 +285,14 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const items = [], commitNow = {}, emaCommitNow = {}, lines = [], evaluations = [], barsMap = {}, higherEvaluations = {'15m':[],'1H':[],'4H':[]};
   base.emaObserved = 0; base.emaCandidates = 0; base.emaSetups = rows.filter(r => r.ema).length;
   for (const r of rows) {
+    audit.rows[r.symbol] = { stage: !r.a ? 'hour-unavailable' : r.a.status !== 'ok' ? 'hour-analysis-unavailable' : 'hour-analyzed', reason: r.why ?? null, structure: r.a?.stage ?? null, direction: r.a?.dir ?? null, unmet: (r.a?.checks ?? []).filter(c => !c.ok).map(c => c.key) };
     if (!r.a) { lines.push(`${r.symbol.replace(/USDT$/, '')}: 분석 제외 — ${r.why}`); r.pending ? base.pending++ : base.excluded++; continue; }
     if (r.a.status !== 'ok') { lines.push(summaryLine(r.symbol, null)); base.excluded++; continue; }
     base.analyzed++;
     const c = m15.coins[r.instId], prev = sg.coins[r.symbol] ?? null, emaPrev = emaEnabled ? sg.emaCoins[r.symbol] ?? null : null;
     const emaContext = r.ema ? { status: 'ok', stage: 2, dir: r.ema.dir, price: r.ema.price, invalidation: emaPrev?.stop ?? null } : { status: 'ok', stage: 0 };
     if (!c || c.status !== 'fresh') {
+      Object.assign(audit.rows[r.symbol], { stage: !c ? '15m-not-requested' : '15m-unavailable', reason: c?.reason ?? null });
       if (!c) lines.push(summaryLine(r.symbol, { status: 'WAIT', why: `4H·1H 단계 ${r.a.stage}(15분봉 점검 대상 아님)` }));
       else { lines.push(`${r.symbol.replace(/USDT$/, '')}: 15분봉 ${c.status === 'pending' ? '확정 대기' : '제외'} — ${c.reason}`); c.status === 'pending' ? base.pending++ : base.excluded++; }
       if (prev?.status === 'active') {                                                          // 15분봉이 없어도 활성 신호의 시간 만료·1H 구조 소멸 판정은 계속한다(15분 종가 판정만 건너뜀)
@@ -315,6 +320,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       ? evaluatePullback({ a: r.a, c1h: r.c1h, c15: c.c15, now }, { minRR: cfg.minRR, validMin: cfg.validMin })
       : null;
     const ev = pullback ?? baseSignal;
+    Object.assign(audit.rows[r.symbol], { stage: '15m-evaluated', decision: ev.status, decisionReason: ev.why ?? ev.reason ?? null, signalDirection: ev.dir ?? r.a.dir ?? null });
     lines.push(summaryLine(r.symbol, ev));
     evaluations.push({ symbol: r.symbol, ev, a: r.a, c15: c.c15 }); barsMap[r.symbol] = c.c15;
     if(compareTf) for(const [tf, signal] of Object.entries(compareHigherFrames({a:r.a,c15:c.c15,c1h:r.c1h,c4h:r.c4h,now},{minRR:cfg.minRR,validMin:cfg.validMin}))) higherEvaluations[tf].push({symbol:r.symbol,ev:signal,a:r.a,c15:c.c15});
@@ -329,6 +335,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       evaluations.push({ symbol: r.symbol, strategy: 'ema-pullback', ev: evEma, a: emaContext, c15: c.c15 });
       if (evEma.status === 'CANDIDATE') base.emaCandidates++;
       lines.push('EMA ' + summaryLine(r.symbol, evEma));
+      audit.rows[r.symbol].ema = { decision: evEma.status, direction: evEma.dir ?? null, reason: evEma.why ?? evEma.reason ?? null };
       const et = signalTransition(emaPrev, evEma, { symbol: r.symbol, a: emaContext, c15: c.c15, now, cooldownMs: SIG.cooldownMs });
       if (et.event && (et.event.type !== 'candidate' || emaLive)) items.push({ symbol: r.symbol, channel: 'ema', event: et.event, committed: et.committed, score: evEma.score ?? 0, rr: evEma.t1?.net ?? 0 });
       else if (JSON.stringify(et.next) !== JSON.stringify(emaPrev)) emaCommitNow[r.symbol] = et.next;
@@ -468,6 +475,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   const eligible=gateMode==='on'?cand.filter(i=>gates.get(i)?.allow).sort((a,b)=>gates.get(b).score-gates.get(a).score||b.score-a.score||b.rr-a.rr):cand;
   const room = Math.max(0, cfg.maxPerDay - dy.candidates), toSend = [...inv, ...eligible.slice(0, room)].slice(0, MAX_MESSAGES_PER_RUN);
+  for (const i of cand) {
+    const row = audit.rows[i.symbol];
+    if (row) (row.candidates ??= []).push({ direction: i.event.ev.dir, strategy: i.channel ?? 'legacy', route: !eligible.includes(i) ? 'btc-gate' : !toSend.includes(i) ? 'dispatch-limit' : 'selected' });
+  }
   base.invalidated = inv.length; base.candidates = cand.length; base.held = items.length - toSend.length;
   base.btcGate={mode:gateMode,assessed:gates.size,wouldBlock:[...gates.values()].filter(g=>!g.allow).length,preview:cand.slice(0,10).filter(i=>gates.has(i)).map(i=>({symbol:i.symbol,...gates.get(i)}))};
   const msgs = toSend.map(i => {
@@ -677,6 +688,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         if (assumed) base.feedExcluded = (base.feedExcluded ?? 0) + 1;
         else { try { feedPush(sg, i.event.type === 'candidate' ? feedEntryOf(i.symbol, i.event.ev, { now }) : feedInvalidatedOf(i.symbol, i.event, { now }), now); } catch { /* 피드 기록 실패가 알림 경로에 번지지 않는다 */ } }
       } });
+    if (i.event.type === 'candidate') audit.deliveries.push({ symbol: i.symbol, direction: i.event.ev.dir, strategy: i.channel ?? 'legacy', outcome: out });
     if (out === 'deadline') { timedOut = true; break; }
     if (out === 'failed' || out === 'nosave') break;
     sent++;
