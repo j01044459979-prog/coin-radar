@@ -16,6 +16,7 @@ import { runZones } from './signal/price-zones.mjs';
 import { tenStep } from './signal/ten-study.mjs';
 import { multiStep } from './signal/multi-study.mjs';
 import { runShock } from './signal/shock.mjs';
+import { updateMoveAudit } from './signal/move-audit.mjs';
 import { runRotation } from './signal/rotation-daily.mjs';
 import { createDigest } from './signal/digest.mjs';               // 관찰 알림 1시간 통합(RADAR_WATCH_DIGEST, 기본 on)
 import { quietMode, mutedSender, focusAlerts } from './quiet.mjs';          // P1: RADAR_TELEGRAM_QUIET(기본 off)
@@ -177,6 +178,18 @@ if (args.has('--gate')) {
     } catch { console.log('MULTI-STUDY isolated error'); }
   };
   const rotationPump = async () => { try { const r = await runRotation({state,snapshot,now:Date.now(),send:sendRaw,save,env:process.env}); if(!r.skipped) console.log('ROTATION '+JSON.stringify(r)); } catch { console.log('ROTATION isolated error'); } };
+  const auditSignals = async () => {
+    const result = await signal({ send, sendPhoto, observeFrames });
+    if (process.env.RADAR_MOVE_AUDIT === 'off' || process.env.RADAR_SOURCE === 'binance' || !snapshot) return;
+    try {
+      const next = updateMoveAudit(state.moveAudit, snapshot, result, Date.now());
+      if (!next) return;
+      const previous = state.moveAudit;
+      state.moveAudit = next.state;
+      try { await save(state); } catch (e) { state.moveAudit = previous; throw e; }
+      if (next.report) console.log('MOVE-AUDIT ' + JSON.stringify(next.report));
+    } catch { console.log('MOVE-AUDIT isolated error'); }
+  };
   if (args.has('--once')) {
     // 슬롯 멱등성: 이 슬롯을 처리했다고 먼저 기록한다(같은 슬롯의 중복 실행·늦게 도착한 이전 슬롯 실행은 게이트가 건너뜀).
     const slot = Number(process.env.RADAR_SLOT);
@@ -184,7 +197,7 @@ if (args.has('--gate')) {
     await save(state);
     console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet })));
     await shock(); await zones(); await opportunity({ send });
-    await signal({ send, sendPhoto, observeFrames });                                      // A급 신호·무효화는 항상 그대로 전송
+    await auditSignals();                                      // A급 신호·무효화는 항상 그대로 전송
     if (!focus) { const d = await digest.flush(sendRaw, Date.now()); console.log('DIGEST ' + JSON.stringify({ on: digest.on, ...d, pending: Object.keys(digest.state.items).length })); }
     if (digest.dirty) { await save(state); digest.clean(); }
     await top5();
@@ -197,7 +210,7 @@ if (args.has('--gate')) {
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { stopped = true; clearTimeout(timer); wake?.(); });
     while (!stopped) {
       snapshot = null;
-      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await shock(); await zones(); await opportunity({ send }); await signal({ send, sendPhoto, observeFrames }); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); await rotationPump(); await study(); }
+      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await shock(); await zones(); await opportunity({ send }); await auditSignals(); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); await rotationPump(); await study(); }
       catch { console.error('분석/알림 처리 실패: 다음 주기에 재확인'); }
       // Start shortly after each 5-minute boundary, never overlap cycles.
       if (!stopped) await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, 300000 - Date.now() % 300000 + 5000); });
