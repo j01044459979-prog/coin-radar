@@ -1,0 +1,6 @@
+# Missed move audit (observation only)
+- This diagnostic is separate from entry signals. It does not send Telegram alerts, change any entry conditions, execute orders, or alter stops or position sizing.
+- Every successful market snapshot records quotes and the contemporaneous legacy/EMA routing outcome; once per UTC hour, compares quotes approximately one hour apart (±7 minutes). BTC absolute move >=1%, other eligible swaps >=3%; BTC plus up to 20 largest movers.
+- Decision timestamps must precede the ending quote. Only a matching-direction confirmed candidate delivery counts, not an assumed send or an alert from the opposite direction. Other independent radar alert channels are not included in this first audit.
+- Logs MOVE-AUDIT with coverage, classifications, and available reasons. Missing logs/data are unknown, not missed entries. Bounded state (36 snapshots, 1600 events, up to 30 days). Set RADAR_MOVE_AUDIT=off in service environment to stop collecting.
+- This is a retrospective movement audit, not evidence of a tradable entry or profit. Before enabling any new reversal entry strategy, replay confirmed OHLCV data from a separate historical period, model execution after signal, fees/slippage, stop-first same-bar ambiguity, and compare out-of-sample with existing strategies. No threshold relaxation on the basis of a single rally.
