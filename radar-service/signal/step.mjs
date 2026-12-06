@@ -72,9 +72,12 @@ const instOf = symbol => symbol.replace(/USDT$/, '-USDT-SWAP');
  // 확정 봉·손절/손익비 기준과 활성/모의 포지션 우선권은 기존과 동일하다.
 export const SIGNAL_WATCH_LIMIT = 32;
 export const SIGNAL_MARKET_LIMIT = 80;
+export const EXPANDED_SIGNAL_LIMIT = 48;
+export const COVERAGE_MAJORS = ['BTC','ETH','SOL','XRP','BNB','DOGE','ADA','AVAX','LINK','LTC'].map(s=>s+'USDT');
+const expandedCoverage = env => String(env?.RADAR_EXPANDED_COVERAGE ?? 'off').toLowerCase() === 'on';
 
 // 암호화폐 선형 USDT 무기한만 포함. 전체 시세를 우선 훑고(2회 API), 1H/4H는 여기서 받지 않는다.
-export async function scanSignalMarket({ fetcher = fetch, now, sg = {} } = {}) {
+export async function scanSignalMarket({ fetcher = fetch, now, sg = {}, env = {} } = {}) {
   const base = 'https://www.okx.com/api/v5';
   const read = async path => {
     const body = await jsonRequest(base + path, { timeoutMs: 6000 }, fetcher);
@@ -84,6 +87,15 @@ export async function scanSignalMarket({ fetcher = fetch, now, sg = {} } = {}) {
   const instruments = await read('/public/instruments?instType=SWAP');
   const tickers = await read('/market/tickers?instType=SWAP');
   const market = scanMarket({ instruments, tickers }); // 자산 분류, 계약 상태, 거래대금 검증
+  if (expandedCoverage(env)) {
+    const liquid = market.eligible.filter(e => e.turnover >= 1000000);
+    const allowed = new Set(liquid.map(e=>e.instId.replace('-USDT-SWAP','USDT')));
+    const majors = COVERAGE_MAJORS.filter(s=>allowed.has(s));
+    const up = liquid.filter(e=>e.change24h>0).sort((a,b)=>b.change24h-a.change24h).slice(0,4);
+    const down = liquid.filter(e=>e.change24h<0).sort((a,b)=>a.change24h-b.change24h).slice(0,4);
+    const movers = [...up,...down].map(e=>e.instId.replace('-USDT-SWAP','USDT'));
+    return {symbols:[...new Set([...majors,...movers,...liquid.map(e=>e.instId.replace('-USDT-SWAP','USDT'))])],eligible:market.eligible.length,calls:2,majors,movers,groups:{priority:majors.length,movers:movers.length,liquid:liquid.length}};
+  }
   const rotation = { last: sg.breadth?.last ?? {}, lastRun: sg.breadth?.at ?? null };
   const picked = selectTargets({
     market, now, rotation,
@@ -148,7 +160,7 @@ export function watchlist(state, sg, now, paper = null, limit = SIGNAL_WATCH_LIM
 
 // 활성/모의 포지션과 2단계 이상 관찰을 매 슬롯 우선 검증한다.
 // 나머지는 80개 후보 중 마지막 정밀 분석이 가장 오래된 순서로 순환한다.
-export function expandedWatchlist(state, sg, now, paper = null, marketPool = null, limit = SIGNAL_WATCH_LIMIT, prioritizeEma = false, env = process.env) {
+export function expandedWatchlist(state, sg, now, paper = null, marketPool = null, limit = SIGNAL_WATCH_LIMIT, prioritizeEma = false, env = process.env, marketMeta = null) {
   const legacy = watchlist(state, sg, now, paper, limit, prioritizeEma, env);
   if (!Array.isArray(marketPool) || !marketPool.length) return legacy;
   const watch = [], seen = new Set(), add = sym => {
@@ -167,6 +179,17 @@ export function expandedWatchlist(state, sg, now, paper = null, marketPool = nul
   ]);
   // 기존 레이더와 동일하게 핀 고정 대상은 제한보다 많아도 우선 보존한다.
   for (const sym of legacy) if (pinned.has(sym) && !seen.has(sym)) { seen.add(sym); watch.push(sym); }
+  if (expandedCoverage(env)) {
+    const pool = new Set(marketPool);
+    for (const sym of marketMeta?.majors ?? COVERAGE_MAJORS) if (pool.has(sym)) add(sym);
+    // Preserve at least half of free slots for oldest-first rotation when possible.
+    const priorityCeiling = Math.max(watch.length, Math.floor(limit/2));
+    for (const sym of marketMeta?.movers ?? []) { if (watch.length >= priorityCeiling) break; if (pool.has(sym)) add(sym); }
+    for (const sym of legacy) { if (watch.length >= priorityCeiling) break; if (pool.has(sym)) add(sym); }
+    const last = sg.breadth?.last ?? {};
+    for (const sym of [...marketPool].sort((a,b)=>(Number(last[a])||0)-(Number(last[b])||0)||a.localeCompare(b))) add(sym);
+    return watch;
+  }
   for (const sym of legacy) {
     const c = state.opportunity?.coins?.[sym];
     if (c?.stage >= 2 && c.dir && Number.isFinite(c.lastBarT) && c.lastBarT <= now && now - c.lastBarT <= 6 * H1) add(sym);
@@ -212,15 +235,16 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   // 시세 API가 실패/차단되거나 실행시간이 부족하면 기존 32종목 방식으로 안전하게 복귀한다.
   let market = null, marketError = null;
   if (!scanAll && Number.isFinite(state.lastSuccess) && now >= state.lastSuccess && now - state.lastSuccess <= 15 * 60000 && deadline - clock() >= 50000) {
-    try { market = await marketScan({ fetcher, now, sg }); }
+    try { market = await marketScan({ fetcher, now, sg, env }); }
     catch (error) { marketError = String(error.message).slice(0, 100); }
   }
   if (expired('afterMarket')) return { mode, timedOut: true };
-  const watch = scanAll ? null : expandedWatchlist(state, sg, now, watchPaper, market?.symbols, SIGNAL_WATCH_LIMIT, emaEnabled, env);
+  const coverageLimit = expandedCoverage(env) && market?.symbols?.length && deadline-clock()>=50000 && budgetMs>=30000 ? EXPANDED_SIGNAL_LIMIT : SIGNAL_WATCH_LIMIT;
+  const watch = scanAll ? null : expandedWatchlist(state, sg, now, watchPaper, market?.symbols, coverageLimit, emaEnabled, env, market);
   if (!scanAll && !watch.length) return { mode, skipped: 'no-watchlist' };
 
   const base = { mode, watching: watch?.length ?? 0, analyzed: 0, candidates: 0, observing: 0, invalidated: 0, pending: 0, excluded: 0,
-    calls: market?.calls ?? 0, marketPool: market?.symbols?.length ?? 0, marketEligible: market?.eligible ?? null, marketError,
+    calls: market?.calls ?? 0, marketPool: market?.symbols?.length ?? 0, marketEligible: market?.eligible ?? null, marketError, coverageLimit, expandedCoverage: expandedCoverage(env),
     sendError: null, saveError: null, sentMessages: 0, held: 0, timedOut: false };
   const hourData = await collectHour({ fetcher, now, ids: watch ? watch.map(instOf) : null, topN, budgetMs, gapMs, shouldStop: () => clock() > deadline });
   if (expired('afterCollect')) return { mode, timedOut: true };
@@ -534,7 +558,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     const last = { ...(sg.breadth?.last ?? {}) }, pool = new Set(market.symbols);
     for (const r of rows) if (pool.has(r.symbol) && r.a?.status === 'ok') last[r.symbol] = now;
     const recent = Object.entries(last).filter(([sym, at]) => validWatchSymbol(sym) && Number.isFinite(at) && at <= now && now - at < 7 * 24 * H1)
-      .sort((a, b) => b[1] - a[1]).slice(0, 400);
+      .sort((a, b) => b[1] - a[1]).slice(0, 1000);
     sg.breadth = { v: 1, at: now, last: Object.fromEntries(recent) };
   }
   for (const [sym, next] of Object.entries(commitNow)) sg.coins[sym] = next;
