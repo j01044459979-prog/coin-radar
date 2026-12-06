@@ -25,11 +25,10 @@ export function updateMoveAudit(previous,snapshot,result,now){
   if(!Object.keys(quotes).length)return null;
   const old=previous??{};
   const history=(old.history??[]).filter(x=>x.at<=at&&at-x.at<=2*H);
-  if(history.some(x=>x.at===at))return null;
   const rec={at,audit:result?.moveAudit??null,skipped:result?.skipped??(result?'none':'no-result'),incomplete:!!(result?.timedOut||result?.failed||result?.sendError||result?.saveError)};
   // Keep the quote timestamp separate from signal time: a later decision cannot
   // be attributed to an earlier quote. Missing decision time means unknown.
-  rec.at=Number.isFinite(result?.moveAudit?.at)?result.moveAudit.at:now;
+  rec.at=now; // conservatively timestamp the entire run at completion, including delivery
   rec.quoteAt=at;rec.quotes=quotes;
   if(history.some(x=>x.quoteAt===at))return null;
   const ref=history.filter(x=>Number.isFinite(x.quoteAt)&&Math.abs(at-x.quoteAt-H)<=7*M).sort((a,b)=>Math.abs(at-a.quoteAt-H)-Math.abs(at-b.quoteAt-H))[0];
