@@ -122,9 +122,11 @@ jobs:
         continue-on-error: true
         run: npm ci --prefix radar-service --no-audit --no-fund
       - name: Unit tests
+        id: unit_tests
         if: steps.gate.outputs.run == 'true'
         run: node --test radar-service/test/*.test.mjs scheduler/test/*.test.mjs
       - name: Run radar
+        id: run_radar
         if: steps.gate.outputs.run == 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -132,6 +134,15 @@ jobs:
           RADAR_STATE_DIR: .radar-state
           RADAR_SLOT: ${{ github.event.inputs.slot }}
         run: node radar-service/run.mjs --"$MODE"
+      - name: Record execution health
+        if: always() && steps.gate.outputs.run == 'true' && env.MODE == 'once' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          RADAR_TEST_OUTCOME: ${{ steps.unit_tests.outcome }}
+          RADAR_RUN_OUTCOME: ${{ steps.run_radar.outcome }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node radar-service/execution-health.mjs
       - name: Save state
         if: always() && steps.gate.outputs.run == 'true' && env.MODE != 'telegram-test'
         uses: actions/cache/save@v4
