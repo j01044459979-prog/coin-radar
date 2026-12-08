@@ -28,3 +28,19 @@ test('active signals are not dropped even beyond pilot limit',()=>{
  const r=expandedWatchlist({}, {coins},now,null,pool,48,false,env);
  assert.equal(r.length,51);
 });
+
+test('expanded coverage preserves recent stage-2 priority even outside the rotating pool',()=>{
+ const pool=[...COVERAGE_MAJORS,...Array.from({length:80},(_,i)=>'Q'+i+'USDT')];
+ const sg={coins:{ACTIVEUSDT:{status:'active'}},breadth:{last:{}}};
+ const state={opportunity:{coins:{
+  STAGEUSDT:{stage:2,dir:'LONG',lastBarT:now-3600000},
+  STALEUSDT:{stage:2,dir:'LONG',lastBarT:now-7*3600000}
+ }}};
+ for(const mode of ['on','off']){
+  const selected=expandedWatchlist(state,sg,now,null,pool,48,false,{RADAR_EXPANDED_COVERAGE:mode},{majors:COVERAGE_MAJORS,movers:pool.slice(10,18)});
+  assert.deepEqual(selected.slice(0,2),['ACTIVEUSDT','STAGEUSDT']);
+  assert.ok(!selected.includes('STALEUSDT'));
+  assert.equal(selected.length,48);
+  if(mode==='on') assert.ok(COVERAGE_MAJORS.every(s=>selected.includes(s)));
+ }
+});
