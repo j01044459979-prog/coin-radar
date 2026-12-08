@@ -179,6 +179,10 @@ export function expandedWatchlist(state, sg, now, paper = null, marketPool = nul
   ]);
   // 기존 레이더와 동일하게 핀 고정 대상은 제한보다 많아도 우선 보존한다.
   for (const sym of legacy) if (pinned.has(sym) && !seen.has(sym)) { seen.add(sym); watch.push(sym); }
+  for (const sym of legacy) {
+    const c = state.opportunity?.coins?.[sym];
+    if (c?.stage >= 2 && c.dir && Number.isFinite(c.lastBarT) && c.lastBarT <= now && now - c.lastBarT <= 6 * H1) add(sym);
+  }
   if (expandedCoverage(env)) {
     const pool = new Set(marketPool);
     for (const sym of marketMeta?.majors ?? COVERAGE_MAJORS) if (pool.has(sym)) add(sym);
@@ -189,10 +193,6 @@ export function expandedWatchlist(state, sg, now, paper = null, marketPool = nul
     const last = sg.breadth?.last ?? {};
     for (const sym of [...marketPool].sort((a,b)=>(Number(last[a])||0)-(Number(last[b])||0)||a.localeCompare(b))) add(sym);
     return watch;
-  }
-  for (const sym of legacy) {
-    const c = state.opportunity?.coins?.[sym];
-    if (c?.stage >= 2 && c.dir && Number.isFinite(c.lastBarT) && c.lastBarT <= now && now - c.lastBarT <= 6 * H1) add(sym);
   }
   for (const sym of briefingSymbols(state, now, env)) add(sym);
   if (prioritizeEma) for (const sym of EMA_PRIORITY) add(sym);
