@@ -1,4 +1,4 @@
-// Price-only reference plan. Equal units, no balance, margin or leverage calculations.
+// Price-only reference plan. No allocation or assumed average shown to users.
 import {C,esc,renderPng} from '../chart.mjs';
 export const priceFmt=n=>Number(n.toPrecision(9)).toString();
 export const signedPct=n=>(n>=0?'+':'-')+Math.abs(n).toFixed(2)+'%';
@@ -16,8 +16,8 @@ export function referencePlan({dir,entry,stop,targets=[],swing=false}){
 export function referenceLines(p){
  if(!p)return [];
  const fmt=priceFmt;
- return ['동일 수량 가정 · 가격 기준 · 비용 제외',...p.rows.map((x,i)=>`${i+1}차 ${fmt(x.price)} / 누적 평균 ${fmt(x.average)} / 손절 ${signedPct(x.stopPct)}`),
-  ...p.targets.map((x,i)=>`TP${i+1} ${fmt(x.price)} / 1차 기준 ${signedPct(x.firstPct)} / 3차 평균 ${signedPct(x.averagePct)}`),
+ return ['가격 기준 · 비용 제외',...p.rows.map((x,i)=>`${i+1}차 ${fmt(x.price)} / 손절 ${signedPct((p.stop-x.price)*(p.dir==='LONG'?1:-1)/x.price*100)}`),
+  ...p.targets.map((x,i)=>`TP${i+1} ${fmt(x.price)} / 1차 기준 ${signedPct(x.firstPct)}`),
   ...(p.targets.length?[]:['고정 익절폭 없음 · 채널 이탈 청산']),
   '2·3차는 구조 확인 후 검토 · 분할 성과 미검증'];
 }
@@ -38,11 +38,11 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil}={}
  levels.sort((a,b)=>y(a.v)-y(b.v));for(let i=0;i<levels.length;i++)levels[i].ty=Math.max(y(levels[i].v),i?levels[i-1].ty+34:185);
  for(let i=levels.length-1;i>=0;i--)levels[i].ty=Math.min(levels[i].ty,i<levels.length-1?levels[i+1].ty-34:660);
  for(const l of levels){add(`<path d="M24 ${y(l.v)} H850 L865 ${l.ty}" stroke="${l.c}" stroke-width="2" fill="none" stroke-dasharray="6 4"/>`);t(870,l.ty+7,l.key+' '+priceFmt(l.v),22,l.c);}
- t(24,720,'3단계 분할 진입 (동일 수량 가정)',33);
- t(24,762,'단계',24,C.muted);t(180,762,'진입가',24,C.muted);t(500,762,'평균 진입가',24,C.muted);t(825,762,'손절폭',24,C.muted);
- p.rows.forEach((x,i)=>{const yy=807+i*48;t(24,yy,'E'+(i+1),28,C.entry);t(180,yy,priceFmt(x.price),28);t(500,yy,priceFmt(x.average),28);t(825,yy,signedPct(x.stopPct),28,C.stop);});
- t(24,965,'SL '+priceFmt(p.stop)+'  |  1차 '+signedPct(p.firstStop)+'  /  3차 평균 '+signedPct(p.averageStop),28,C.stop);
- p.targets.forEach((x,i)=>t(24,1009+i*43,'TP'+(i+1)+' '+priceFmt(x.price)+'  |  1차 '+signedPct(x.firstPct)+'  /  3차 평균 '+signedPct(x.averagePct),28,C.tp));
+ t(24,720,'3단계 분할 진입 관심가',33);
+ t(24,762,'단계',24,C.muted);t(180,762,'진입가',24,C.muted);t(500,762,'손절 기준',24,C.muted);t(825,762,'손절폭',24,C.muted);
+ p.rows.forEach((x,i)=>{const yy=807+i*48;t(24,yy,'E'+(i+1),28,C.entry);t(180,yy,priceFmt(x.price),28);t(500,yy,priceFmt(p.stop),28);t(825,yy,signedPct((p.stop-x.price)*(p.dir==='LONG'?1:-1)/x.price*100),28,C.stop);});
+ t(24,965,'SL '+priceFmt(p.stop)+'  |  1차 '+signedPct(p.firstStop),28,C.stop);
+ p.targets.forEach((x,i)=>t(24,1009+i*43,'TP'+(i+1)+' '+priceFmt(x.price)+'  |  1차 '+signedPct(x.firstPct),28,C.tp));
  if(!p.targets.length)t(24,1009,'TP: 20-bar channel exit / no fixed %',28,C.tp);
  t(24,1112,'가격 기준 · 비용 제외 · 실제 체결 아님',24,C.muted);
  t(24,1152,'E2/E3: confirm structure again / no automatic add',24,C.muted);

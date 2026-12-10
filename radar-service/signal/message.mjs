@@ -30,7 +30,7 @@ export function strategyLabel(ev) {
   return '15분 거래량 돌파';
 }
 
-// 진입 후보 메시지. 레버리지는 권하지 않고, 손절폭 대비 증거금 손실만 사실로 보여 준다.
+// 진입 후보 메시지: 가격 기준 손절폭만 표시하며 자금 배분은 사용자가 결정한다.
 export function candidateMessage(symbol, ev, { now, btc } = {}) {
   const L = ev.dir === 'LONG', lines = [];
   lines.push(`${icon(ev.dir)} ${bold('진입 검토 ' + ev.dir)} | ${bold(baseName(symbol))}`);
@@ -51,8 +51,7 @@ export function candidateMessage(symbol, ev, { now, btc } = {}) {
     '   기존 돌파 점수와 별개 · 승률 아님'
   );
   lines.push('', '📈 근거', ...ev.evidence.slice(0, 3).map(e => `• ${escHtml(e)}`));
-  const lev = [5, 10, 20].map(x => `${x}배 −${(ev.riskPct * x).toFixed(0)}%`).join(' · ');
-  lines.push('', `⚠️ 손절폭 ${ev.riskPct.toFixed(2)}%`, '   레버리지 시 증거금 손실', `   ${lev}`, '   고배율은 손절 전 청산 가능');
+  lines.push('', `⚠️ 가격 손절폭 ${ev.riskPct.toFixed(2)}%`, '   실제 체결가에 따라 달라짐');
   lines.push('', ...btcContextLines(btc, symbol, ev.dir));
   // Preserve legacy BTC warning when the enriched context is missing; do not erase an existing risk flag.
   if (ev.btcAlign === '역방향' && (!btc || (!btc.trend4h && !Number.isFinite(btc.btc1hPct))))

@@ -143,18 +143,18 @@ test('전이: 손절 기준 위반이 15분 종가가 아니라 꼬리(고저)�
 const FORBID = /승률|확률|매수|매도|주문 접수|수익 보장|보장합니다/;
 test('메시지: 필수 8개 항목(종목·방향, 상태, 진입 관심가, 손절, 1·2차 목표, 손익비, 근거 3개 이내, 생성시각·유효시간)', () => {
   const m = candidateMessage('ETHUSDT', ev()), t = m.plain;
-  for (const need of ['ETH', 'LONG', '진입 후보', '관찰 ▶ 진입 후보 ▶ 무효화', '진입 관심가 100.15', '손절 기준 97.50', '1차 105.00', '2차 109.00', '손익비 1차 1.83R', '비용 반영', '근거', '생성 21:15 KST', '유효 21:15~22:00 KST', '무효화 조건', '미검증', '레버리지']) assert.ok(t.includes(need), `${need} 없음\n${t}`);
+  for (const need of ['ETH', 'LONG', '진입 후보', '관찰 ▶ 진입 후보 ▶ 무효화', '진입 관심가 100.15', '손절 기준 97.50', '1차 105.00', '2차 109.00', '손익비 1차 1.83R', '비용 반영', '근거', '생성 21:15 KST', '유효 21:15~22:00 KST', '무효화 조건', '미검증', '가격 손절폭']) assert.ok(t.includes(need), `${need} 없음\n${t}`);
   assert.equal((t.match(/^• /gm) ?? []).length, 3); assert.ok(m.html && m.text.includes('<b>'));
   const sh = candidateMessage('SOLUSDT', ev(mirrorA(mkA()), mirror15(mk15()))).plain; assert.match(sh, /SHORT/); assert.match(sh, /손절 기준 102\.50 \(\+/); assert.match(sh, /1차 95\.000 \(−/); assert.match(sh, /상향 이탈/);
 });
-test('메시지: 모바일 가독성(모든 줄 화면 폭 ≤ 44, 전체 ≤ 1500자, 허용 HTML은 <b>만, 금지 표현 없음) · 2차 목표 없음 표시 · 레버리지 손실은 사실만', () => {
+test('메시지: 모바일 가독성(모든 줄 화면 폭 ≤ 44, 전체 ≤ 1500자, 허용 HTML은 <b>만, 금지 표현 없음) · 2차 목표 없음 표시 · 가격 손절폭만 표시', () => {
   for (const e of [ev(), ev(mkA({ obstacles: [{ price: 105, source: 'a' }] })), ev(mirrorA(mkA()), mirror15(mk15()))]) {
     const m = candidateMessage('ETHUSDT', e); assert.ok(m.text.length <= 1500, `길이 ${m.text.length}`);
     for (const line of m.plain.split('\n')) assert.ok(displayWidth(line) <= 44, `모바일에서 줄이 꺾임(폭 ${displayWidth(line)}): ${line}`);
     assert.ok(!/<(?!\/?b>)/.test(m.text.replace(/&lt;|&gt;/g, '')), '허용되지 않은 HTML'); assert.ok(!FORBID.test(m.plain.replace(SIGNAL_DISCLAIMER, '')), m.plain.match(FORBID)?.[0]);
   }
   assert.match(candidateMessage('ETHUSDT', ev(mkA({ obstacles: [{ price: 105, source: 'a' }] }))).plain, /2차 산정 불가/);
-  const t = candidateMessage('ETHUSDT', ev()).plain; assert.match(t, /5배 −13% · 10배 −26% · 20배 −53%/); assert.ok(!/권장|추천|사세요|하세요/.test(t));
+  const t = candidateMessage('ETHUSDT', ev()).plain; assert.doesNotMatch(t, /레버리지|증거금|5배|10배|20배/); assert.ok(!/권장|추천|사세요|하세요/.test(t));
   assert.match(candidateMessage('ETHUSDT', ev(mkA({ metrics: { ...mkA().metrics, btcAlign: '역방향' } }))).plain, /BTC 4H 방향과 반대/);
 });
 test('메시지: 무효화 메시지와 외부 문자열 이스케이프', () => {
@@ -462,7 +462,7 @@ test('BTC gate preview preserves candidate; live incomplete context blocks entry
   const p=run({env:{RADAR_BTC_GATE:'preview',RADAR_PRICE_ONLY:'on',RADAR_RICH300_BUTTONS:'on'},extra});
   const a=await signalStep(p.args);
   assert.equal(a.sentMessages,1);assert.equal(a.btcGate.wouldBlock,1);
-  assert.match(p.sd.sent[0].text,/BTC 필터 실험/);assert.match(p.sd.sent[0].text,/누적 평균/);
+  assert.match(p.sd.sent[0].text,/BTC 필터 실험/);assert.match(p.sd.sent[0].text,/3단계 분할 진입 관심가/);
   assert.equal(p.st.signal.coins.ETHUSDT.status,'active');
   const b=run({env:{RADAR_BTC_GATE:'on',RADAR_PRICE_ONLY:'on',RADAR_RICH300_BUTTONS:'on'},extra});
   const out=await signalStep(b.args);
