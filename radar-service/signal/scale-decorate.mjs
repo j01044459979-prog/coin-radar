@@ -24,9 +24,8 @@ export const priceOnly = env => String(env?.RADAR_PRICE_ONLY ?? '').trim().toLow
 export function scaleDecorate(part, symbol, ev, env = process.env) {
   if(priceOnly(env)&&part.kind==='candidate'){
     const stages=priceStages(ev);if(!stages)return part;
-    const rows=stages.map((x,i)=> (i+1)+'단계 '+fmtPrice(x.price)+' · 누적 평균 '+fmtPrice(x.average));
     const ref=referencePlan({dir:ev.dir,entry:ev.entry,stop:ev.stop,targets:[ev.t1?.price,ev.t2?.price]});
-    const full=['3단계 분할 진입 (동일 수량 가정)',...referenceLines(ref),'※ 가격 도달만으로 추가 진입 금지 · 구조/손절 유효성 재확인','※ 실제 체결 평균 아님'];
+    const full=['3단계 분할 진입 관심가',...referenceLines(ref),'※ 가격 도달만으로 추가 진입 금지 · 구조/손절 유효성 재확인','※ 실제 체결 가격 아님'];
     return {...part,text:part.text+'\n\n'+full.map(escHtml).join('\n'),plain:(part.plain??'')+'\n\n'+full.join('\n'),scale:{priceOnly:true,reference:ref,compact:full.join('\n')}};
   }
   if (!scaleEnabled(env) || part.kind !== 'candidate') return part;
