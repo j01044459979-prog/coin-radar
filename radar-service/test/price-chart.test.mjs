@@ -7,8 +7,10 @@ test('directional stop negative and target positive at every hypothetical averag
   assert.ok(p.rows.every(r=>r.stopPct<0));assert.ok(p.targets[0].firstPct>0&&p.targets[0].averagePct>0);
   assert.equal(p.rows[2].price,100-s);assert.equal(p.firstStop,-4);assert.equal(p.targets[0].firstPct,10);
   assert.match(referenceLines(p).join(' '),/TP1/);
+  assert.doesNotMatch(referenceLines(p).join(' '),/평균|동일 수량|비중|증거금|레버리지/);
   const bars=Array.from({length:30},(_,i)=>({t:i*14400000,o:100,h:101,l:99,c:100}));
   const svg=buildReferenceSvg('ETHUSDT',p,bars,{tf:'4H',closeAt:30*14400000});
+  assert.doesNotMatch(svg,/평균|동일 수량|비중|증거금|레버리지/);
   for(const key of ['E1','E2','E3','SL','TP1','-4.00%','+10.00%'])assert.ok(svg.includes(key),key);
  }
 });
