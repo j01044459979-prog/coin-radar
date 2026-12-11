@@ -171,8 +171,7 @@ if (args.has('--gate')) {
       const previous=state.multiStudy;
       state.multiStudy=r.state;
       const notice=await notifyStudy({state,previous,charts:snapshot.charts,follow:recovery.bars,
-        now:Date.now(),send:sendRaw,save,enabled:process.env.RADAR_MULTI_NOTICE==='on' &&
-          process.env.RADAR_MULTI_STUDY!=='paper' && !quietMode(process.env)});
+        now:Date.now(),save,enabled:false});
       console.log('MULTI-NOTICE '+JSON.stringify(notice));
       console.log('MULTI-STUDY '+JSON.stringify(r.report));
     } catch { console.log('MULTI-STUDY isolated error'); }
