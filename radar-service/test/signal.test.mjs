@@ -397,7 +397,7 @@ test('운영 파일: 기존 스케줄·읽기 권한·동시성 보존, 15분 �
   const yml = readFileSync(new URL('../../.github/workflows/radar.yml', import.meta.url), 'utf8');
   assert.match(yml, /cron: '\*\/5 \* \* \* \*'/); assert.match(yml, /group: radar/); assert.match(yml, /timeout-minutes: 8/); assert.match(yml, /permissions:\n  contents: read\n  actions: read/);
   assert.match(yml, /RADAR_SIGNAL: 'on'/); assert.match(yml, /RADAR_SIGNAL_VALID_MIN: \$\{\{ vars\.RADAR_SIGNAL_VALID_MIN \|\| '45' \}\}/); assert.match(yml, /RADAR_SIGNAL_MIN_RR: \$\{\{ vars\.RADAR_SIGNAL_MIN_RR \|\| '1\.5' \}\}/); assert.match(yml, /RADAR_SIGNAL_MAX_PER_DAY: 'unlimited'/); assert.match(yml, /RADAR_SIGNAL_PAPER: \$\{\{ vars\.RADAR_SIGNAL_PAPER \|\| 'off' \}\}/);
-  assert.match(yml, /RADAR_EMA_LIVE: 'on'/);
+  assert.match(yml, /RADAR_EMA_LIVE: 'off'/);
   assert.match(yml, /RADAR_OPPORTUNITY: \$\{\{ vars\.RADAR_OPPORTUNITY \|\| 'off' \}\}/);
   assert.ok(!/RADAR_OPPORTUNITY_(TOP|MIN_STAGE|MAX_PER_HOUR|MAX_PER_DAY|FIRST_RUN): .*vars\.RADAR_SIGNAL/.test(yml));
   const run = readFileSync(new URL('../run.mjs', import.meta.url), 'utf8');
