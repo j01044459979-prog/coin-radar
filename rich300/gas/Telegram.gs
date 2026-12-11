@@ -29,7 +29,10 @@ function rich300TgEnv_() {
         if (gate) return { status: 403, body: { ok: false, description: 'blocked: ' + gate } };
         var token = props.getProperty('RICH300_TG_TOKEN'); if (!token) throw new Error('token missing');
         if (method !== 'getUpdates') { try { var cc = CacheService.getScriptCache(); cc.put('verify:http', String(Number(cc.get('verify:http') || 0) + 1), 21600); } catch (e) { /* 계수 실패는 무시 */ } }       // 검증(G7)용: 전송 호출 수만 센다(내용 없음)
-        var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, { method: 'post', contentType: 'application/json', payload: JSON.stringify(payload), muteHttpExceptions: true });
+        var request = method === 'sendPhoto'
+          ? { method: 'post', payload: { chat_id: String(payload.chat_id), photo: payload.photo, caption: payload.caption, reply_markup: JSON.stringify(payload.reply_markup) }, muteHttpExceptions: true }
+          : { method: 'post', contentType: 'application/json', payload: JSON.stringify(payload), muteHttpExceptions: true };
+        var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, request);
         var body = null; try { body = JSON.parse(res.getContentText()); } catch (e) { body = null; }
         return { status: res.getResponseCode(), body: body };
       }

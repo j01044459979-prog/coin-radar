@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { memEnv } from './helpers/memenv.mjs';
 import { storeInit, storeCreate, storeList } from '../lib/store.mjs';
-import { followStart, followRead, followChoice, followKeyboard, followTick, followReport, followAssess, followLevels, followDetailedPlan, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS } from '../lib/follow.mjs';
+import { followStart, followRead, followChoice, followKeyboard, followTick, followReport, followImageData, followAssess, followLevels, followDetailedPlan, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS } from '../lib/follow.mjs';
 import { dayStartMs } from '../lib/time.mjs';
 
 const NOW = dayStartMs('2026-11-05') + 12 * 3600000 + 12 * 60000;
@@ -248,4 +248,30 @@ test('KST 야간에도 손절 위험 경고는 유지',()=>{
   x.setNow(night);x.env.market=()=>market(night,1.13);
   const out=followTick(x.env);assert.equal(out.due,0);assert.equal(out.alerts,1);
   assert.match(x.calls.at(-1).msg,/전략 변경 경고/);
+});
+
+test('photo data uses only recent confirmed closes and recorded average, never guessed fills',()=>{
+ const m=market(NOW),input={signal:SIG,market:m,btcMarket:m,now:NOW};
+ const image=followImageData(input);
+ assert.ok(image);
+ assert.equal(image.labels.length,32);
+ assert.deepEqual(image.series[0].values,m.bars15m.slice(-32).map(b=>b.c));
+ assert.match(image.caption,/실제 평균가 미확인/);
+ assert.ok(!image.series.some(s=>s.label.startsWith('기록 평균가')));
+ const recorded=followImageData({...input,trade:{status:'open',dir:'SHORT',avgEntry:'1.02'}});
+ assert.ok(recorded);assert.match(recorded.caption,/기록 평균가/);
+ assert.ok(recorded.series.some(s=>s.label.startsWith('기록 평균가')&&s.values.every(v=>v===1.02)));
+ assert.ok(recorded.caption.length<=1000);
+ assert.equal(followImageData({...input,market:{...m,priceAt:NOW-30*60000}}),null);
+ assert.equal(followImageData({...input,market:{...m,bars15m:m.bars15m.slice(0,-1)}}),null);
+});
+test('regular follow sends image data once, urgent remains text and preview never sends',()=>{
+ const x=setup();followStart(x.kv,SIG.sid,AT);x.env.imageEnabled=true;
+ x.env.send=(msg,sid,image)=>{x.calls.push({msg,sid,image});return {ok:true}};
+ assert.equal(followTick(x.env).sent,1);assert.ok(x.calls[0].image);
+ assert.equal(followTick(x.env).sent,0);
+ x.setNow(NOW+15*60000);x.env.market=()=>market(NOW+15*60000,1.13);
+ assert.equal(followTick(x.env).alerts,1);assert.equal(x.calls[1].image,undefined);
+ x.env.mode=()=> 'preview';x.setNow(NOW+FOLLOW_REPORT_INTERVAL_MS+60000);
+ followTick(x.env);assert.equal(x.calls.length,2);
 });

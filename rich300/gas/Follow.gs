@@ -25,8 +25,10 @@ function rich300FollowRun_(requested) {
       storeEnv: tgEnv.storeEnv,
       kv: tgEnv.kv,
       market: rich300WatchMarket_,
-      send: function (text, sid) {
-        return paired ? RICH300_ENGINE.tgSendFollow(tgEnv, paired.chatId, text, sid) : { ok: false, code: 'not-paired' };
+      imageEnabled: String(props.getProperty('RICH300_FOLLOW_IMAGE') || '').trim().toLowerCase() === 'on',
+      send: function (text, sid, image) {
+        if (!paired) return { ok: false, code: 'not-paired' };
+        return image ? rich300FollowPhoto_(tgEnv, paired.chatId, text, sid, image) : RICH300_ENGINE.tgSendFollow(tgEnv, paired.chatId, text, sid);
       }
     };
     output = RICH300_ENGINE.followTick(env);
@@ -53,4 +55,38 @@ function rich300FollowState_() {
   try { last = JSON.parse(props.getProperty('follow:last') || 'null'); } catch (err) { last = null; }
   return { property: raw === null ? 'unset' : mode, mode: mode, triggerCount: count, canSend: canSend,
     effective: mode === 'off' || count !== 1 ? 'disabled' : (canSend ? 'active' : 'preview-only'), last: last };
+}
+
+// Render locally in Apps Script, using the existing confirmed candle data.
+function rich300FollowPhoto_(tgEnv, chatId, text, sid, image) {
+  var fallback = function () { return RICH300_ENGINE.tgSendFollow(tgEnv, chatId, text, sid); };
+  var keyboard = RICH300_ENGINE.followKeyboard(sid);
+  if (!keyboard) return { ok: false, code: 'bad-sid' };
+  var caption = (tgEnv.msgPrefix || '') + image.caption, blob;
+  if (caption.length > 1024) return fallback();
+  try {
+    var table = Charts.newDataTable().addColumn(Charts.ColumnType.STRING, 'KST');
+    image.series.forEach(function (series) { table.addColumn(Charts.ColumnType.NUMBER, series.label); });
+    image.labels.forEach(function (label, index) {
+      table.addRow([label].concat(image.series.map(function (series) { return series.values[index]; })));
+    });
+    blob = Charts.newLineChart().setDataTable(table.build()).setDimensions(1080, 920)
+      .setTitle(image.title).setLegendPosition(Charts.Position.BOTTOM)
+      .setColors(image.series.map(function (series) { return series.color; }))
+      .setOption('backgroundColor', '#111827')
+      .setOption('titleTextStyle', { color: '#F9FAFB', fontSize: 27 })
+      .setOption('legend.textStyle', { color: '#F9FAFB', fontSize: 16 })
+      .setOption('hAxis.textStyle', { color: '#D1D5DB', fontSize: 13 })
+      .setOption('vAxis.textStyle', { color: '#D1D5DB', fontSize: 16 })
+      .setOption('chartArea', { left: 145, top: 100, width: '78%', height: '62%' })
+      .setOption('lineWidth', 3).build().getAs('image/png').setName('rich300-position.png');
+  } catch (err) { return fallback(); }
+  // Single photo attempt: timeout/server uncertainty must not trigger a second
+  // text message, which could duplicate an already-delivered report.
+  var response;
+  try { response = tgEnv.http.call('sendPhoto', { chat_id: chatId, photo: blob, caption: caption, reply_markup: keyboard }); }
+  catch (err) { return { ok: false, code: 'photo-unknown' }; }
+  if (response && response.status === 200 && response.body && response.body.ok === true) return { ok: true, format: 'photo' };
+  if (response && [400, 413, 415].indexOf(response.status) >= 0 && response.body && response.body.ok === false) return fallback();
+  return { ok: false, code: 'photo-unconfirmed' };
 }

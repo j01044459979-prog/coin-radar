@@ -3119,6 +3119,65 @@ function followReport({ signal, market, btcMarket = null, now, enteredAt, urgent
     '포지션이 종료됐다면 [정리했어]를 눌러 다음 보고를 중단하세요.'
   ].join('\n').slice(0, 3600);
 }
+
+// Structured regular-report photo data. Same assessment, no additional market reads,
+// no guessed fills, no amount/weight/leverage. Price history is confirmed closes.
+function followImageData({signal,market,btcMarket=null,now,trade=null}) {
+  if (!market || !market.ok || !watchAssessMarket(market,now).ok) return null;
+  const bars=followLevelBars(market.bars15m,32,900000,now);
+  if(!bars || bars[bars.length-1].t+900000!==Math.floor(now/900000)*900000) return null;
+  const a=followAssess({signal,market,now}), levels=followLevels({market,now});
+  if(![a.entry,a.price,a.stop].every(followLevelNumber)) return null;
+  const avg=trade && trade.status==='open' && trade.dir===signal.dir ? followPrice(trade.avgEntry) : NaN;
+  const fmt=n=>followLevelFmt(n,a.price), sign=signal.dir==='LONG'?1:-1;
+  const series=[{label:'15분 확정 종가',color:'#E5E7EB',values:bars.map(b=>b.c)}];
+  const add=(label,n,color)=>{if(followLevelNumber(n))series.push({label:label+' '+fmt(n),color,values:bars.map(()=>n)});};
+  add('현재 공개가',a.price,'#FBBF24');
+  add('최초 추천가',a.entry,'#60A5FA');
+  add('기록 평균가',avg,'#A78BFA');
+  add('최초 손절',a.stop,'#F87171');
+  if((a.tp1-a.entry)*sign>0)add('TP1',a.tp1,'#34D399');
+  if((a.tp2-a.entry)*sign>0)add('TP2',a.tp2,'#10B981');
+  const support=levels.ok && levels.support[0], resistance=levels.ok && levels.resistance[0];
+  if(support)add('지지',support.price,'#6EE7B7');
+  if(resistance)add('저항',resistance.price,'#FB923C');
+  const anchor=sign>0?support:resistance;
+  const evidence=followDecisionEvidence({signal,market,btcMarket,now,assessment:a});
+  const verdict=evidence[evidence.length-1].replace('종합 판단: ','');
+  const pct=(n,base)=>followLevelNumber(n)&&followLevelNumber(base)?followSigned((n-base)*sign/base*100)+'%':'미설정';
+  const base=Number.isFinite(avg)?avg:a.entry;
+  const plan=followDetailedPlan({signal,market,now});
+  const stopPlan=plan.find(x=>x.indexOf('손절 최초 ')===0);
+  const tpPlans=plan.filter(x=>/^TP[12] 최초 /.test(x));
+  const lines=[
+    'RICH300 | 2시간 포지션 점검',
+    signal.symbolId+' '+signal.dir+' · '+wHhmm(now)+' KST',
+    '판단: '+verdict,
+    '현재 '+fmt(a.price)+' ('+market.source+' '+wHhmm(market.priceAt)+' KST)',
+    (Number.isFinite(avg)?'기록 평균가 '+fmt(avg)+' · 최초 추천가 '+fmt(a.entry):'최초 추천가 '+fmt(a.entry)+' · 실제 평균가 미확인'),
+    '방향 가격 변화 '+pct(a.price,base)+' (비용·레버리지 제외)',
+    '최초 SL '+fmt(a.stop)+' ('+pct(a.stop,base)+')',
+    'TP1 '+fmt(a.tp1)+' ('+pct(a.tp1,base)+') / TP2 '+fmt(a.tp2)+' ('+pct(a.tp2,base)+')',
+    a.trendText, a.m15Text,
+    '지지 '+(support?fmt(support.price):'미확인')+' / 저항 '+(resistance?fmt(resistance.price):'미확인'),
+    '근거: '+a.why,
+    '유지 재평가: '+(anchor?'1H 종가 '+fmt(anchor.price)+' '+(sign>0?'하향':'상향')+' 이탈':'방어 구간 미확인 · 최초 손절 기준 우선'),
+    ...(stopPlan?[stopPlan]:[]), ...tpPlans,
+    '※ 변경 검토는 자동 주문 아님. 공개 시세·장부 기준, 실제 체결/손익 별도 확인.'
+  ];
+  // If the complete decision does not fit Telegram's caption, keep the original
+  // full text rather than silently cutting off risk information.
+  let caption=lines.join('\n');
+  if(caption.length>1000) {
+    caption=lines.filter(x=>!/^TP[12] 최초 /.test(x)).join('\n');
+    // Do not omit actionable target adjustments; fall back to full report.
+    if(tpPlans.some(x=>/연장 후보|보수적 조정 후보|조건부 목표/.test(x)))return null;
+  }
+  if(caption.length>1000)return null;
+  return {title:signal.symbolId+' '+signal.dir+' | '+a.status,caption,
+    labels:bars.map(b=>wHhmm(b.t+900000)),series};
+}
+
 const FOLLOW_MONITOR_MS = 15 * 60000;
 const FOLLOW_ALERT_COOLDOWN_MS = 30 * 60000;
 function followTick(env) {
@@ -3169,7 +3228,11 @@ function followTick(env) {
         try { btcMarket = sig.symbolId === 'BTCUSDT' ? market : env.market('BTCUSDT'); } catch (e_) { btcMarket = null; }
       }
       const message = followReport({ signal: sig, market, btcMarket: sig.symbolId === 'BTCUSDT' ? market : btcMarket, now, enteredAt: r.at });
-      let sent; try { sent = env.send(message, r.sid); } catch (e_) { sent = { ok: false, code: 'exception' }; }
+      let sent; try {
+        let image=null;
+        if(env.imageEnabled)try{image=followImageData({signal:sig,market,btcMarket:sig.symbolId==='BTCUSDT'?market:btcMarket,now,trade});}catch(e_){image=null;}
+        sent = env.send(message, r.sid, image);
+      } catch (e_) { sent = { ok: false, code: 'exception' }; }
       if (sent && sent.ok) {
         env.kv.put(followKey(r.sid), JSON.stringify({ ...pending, pendingHour: null, lastSentAt: now,
           lastUrgentKey: assessment.urgent, lastUrgentAt: assessment.urgent ? now : st.lastUrgentAt || null }));
@@ -4552,7 +4615,7 @@ function liveRunSection(name, env) { const f = LIVE_SECTIONS.find(([n]) => n ===
 function liveAutoAll(env) { return LIVE_SECTIONS.flatMap(([, f]) => f(env)); }
 
 // ── exports ──
-var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followDetailedPlan, followDecisionEvidence, followReport, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
+var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
 
 // ── gas/Adapters.gs ──
 /**
@@ -4646,7 +4709,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = '4a59970305b3';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = '26b7a8bc273e';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
@@ -4738,7 +4801,10 @@ function rich300TgEnv_() {
         if (gate) return { status: 403, body: { ok: false, description: 'blocked: ' + gate } };
         var token = props.getProperty('RICH300_TG_TOKEN'); if (!token) throw new Error('token missing');
         if (method !== 'getUpdates') { try { var cc = CacheService.getScriptCache(); cc.put('verify:http', String(Number(cc.get('verify:http') || 0) + 1), 21600); } catch (e) { /* 계수 실패는 무시 */ } }       // 검증(G7)용: 전송 호출 수만 센다(내용 없음)
-        var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, { method: 'post', contentType: 'application/json', payload: JSON.stringify(payload), muteHttpExceptions: true });
+        var request = method === 'sendPhoto'
+          ? { method: 'post', payload: { chat_id: String(payload.chat_id), photo: payload.photo, caption: payload.caption, reply_markup: JSON.stringify(payload.reply_markup) }, muteHttpExceptions: true }
+          : { method: 'post', contentType: 'application/json', payload: JSON.stringify(payload), muteHttpExceptions: true };
+        var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, request);
         var body = null; try { body = JSON.parse(res.getContentText()); } catch (e) { body = null; }
         return { status: res.getResponseCode(), body: body };
       }
@@ -5834,8 +5900,10 @@ function rich300FollowRun_(requested) {
       storeEnv: tgEnv.storeEnv,
       kv: tgEnv.kv,
       market: rich300WatchMarket_,
-      send: function (text, sid) {
-        return paired ? RICH300_ENGINE.tgSendFollow(tgEnv, paired.chatId, text, sid) : { ok: false, code: 'not-paired' };
+      imageEnabled: String(props.getProperty('RICH300_FOLLOW_IMAGE') || '').trim().toLowerCase() === 'on',
+      send: function (text, sid, image) {
+        if (!paired) return { ok: false, code: 'not-paired' };
+        return image ? rich300FollowPhoto_(tgEnv, paired.chatId, text, sid, image) : RICH300_ENGINE.tgSendFollow(tgEnv, paired.chatId, text, sid);
       }
     };
     output = RICH300_ENGINE.followTick(env);
@@ -5862,6 +5930,40 @@ function rich300FollowState_() {
   try { last = JSON.parse(props.getProperty('follow:last') || 'null'); } catch (err) { last = null; }
   return { property: raw === null ? 'unset' : mode, mode: mode, triggerCount: count, canSend: canSend,
     effective: mode === 'off' || count !== 1 ? 'disabled' : (canSend ? 'active' : 'preview-only'), last: last };
+}
+
+// Render locally in Apps Script, using the existing confirmed candle data.
+function rich300FollowPhoto_(tgEnv, chatId, text, sid, image) {
+  var fallback = function () { return RICH300_ENGINE.tgSendFollow(tgEnv, chatId, text, sid); };
+  var keyboard = RICH300_ENGINE.followKeyboard(sid);
+  if (!keyboard) return { ok: false, code: 'bad-sid' };
+  var caption = (tgEnv.msgPrefix || '') + image.caption, blob;
+  if (caption.length > 1024) return fallback();
+  try {
+    var table = Charts.newDataTable().addColumn(Charts.ColumnType.STRING, 'KST');
+    image.series.forEach(function (series) { table.addColumn(Charts.ColumnType.NUMBER, series.label); });
+    image.labels.forEach(function (label, index) {
+      table.addRow([label].concat(image.series.map(function (series) { return series.values[index]; })));
+    });
+    blob = Charts.newLineChart().setDataTable(table.build()).setDimensions(1080, 920)
+      .setTitle(image.title).setLegendPosition(Charts.Position.BOTTOM)
+      .setColors(image.series.map(function (series) { return series.color; }))
+      .setOption('backgroundColor', '#111827')
+      .setOption('titleTextStyle', { color: '#F9FAFB', fontSize: 27 })
+      .setOption('legend.textStyle', { color: '#F9FAFB', fontSize: 16 })
+      .setOption('hAxis.textStyle', { color: '#D1D5DB', fontSize: 13 })
+      .setOption('vAxis.textStyle', { color: '#D1D5DB', fontSize: 16 })
+      .setOption('chartArea', { left: 145, top: 100, width: '78%', height: '62%' })
+      .setOption('lineWidth', 3).build().getAs('image/png').setName('rich300-position.png');
+  } catch (err) { return fallback(); }
+  // Single photo attempt: timeout/server uncertainty must not trigger a second
+  // text message, which could duplicate an already-delivered report.
+  var response;
+  try { response = tgEnv.http.call('sendPhoto', { chat_id: chatId, photo: blob, caption: caption, reply_markup: keyboard }); }
+  catch (err) { return { ok: false, code: 'photo-unknown' }; }
+  if (response && response.status === 200 && response.body && response.body.ok === true) return { ok: true, format: 'photo' };
+  if (response && [400, 413, 415].indexOf(response.status) >= 0 && response.body && response.body.ok === false) return fallback();
+  return { ok: false, code: 'photo-unconfirmed' };
 }
 
 // ── gas/Quick.gs ──

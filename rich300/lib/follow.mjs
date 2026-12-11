@@ -355,6 +355,65 @@ export function followReport({ signal, market, btcMarket = null, now, enteredAt,
     '포지션이 종료됐다면 [정리했어]를 눌러 다음 보고를 중단하세요.'
   ].join('\n').slice(0, 3600);
 }
+
+// Structured regular-report photo data. Same assessment, no additional market reads,
+// no guessed fills, no amount/weight/leverage. Price history is confirmed closes.
+export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
+  if (!market || !market.ok || !watchAssessMarket(market,now).ok) return null;
+  const bars=followLevelBars(market.bars15m,32,900000,now);
+  if(!bars || bars[bars.length-1].t+900000!==Math.floor(now/900000)*900000) return null;
+  const a=followAssess({signal,market,now}), levels=followLevels({market,now});
+  if(![a.entry,a.price,a.stop].every(followLevelNumber)) return null;
+  const avg=trade && trade.status==='open' && trade.dir===signal.dir ? followPrice(trade.avgEntry) : NaN;
+  const fmt=n=>followLevelFmt(n,a.price), sign=signal.dir==='LONG'?1:-1;
+  const series=[{label:'15분 확정 종가',color:'#E5E7EB',values:bars.map(b=>b.c)}];
+  const add=(label,n,color)=>{if(followLevelNumber(n))series.push({label:label+' '+fmt(n),color,values:bars.map(()=>n)});};
+  add('현재 공개가',a.price,'#FBBF24');
+  add('최초 추천가',a.entry,'#60A5FA');
+  add('기록 평균가',avg,'#A78BFA');
+  add('최초 손절',a.stop,'#F87171');
+  if((a.tp1-a.entry)*sign>0)add('TP1',a.tp1,'#34D399');
+  if((a.tp2-a.entry)*sign>0)add('TP2',a.tp2,'#10B981');
+  const support=levels.ok && levels.support[0], resistance=levels.ok && levels.resistance[0];
+  if(support)add('지지',support.price,'#6EE7B7');
+  if(resistance)add('저항',resistance.price,'#FB923C');
+  const anchor=sign>0?support:resistance;
+  const evidence=followDecisionEvidence({signal,market,btcMarket,now,assessment:a});
+  const verdict=evidence[evidence.length-1].replace('종합 판단: ','');
+  const pct=(n,base)=>followLevelNumber(n)&&followLevelNumber(base)?followSigned((n-base)*sign/base*100)+'%':'미설정';
+  const base=Number.isFinite(avg)?avg:a.entry;
+  const plan=followDetailedPlan({signal,market,now});
+  const stopPlan=plan.find(x=>x.indexOf('손절 최초 ')===0);
+  const tpPlans=plan.filter(x=>/^TP[12] 최초 /.test(x));
+  const lines=[
+    'RICH300 | 2시간 포지션 점검',
+    signal.symbolId+' '+signal.dir+' · '+wHhmm(now)+' KST',
+    '판단: '+verdict,
+    '현재 '+fmt(a.price)+' ('+market.source+' '+wHhmm(market.priceAt)+' KST)',
+    (Number.isFinite(avg)?'기록 평균가 '+fmt(avg)+' · 최초 추천가 '+fmt(a.entry):'최초 추천가 '+fmt(a.entry)+' · 실제 평균가 미확인'),
+    '방향 가격 변화 '+pct(a.price,base)+' (비용·레버리지 제외)',
+    '최초 SL '+fmt(a.stop)+' ('+pct(a.stop,base)+')',
+    'TP1 '+fmt(a.tp1)+' ('+pct(a.tp1,base)+') / TP2 '+fmt(a.tp2)+' ('+pct(a.tp2,base)+')',
+    a.trendText, a.m15Text,
+    '지지 '+(support?fmt(support.price):'미확인')+' / 저항 '+(resistance?fmt(resistance.price):'미확인'),
+    '근거: '+a.why,
+    '유지 재평가: '+(anchor?'1H 종가 '+fmt(anchor.price)+' '+(sign>0?'하향':'상향')+' 이탈':'방어 구간 미확인 · 최초 손절 기준 우선'),
+    ...(stopPlan?[stopPlan]:[]), ...tpPlans,
+    '※ 변경 검토는 자동 주문 아님. 공개 시세·장부 기준, 실제 체결/손익 별도 확인.'
+  ];
+  // If the complete decision does not fit Telegram's caption, keep the original
+  // full text rather than silently cutting off risk information.
+  let caption=lines.join('\n');
+  if(caption.length>1000) {
+    caption=lines.filter(x=>!/^TP[12] 최초 /.test(x)).join('\n');
+    // Do not omit actionable target adjustments; fall back to full report.
+    if(tpPlans.some(x=>/연장 후보|보수적 조정 후보|조건부 목표/.test(x)))return null;
+  }
+  if(caption.length>1000)return null;
+  return {title:signal.symbolId+' '+signal.dir+' | '+a.status,caption,
+    labels:bars.map(b=>wHhmm(b.t+900000)),series};
+}
+
 export const FOLLOW_MONITOR_MS = 15 * 60000;
 export const FOLLOW_ALERT_COOLDOWN_MS = 30 * 60000;
 export function followTick(env) {
@@ -405,7 +464,11 @@ export function followTick(env) {
         try { btcMarket = sig.symbolId === 'BTCUSDT' ? market : env.market('BTCUSDT'); } catch (e_) { btcMarket = null; }
       }
       const message = followReport({ signal: sig, market, btcMarket: sig.symbolId === 'BTCUSDT' ? market : btcMarket, now, enteredAt: r.at });
-      let sent; try { sent = env.send(message, r.sid); } catch (e_) { sent = { ok: false, code: 'exception' }; }
+      let sent; try {
+        let image=null;
+        if(env.imageEnabled)try{image=followImageData({signal:sig,market,btcMarket:sig.symbolId==='BTCUSDT'?market:btcMarket,now,trade});}catch(e_){image=null;}
+        sent = env.send(message, r.sid, image);
+      } catch (e_) { sent = { ok: false, code: 'exception' }; }
       if (sent && sent.ok) {
         env.kv.put(followKey(r.sid), JSON.stringify({ ...pending, pendingHour: null, lastSentAt: now,
           lastUrgentKey: assessment.urgent, lastUrgentAt: assessment.urgent ? now : st.lastUrgentAt || null }));
