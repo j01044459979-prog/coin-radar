@@ -567,7 +567,8 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   // 성공적으로 분석한 후보만 최종 시각을 기록한다. 실패/미분석 종목은 다음 슬롯에서 다시 앞선다.
   if (market?.symbols?.length && base.analyzed > 0) {
     const last = { ...(sg.breadth?.last ?? {}) }, pool = new Set(market.symbols);
-    for (const r of rows) if (pool.has(r.symbol) && r.a?.status === 'ok') last[r.symbol] = now;
+    const required15 = new Set(need.map(r => r.symbol));
+    for (const r of rows) if (pool.has(r.symbol) && r.a?.status === 'ok' && (!required15.has(r.symbol) || m15.coins[r.instId]?.status === 'fresh')) last[r.symbol] = now;
     const recent = Object.entries(last).filter(([sym, at]) => validWatchSymbol(sym) && Number.isFinite(at) && at <= now && now - at < 7 * 24 * H1)
       .sort((a, b) => b[1] - a[1]).slice(0, 1000);
     sg.breadth = { v: 1, at: now, last: Object.fromEntries(recent) };
