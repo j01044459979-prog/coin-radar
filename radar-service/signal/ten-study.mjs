@@ -2,6 +2,8 @@
 import {H4} from '../opportunity/indicators.mjs';
 import {names,rules,valid} from './ten-rules.mjs';
 const day=6*H4;
+// Bounded research-only pilot: one open per symbol/strategy; no new API requests.
+export const TEN_OPEN_LIMIT=600;
 export function plan(symbol,name,side,r){
   return {symbol,name,side,signal:r.at,start:r.at+H4,next:r.at+H4,risk:1.5*r.atr};
 }
@@ -68,13 +70,13 @@ export function tenStep(previous,frames,now){
       if(!side)continue;
       (report.signals[name]??=[]).push(symbol+(side>0?' LONG':' SHORT'));
       if(s.open.some(p=>p.symbol===symbol&&p.name===name))continue;
-      if(s.open.length>=400){s.capacity++;continue;}
+      if(s.open.length>=TEN_OPEN_LIMIT){s.capacity++;continue;}
       s.open.push(plan(symbol,name,side,r));report.queued++;
     }
   }
   const closed=Object.values(s.closed).flat();
   const summary=table(closed);
   return {state:s,report:{...report,waiting:s.open.filter(p=>p.start>now).length,
-    tracking:s.open.filter(p=>p.start<=now).length,closed:closed.length,gap:s.gap,invalid:s.invalid,capacity:s.capacity,
+    tracking:s.open.filter(p=>p.start<=now).length,closed:closed.length,gap:s.gap,invalid:s.invalid,capacity:s.capacity,openLimit:TEN_OPEN_LIMIT,
     results:Object.fromEntries(names.filter(k=>summary[k].all.n).map(k=>[k,summary[k]]))}};
 }
