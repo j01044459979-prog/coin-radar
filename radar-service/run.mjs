@@ -131,7 +131,7 @@ if (args.has('--gate')) {
   const collectForCycle = async (...args) => { snapshot = null; const marketAt = Date.now(); const result = await collect(...args); snapshot = { ...result, marketAt, at: Date.now() }; return result; };
   const zones = async () => {
     if (process.env.RADAR_SOURCE === 'binance') return;
-    try { const r = await runZones({state,snapshot,now:Date.now(),send:sendRaw,save,mode:process.env.RADAR_PRICE_ZONES||'on',quiet:quietMode(process.env)}); console.log('PRICE-ZONES '+JSON.stringify(r)); }
+    try { const r = await runZones({state,snapshot,now:Date.now(),save,mode:process.env.RADAR_PRICE_ZONES||'on'}); console.log('PRICE-ZONES '+JSON.stringify(r)); }
     catch { console.log('PRICE-ZONES isolated error'); }
   };
   const top5 = async () => {
