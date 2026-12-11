@@ -475,3 +475,15 @@ test('BTC gate does not suppress existing invalidation alerts',async()=>{
   const out=await signalStep({...r.args,env:{...r.args.env,RADAR_BTC_GATE:'on'},now:T+2*M15+60000,...collectors({c15:bc})});
   assert.equal(out.invalidated,1);assert.equal(out.sentMessages,1);assert.match(r.sd.sent[1].text,/무효화/);
 });
+
+test('market rotation does not mark a required but unavailable 15m candle as completed',async()=>{
+  const state={...oppState(['ETHUSDT']),lastSuccess:NOW}, sent=sender(), storage=store();
+  const marketScan=async()=>({symbols:['ETHUSDT'],eligible:1,calls:2});
+  const collectHour=async({ids})=>({coins:Object.fromEntries(ids.map(id=>[id,{symbol:id.replace('-USDT-SWAP','USDT'),status:'fresh',c1h:[],c4h:[]}])),calls:ids.length*2,btc4h:null});
+  const args={state,now:NOW,env:{RADAR_SIGNAL:'on'},send:sent.send,save:storage.save,marketScan,collectHour,analyze:()=>mkA(),renderChart:null};
+  const pending=await signalStep({...args,collectM15:async({ids})=>({coins:Object.fromEntries(ids.map(id=>[id,{status:'pending',reason:'budget'}])),calls:0})});
+  assert.ok(pending.pending>0);
+  assert.equal(state.signal.breadth.last.ETHUSDT,undefined);
+  await signalStep({...args,now:NOW+1000,collectM15:async({ids})=>({coins:Object.fromEntries(ids.map(id=>[id,{status:'fresh',c15:mk15()}])),calls:ids.length})});
+  assert.equal(state.signal.breadth.last.ETHUSDT,NOW+1000);
+});
