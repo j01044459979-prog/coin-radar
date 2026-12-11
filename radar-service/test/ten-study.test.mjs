@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {H4 as H} from '../opportunity/indicators.mjs';
 import {rules,names} from '../signal/ten-rules.mjs';
-import {plan,advance,stats,tenStep} from '../signal/ten-study.mjs';
+import {plan,advance,stats,tenStep,TEN_OPEN_LIMIT} from '../signal/ten-study.mjs';
 const T=Date.UTC(2026,1,1);
 const bar=(t,c=100)=>({t,c,o:c,h:c+1,l:c-1,q:100});
 const flat=Array.from({length:96},(_,i)=>bar(T+(i-96)*H));
@@ -74,4 +74,18 @@ test('empty results stay unknown, serial drawdown includes losses from the first
   assert.equal(stats([]).meanPct,null);
   const a=stats([-1,-1,2].map((netR,i)=>({next:i,netR,net:netR,stress:netR-.1,reason:i===2?'target':'stop'})));
   assert.equal(a.drawdownR,2);assert.equal(a.maxStops,2);assert.equal(a.wins,1);
+});
+
+test('research-only open capacity is expanded but bounded, with rejects counted',()=>{
+  const frames={BTCUSDT:[...flat.slice(0,-1),bar(T-H,112)]};
+  const open=Array.from({length:TEN_OPEN_LIMIT-1},(_,i)=>plan('Q'+i+'USDT','Hull',1,{at:T,atr:2}));
+  const r=tenStep({open,closed:{},seen:{},gap:0,invalid:0,capacity:297},frames,T+100);
+  assert.equal(TEN_OPEN_LIMIT,600);
+  assert.equal(r.state.open.length,TEN_OPEN_LIMIT);
+  assert.equal(r.report.openLimit,TEN_OPEN_LIMIT);
+  assert.equal(r.report.queued,1);
+  assert.ok(r.report.capacity>297);
+  const next=tenStep(r.state,frames,T+90000);
+  assert.equal(next.report.capacity,r.report.capacity);
+  assert.equal(next.report.queued,0);
 });
