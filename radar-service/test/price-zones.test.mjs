@@ -27,14 +27,16 @@ test('fresh nearby price gives risk-bounded long watch, stale price gives none',
  assert.ok(result.some(x=>x.side===1&&x.phase==='approach'&&x.stop<row.price&&x.rr>=1.5));
  assert.deepEqual(candidates({...row,priceAt:now-H},series(),[],now),[]);
 });
-test('alerts reserve before delivery, mute on quiet, dedup after send',async()=>{
+test('observations persist without delivery even during quiet mode and deduplicate',async()=>{
  const snapshot={at:now,rows:[{symbol:'TESTUSDT',price:101.4,priceAt:now}],charts:{TESTUSDT:{zone4H:series()}}};
  const state={};let saves=0,sends=0;
- const options={state,snapshot,now,save:async()=>{saves++},send:async m=>{assert.ok(saves>0);assert.match(m,/미검증/);sends++}};
- assert.equal((await runZones({...options,quiet:true})).status,'muted');
- assert.equal((await runZones(options)).status,'sent');
+ const options={state,snapshot,now,save:async()=>{saves++},send:async()=>{sends++;assert.fail('unexpected send')}};
+ assert.equal((await runZones({...options,mode:'preview'})).status,'muted');
+ assert.equal(saves,0);
+ assert.equal((await runZones({...options,quiet:true})).status,'recorded');
+ assert.equal(state.priceZones.history[0].status,'recorded');
  assert.equal((await runZones(options)).status,'idle');
- assert.equal(sends,1);
+ assert.equal(sends,0);
 });
 test('save error fails closed; no automatic order or notification',async()=>{
  const snapshot={at:now,rows:[{symbol:'TESTUSDT',price:101.4,priceAt:now}],charts:{TESTUSDT:{zone4H:series()}}};
@@ -51,16 +53,17 @@ test('15-minute confirmed reaction can precede hourly confirmation',()=>{
  assert.ok(r.some(x=>x.side===1&&x.phase==='confirmed15'));
  assert.ok(!candidates({symbol:'TESTUSDT',price:101.4,priceAt:now},series(),[],now,[prev,{...last,t:now}]).some(x=>x.phase==='confirmed15'));
 });
-test('all new symbols sent even after four earlier batches, with 3 only as message chunk size',async()=>{
+test('all new symbols recorded without a quota or delivery',async()=>{
  const symbols=Array.from({length:8},(_,i)=>'TEST'+i+'USDT');
  const snapshot={at:now,rows:symbols.map(symbol=>({symbol,price:101.4,priceAt:now})),charts:Object.fromEntries(symbols.map(symbol=>[symbol,{zone4H:series()}]))};
  const state={priceZones:{history:Array.from({length:4},()=>({at:now-60000,keys:['OLD/1/approach']}))}};
  const sent=[];
  const r=await runZones({state,snapshot,now,save:async()=>{},send:async m=>sent.push(m)});
- assert.equal(r.count,8);assert.equal(sent.length,3);
- assert.ok(sent.every(m=>m.includes('누적 평균')));
+ assert.equal(r.count,8);assert.equal(sent.length,0);
+ assert.equal(state.priceZones.history.at(-1).signals.length,8);
+ assert.ok(state.priceZones.history.at(-1).details.every(m=>m.includes('누적 평균')));
 });
-test('notified zone invalidation uses a later confirmed 15-minute close, once',async()=>{
+test('internal zone invalidation uses a later confirmed 15-minute close, once',async()=>{
  const q=15*60000;
  const snapshot={at:now,rows:[{symbol:'TESTUSDT',price:101.4,priceAt:now}],charts:{TESTUSDT:{zone4H:series()}}};
  const state={};const sent=[];
@@ -69,6 +72,8 @@ test('notified zone invalidation uses a later confirmed 15-minute close, once',a
  const later=now+q;
  const s2={at:later,rows:[],charts:{TESTUSDT:{'15m':[{t:now,o:101,h:101,l:99,c:99}]}}};
  const res=await runZones({...opts,snapshot:s2,now:later});
- assert.equal(res.invalidated,1);assert.match(sent.at(-1),/관찰 무효/);
+ assert.equal(res.invalidated,1);assert.equal(sent.length,0);
+ assert.equal(state.priceZones.history.at(-1).invalidations[0].close,99);
+ assert.equal(state.priceZones.active.length,0);
  assert.equal((await runZones({...opts,snapshot:s2,now:later})).invalidated,0);
 });

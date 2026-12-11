@@ -131,7 +131,7 @@ if (args.has('--gate')) {
   const collectForCycle = async (...args) => { snapshot = null; const marketAt = Date.now(); const result = await collect(...args); snapshot = { ...result, marketAt, at: Date.now() }; return result; };
   const zones = async () => {
     if (process.env.RADAR_SOURCE === 'binance') return;
-    try { const r = await runZones({state,snapshot,now:Date.now(),send:sendRaw,save,mode:process.env.RADAR_PRICE_ZONES||'on',quiet:quietMode(process.env)}); console.log('PRICE-ZONES '+JSON.stringify(r)); }
+    try { const r = await runZones({state,snapshot,now:Date.now(),save,mode:process.env.RADAR_PRICE_ZONES||'on'}); console.log('PRICE-ZONES '+JSON.stringify(r)); }
     catch { console.log('PRICE-ZONES isolated error'); }
   };
   const top5 = async () => {
@@ -171,8 +171,7 @@ if (args.has('--gate')) {
       const previous=state.multiStudy;
       state.multiStudy=r.state;
       const notice=await notifyStudy({state,previous,charts:snapshot.charts,follow:recovery.bars,
-        now:Date.now(),send:sendRaw,save,enabled:process.env.RADAR_MULTI_NOTICE==='on' &&
-          process.env.RADAR_MULTI_STUDY!=='paper' && !quietMode(process.env)});
+        now:Date.now(),save,enabled:false});
       console.log('MULTI-NOTICE '+JSON.stringify(notice));
       console.log('MULTI-STUDY '+JSON.stringify(r.report));
     } catch { console.log('MULTI-STUDY isolated error'); }

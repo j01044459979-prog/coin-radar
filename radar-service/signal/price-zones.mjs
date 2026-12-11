@@ -105,14 +105,15 @@ const phaseRank=x=>x.phase==='confirmed'?2:x.phase==='confirmed15'?1:0;
 const key=x=>x.symbol+'/'+x.side+'/'+x.phase;
 const same=(a,b)=>a.symbol===b.symbol&&a.side===b.side&&a.phase===b.phase&&a.low<=b.zone.high&&a.high>=b.zone.low;
 const signal=x=>({symbol:x.symbol,side:x.side,phase:x.phase,low:x.zone.low,high:x.zone.high,stop:x.stop});
-export async function runZones({state,snapshot,now,send,save,mode='on',quiet=false}){
+// Observation-only: persist unverified candidates and invalidations, never notify Telegram.
+export async function runZones({state,snapshot,now,save,mode='on'}){
   if(mode==='off'||!snapshot||!fresh(snapshot.at,now,15*M))return {status:'off-or-stale'};
   const picks=(snapshot.rows??[]).flatMap(r=>candidates(r,snapshot.charts?.[r.symbol]?.zone4H,snapshot.charts?.[r.symbol]?.['1H'],now,snapshot.charts?.[r.symbol]?.['15m']));
   const coverage=(snapshot.rows??[]).map(r=>findZones(snapshot.charts?.[r.symbol]?.zone4H,now).days);
   const history=(state.priceZones?.history??[]).filter(a=>now-a.at<2*D);
   const active=(state.priceZones?.active??[]).filter(a=>now-a.at<D);
   const result={status:'idle',coverage:coverage.filter(Boolean).length,days30:coverage.filter(d=>d>=30).length,eligible:picks.length,count:0,invalidated:0};
-  if(mode!=='on'||quiet||state.quiet?.hour===Math.floor(now/H))return {...result,status:'muted'};
+  if(mode!=='on')return {...result,status:'muted'};
   const selected=picks.filter(x=>!history.some(a=>now-a.at<4*H&&(Array.isArray(a.signals)?a.signals.some(b=>same(b,x)):a.keys?.includes(key(x)))))
     .sort((a,b)=>phaseRank(b)-phaseRank(a)||b.zone.score-a.zone.score||a.distance-b.distance);
   const expired=[];
@@ -120,25 +121,12 @@ export async function runZones({state,snapshot,now,send,save,mode='on',quiet=fal
     const last=contiguous(snapshot.charts?.[a.symbol]?.['15m'],now,Q,1).at(-1);
     if(last&&last.t+Q>a.at&&a.side*(last.c-(a.side===1?a.low:a.high))<0)expired.push({...a,close:last.c});
   }
-  // Batch for Telegram length only. Every eligible unique candidate is sent, without a daily quota or cross-symbol cooldown.
-  const batches=[];
-  for(let i=0;i<selected.length;i+=3)batches.push({items:selected.slice(i,i+3),invalid:[]});
-  for(let i=0;i<expired.length;i+=10)batches.unshift({items:[],invalid:expired.slice(i,i+10)});
-  if(!batches.length)return result;
+  if(!selected.length&&!expired.length)return result;
   const old=state.priceZones;
-  state.priceZones={history,active};
-  let anyUnknown=false;
-  for(const {items,invalid} of batches){
-    const record={at:now,keys:items.map(key),signals:items.map(signal),status:'reserved'};
-    history.push(record);
-    state.priceZones.active=state.priceZones.active.filter(a=>!invalid.some(b=>a.symbol===b.symbol&&a.side===b.side&&a.at===b.at)&&!items.some(x=>a.symbol===x.symbol&&a.side===x.side));
-    state.priceZones.active.push(...items.map(x=>({...signal(x),at:now})));
-    try{await save(state);}catch{if(!result.count&&!result.invalidated)state.priceZones=old;return {...result,status:'save-failed'};}
-    const message=invalid.length?['🚨 RICH300 지지·저항 관찰 무효',...invalid.map(a=>a.symbol+' '+(a.side===1?'롱':'숏')+' · 15분 확정 종가 '+price(a.close)+' · 구간 '+price(a.low)+'~'+price(a.high)+' 이탈'),'기존 관찰 구간 무효 · 실제 포지션/주문과 별개'].join('\n'):
-      ['🔎 RICH300 지지·저항 관찰 · 미검증',...items.map(describe),'가격 구간 점수는 승률 아님 · 모의 검토용 · 실전 추천/주문 아님'].join('\n\n');
-    try{await send(message);record.status='sent';}catch{record.status='unconfirmed';anyUnknown=true;}
-    result.count+=items.length;result.invalidated+=invalid.length;
-    await save(state);
-  }
-  return {...result,status:anyUnknown?'unconfirmed':'sent'};
+  const record={at:now,keys:selected.map(key),signals:selected.map(signal),details:selected.map(describe),invalidations:expired,status:'recorded'};
+  const nextActive=active.filter(a=>!expired.some(b=>a.symbol===b.symbol&&a.side===b.side&&a.at===b.at)&&!selected.some(x=>a.symbol===x.symbol&&a.side===x.side));
+  nextActive.push(...selected.map(x=>({...signal(x),at:now})));
+  state.priceZones={...old,history:[...history,record],active:nextActive};
+  try{await save(state);}catch{if(old===undefined)delete state.priceZones;else state.priceZones=old;return {...result,status:'save-failed'};}
+  return {...result,status:'recorded',count:selected.length,invalidated:expired.length};
 }
