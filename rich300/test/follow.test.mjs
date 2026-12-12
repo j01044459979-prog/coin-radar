@@ -298,3 +298,39 @@ test('거래량 연장은 확정 방향 돌파와 상위 추세가 동반된 잔
   const lm={...strong,price:1.15,bars15m:mirror(strong.bars15m),bars1h:mirror(strong.bars1h),bars4h:mirror(strong.bars4h)};
   assert.equal(followVolumeDecision({signal:long,market:lm,now:NOW}).extend,true);
 });
+
+test('mobile review: three lines, closed candles, volume context and stop priority',()=>{
+ const m=market(NOW), draw=market=>followImageData({signal:SIG,market,now:NOW});
+ const img=draw(m);
+ assert.deepEqual(img.chart.ratios,[1,1,1]);
+ assert.equal(img.chart.bars.length,32);
+ assert.equal(img.chart.ema50.length,32);
+ assert.equal(img.chart.ma.at(-1),100);
+ assert.equal(img.caption.split('\n').length,3);
+ assert.ok(img.caption.length<150);
+ assert.equal(img.chart.avg,null);
+ assert.equal(draw({...m,price:1.12}).chart.action,'정리 검토');
+ assert.equal(draw({...m,bars4h:m.bars4h.slice(0,-1)}),null);
+ assert.equal(draw({...m,bars4h:m.bars4h.map(b=>({...b,v:0}))}).chart.ratios[2],null);
+ const flat=draw({...m,bars15m:m.bars15m.map(b=>({...b,v:0}))});
+ assert.equal(flat.chart.cmf,null);
+ assert.equal(flat.chart.flow,'거래량 미확인');
+ const rally=m.bars15m.map((b,i)=>({...b,o:10+i,c:11+i,l:9+i,h:11+i,v:i+1}));
+ const flow=draw({...m,bars15m:rally}).chart;
+ assert.equal(flow.pressure,1);assert.equal(flow.slope,1);assert.equal(flow.cmf,1);
+ assert.equal(flow.up,1);assert.equal(flow.divergence,false);
+});
+
+test('GAS mobile chart renders a valid 1080x1380 indexed PNG without network calls',async()=>{
+ const {readFileSync}=await import('node:fs'),vm=await import('node:vm'),{inflateSync}=await import('node:zlib');
+ const source=readFileSync(new URL('../apps-script/Code.gs',import.meta.url),'utf8');
+ const render=vm.runInNewContext(source+'\nrich300ChartPng_',{}, {timeout:5000});
+ const img=followImageData({signal:SIG,market:market(NOW),now:NOW});
+ const bytes=Buffer.from(render(img));
+ assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ assert.equal(bytes.readUInt32BE(16),1080);assert.equal(bytes.readUInt32BE(20),1380);
+ const id=bytes.indexOf('IDAT'), raw=inflateSync(bytes.subarray(id+4,id+4+bytes.readUInt32BE(id-4)));
+ assert.equal(raw.length,1081*1380);
+ for(let i=0;i<1380;i++)assert.equal(raw[i*1081],0);
+ assert.ok(raw.includes(4)&&raw.includes(5)&&raw.includes(7));
+});
