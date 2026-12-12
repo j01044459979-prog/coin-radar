@@ -11,7 +11,7 @@ set -euo pipefail
 TOOL="${1:-}"; TARGET="${2:-}"
 REPO="${RICH300_REPO:-https://github.com/j01044459979-prog/coin-radar.git}"
 CLASP_PIN="${RICH300_CLASP_VERSION:-3.4.1}"
-WORK="$(mktemp -d)"; WE_LOGGED_IN=0
+WORK="$(mktemp -d)"; WE_LOGGED_IN=0; TTY_DEV="${RICH300_TTY_DEV:-/dev/tty}"   # 로그인 입력 장치(시험에서만 바꾼다)
 say() { printf '%s\n' "$*"; }
 fail() { say "[FAIL] $*"; exit 1; }
 cleanup() {
@@ -39,14 +39,14 @@ SID="${RICH300_SCRIPT_ID:-$(sed -n "s/^export const PROD_SCRIPT_ID = '\([A-Za-z0
 # 로그인(이미 되어 있으면 건너뜀). 요청 범위는 임시 매니페스트로 두 가지만.
 if [[ -s "$HOME/.clasprc.json" ]]; then say "(이미 clasp 로그인 상태입니다 — 기존 로그인을 사용하며 끝나도 지우지 않습니다)"
 else
-  [[ -r /dev/tty ]] || fail "터미널 입력을 사용할 수 없습니다. 파일로 받아 'bash /tmp/r300u.sh …' 로 실행하세요"
+  [[ -r "$TTY_DEV" ]] || fail "터미널 입력을 사용할 수 없습니다. 파일로 받아 'bash /tmp/r300u.sh …' 로 실행하세요"
   MODE="${RICH300_LOGIN:-}"; [[ -n "$MODE" ]] || { [[ -n "${CLOUD_SHELL:-}" || -n "${SSH_CONNECTION:-}" ]] && MODE=paste || MODE=local; }
   LOGIN_ARGS=(--use-project-scopes); [[ "$MODE" == paste ]] && LOGIN_ARGS+=(--no-localhost)
   mkdir -p "$WORK/login"; printf '{"scriptId":"%s","rootDir":".","fileExtension":"gs"}\n' "$SID" > "$WORK/login/.clasp.json"
   printf '{"timeZone":"Asia/Seoul","runtimeVersion":"V8","oauthScopes":["https://www.googleapis.com/auth/script.projects","https://www.googleapis.com/auth/userinfo.email"]}\n' > "$WORK/login/appsscript.json"
   say ""; say "Google 로그인: 아래 주소를 열어 프로젝트 소유자 계정으로 승인하세요(요청 권한: Apps Script 프로젝트 관리 + 이메일 확인)."
   if [[ "$MODE" == paste ]]; then say "승인하면 '사이트에 연결할 수 없음' 같은 페이지가 뜨는 것이 정상입니다. 그 페이지 주소창의 http://localhost:…/?code=… URL 전체를 복사해 아래 프롬프트에 붙여 넣으세요(일회용 승인 코드가 들어 있으니 채팅에 공유하지 마세요)."; fi
-  ( cd "$WORK/login" && $CLASP login "${LOGIN_ARGS[@]}" </dev/tty ) || fail "로그인하지 못했습니다. 같은 명령을 다시 실행하세요. 아무것도 바꾸지 않았습니다"
+  ( cd "$WORK/login" && $CLASP login "${LOGIN_ARGS[@]}" <"$TTY_DEV" ) || fail "로그인하지 못했습니다. 같은 명령을 다시 실행하세요. 아무것도 바꾸지 않았습니다"
   WE_LOGGED_IN=1
 fi
 BACKUP="$HOME/rich300-backup-$(date +%Y%m%d-%H%M%S)-${SID: -6}"
