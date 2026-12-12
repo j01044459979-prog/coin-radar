@@ -327,9 +327,11 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     const alternatives=indMode==='off'?[]:independentCandidates(r.independent??[],c.c15,r.c1h,r.c4h,now,{minRR:cfg.minRR,validMin:cfg.validMin});
     for(const ev of alternatives)independentRows.push({symbol:r.symbol,ev});
     base.independent.candidates+=alternatives.length;
-    if(new Set(alternatives.map(e=>e.dir)).size>1)base.independent.conflicts++;
-    const picked=indMode==='on'&&fibSetting!=='on'&&original.status!=='CANDIDATE'?chooseIndependent(alternatives):null;
-    const ev=picked??original; if(picked)base.independent.selected++;
+    const directions=new Set([...alternatives.map(e=>e.dir),...(original.status==='CANDIDATE'?[original.dir]:[])]);
+    const conflict=directions.size>1; if(conflict)base.independent.conflicts++;
+    const independentLive=indMode==='on'&&fibSetting!=='on';
+    const picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?chooseIndependent(alternatives):null;
+    const ev=independentLive&&conflict?{status:'WAIT',why:'전략 방향 충돌'}:picked??original; if(picked)base.independent.selected++;
     Object.assign(audit.rows[r.symbol], { stage: '15m-evaluated', decision: ev.status, decisionReason: ev.why ?? ev.reason ?? null, signalDirection: ev.dir ?? r.a.dir ?? null });
     lines.push(summaryLine(r.symbol, ev));
     evaluations.push({ symbol: r.symbol, ev:original, a: r.a, c15: c.c15 }); barsMap[r.symbol] = c.c15;
