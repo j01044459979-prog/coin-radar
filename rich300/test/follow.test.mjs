@@ -282,6 +282,9 @@ test('거래량 연장은 확정 방향 돌파와 상위 추세가 동반된 잔
   const shock=(bars)=>bars.map((b,i)=>i===bars.length-1?{...b,o:.95,h:.96,l:.84,c:.85,v:300}:b);
   const strong={...m,bars15m:shock(m.bars15m),bars1h:shock(m.bars1h)};
   const a=followVolumeDecision({signal:SIG,market:strong,now:NOW});
+  const photo=followImageData({signal:SIG,market:strong,now:NOW});
+  assert.match(photo.title,/15m 3\.00배 · 1H 3\.00배/);
+  assert.ok(photo.series.some(s=>s.label.startsWith('잔량 연장 목표')));
   assert.equal(a.extend,true); assert.match(a.lines.join(' '),/최초 TP 체결 먼저 확인/);
   const weak={...strong,bars15m:strong.bars15m.map(b=>({...b,v:100}))};
   assert.equal(followVolumeDecision({signal:SIG,market:weak,now:NOW}).extend,false);

@@ -3216,7 +3216,7 @@ function followImageData({signal,market,btcMarket=null,now,trade=null}) {
     if(tpPlans.some(x=>/연장 후보|보수적 조정 후보|조건부 목표/.test(x)))return null;
   }
   if(caption.length>1000)return null;
-  return {title:signal.symbolId+' '+signal.dir+' | '+(volume.extend?'거래량 돌파 · 잔량 재평가':a.status),caption,
+  return {title:signal.symbolId+' '+signal.dir+' | '+volume.lines[0].replace('거래량 모멘텀: ','').split(' (')[0],caption,
     labels:bars.map(b=>wHhmm(b.t+900000)),series};
 }
 
@@ -4751,7 +4751,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = '7e1ec52cfbd6';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = '4ae350658178';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
@@ -5989,14 +5989,12 @@ function rich300FollowPhoto_(tgEnv, chatId, text, sid, image) {
     });
     blob = Charts.newLineChart().setDataTable(table.build()).setDimensions(1080, 920)
       .setTitle(image.title).setLegendPosition(Charts.Position.BOTTOM)
-      .setColors(image.series.map(function (series) { return series.color; }))
-      .setOption('backgroundColor', '#111827')
-      .setOption('titleTextStyle', { color: '#F9FAFB', fontSize: 27 })
-      .setOption('legend.textStyle', { color: '#F9FAFB', fontSize: 16 })
-      .setOption('hAxis.textStyle', { color: '#D1D5DB', fontSize: 13 })
-      .setOption('vAxis.textStyle', { color: '#D1D5DB', fontSize: 16 })
-      .setOption('chartArea', { left: 145, top: 100, width: '78%', height: '62%' })
-      .setOption('lineWidth', 3).build().getAs('image/png').setName('rich300-position.png');
+      .setColors(image.series.map(function (series) { return ({
+        '#E5E7EB': '#1F2937', '#FBBF24': '#B45309', '#60A5FA': '#1D4ED8', '#A78BFA': '#7C3AED',
+        '#F87171': '#DC2626', '#34D399': '#15803D', '#10B981': '#065F46', '#6EE7B7': '#0F766E',
+        '#FB923C': '#C2410C', '#22D3EE': '#0369A1'
+      })[series.color] || series.color; }))
+      .build().getAs('image/png').setName('rich300-position.png');
   } catch (err) { return fallback(); }
   // Single photo attempt: timeout/server uncertainty must not trigger a second
   // text message, which could duplicate an already-delivered report.
