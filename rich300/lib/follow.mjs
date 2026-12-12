@@ -423,36 +423,48 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const base=Number.isFinite(avg)?avg:a.entry;
   const volume=followVolumeDecision({signal,market,now});
   if(volume.extend && volume.candidate) add('잔량 연장 목표',volume.candidate,'#22D3EE');
-  const plan=followDetailedPlan({signal,market,now});
-  const stopPlan=plan.find(x=>x.indexOf('손절 최초 ')===0);
-  const tpPlans=plan.filter(x=>/^TP[12] 최초 /.test(x));
-  const lines=[
-    'RICH300 | 2시간 포지션 점검',
-    signal.symbolId+' '+signal.dir+' · '+wHhmm(now)+' KST',
-    '판단: '+verdict,
-    '현재 '+fmt(a.price)+' ('+market.source+' '+wHhmm(market.priceAt)+' KST)',
-    (Number.isFinite(avg)?'기록 평균가 '+fmt(avg)+' · 최초 추천가 '+fmt(a.entry):'최초 추천가 '+fmt(a.entry)+' · 실제 평균가 미확인'),
-    '방향 가격 변화 '+pct(a.price,base)+' (비용·레버리지 제외)',
-    '최초 SL '+fmt(a.stop)+' ('+pct(a.stop,base)+')',
-    'TP1 '+fmt(a.tp1)+' ('+pct(a.tp1,base)+') / TP2 '+fmt(a.tp2)+' ('+pct(a.tp2,base)+')',
-    ...(volume.extend ? [] : [a.trendText, a.m15Text]),
-    ...volume.lines,
-    '지지 '+(support?fmt(support.price):'미확인')+' / 저항 '+(resistance?fmt(resistance.price):'미확인'),
-    '근거: '+a.why,
-    '유지 재평가: '+(anchor?'1H 종가 '+fmt(anchor.price)+' '+(sign>0?'하향':'상향')+' 이탈':'방어 구간 미확인 · 최초 손절 기준 우선'),
-    ...(stopPlan?[stopPlan]:[]), ...tpPlans,
-    '※ 변경 검토는 자동 주문 아님. 공개 시세·장부 기준, 실제 체결/손익 별도 확인.'
-  ];
-  // If the complete decision does not fit Telegram's caption, keep the original
-  // full text rather than silently cutting off risk information.
-  let caption=lines.join('\n');
-  if(caption.length>1000) {
-    caption=lines.filter(x=>!/^TP[12] 최초 /.test(x)).join('\n');
-    // Do not omit actionable target adjustments; fall back to full report.
-    if(tpPlans.some(x=>/연장 후보|보수적 조정 후보|조건부 목표/.test(x)))return null;
-  }
-  if(caption.length>1000)return null;
-  return {title:signal.symbolId+' '+signal.dir+' | '+volume.lines[0].replace('거래량 모멘텀: ','').split(' (')[0],caption,
+  // Independent of alert thresholds. Only completed, contiguous OHLCV bars.
+  const closed = (list,step,n) => {
+    const xs=followLevelBars(list,n,step,now);
+    return xs && xs[xs.length-1].t+step===Math.floor(now/step)*step &&
+      xs.every(b=>Number.isFinite(b.o)&&b.o>=b.l&&b.o<=b.h&&Number.isFinite(b.v)&&b.v>=0) ? xs : null;
+  };
+  const candles=closed(market.bars15m,900000,Math.min(market.bars15m.length,120)) || closed(market.bars15m,900000,32);
+  if(!candles)return null;
+  const n=candles.length, last=candles[n-1], window20=candles.slice(-20);
+  const total=window20.reduce((v,b)=>v+b.v,0);
+  const fraction=dir=>total?window20.reduce((v,b)=>v+((b.c-b.o)*dir>0?b.v:0),0)/total:null;
+  const cmf=total?window20.reduce((v,b)=>v+(b.h>b.l?b.v*(2*b.c-b.h-b.l)/(b.h-b.l):0),0)/total:null;
+  const obv=candles.slice(-8).reduce((v,b,i)=>v+Math.sign(b.c-candles[n-9+i].c)*b.v,0);
+  const drift=last.c-candles[n-9].c;
+  const divergence=drift*obv<0;
+  const up=fraction(1),down=fraction(-1);
+  const pressure=up>0.55&&cmf>0&&obv>0?1:down>0.55&&cmf<0&&obv<0?-1:0;
+  const trend4=candles.slice(-4).map(b=>b.v);
+  const slope=trend4.slice(1).every((v,i)=>v>trend4[i])?1:trend4.slice(1).every((v,i)=>v<trend4[i])?-1:0;
+  const ratio=xs=>xs?watchVolRatio(xs,20):null;
+  const ratios=[ratio(candles),ratio(closed(market.bars1h,3600000,21)),ratio(closed(market.bars4h,14400000,21))];
+  const ema=period=>{
+    if(n<period)return [];
+    let v=candles[0].c;
+    return candles.map(b=>{v+=(b.c-v)*2/(period+1);return v;}).slice(-32);
+  };
+  const ma=candles.map((b,i)=>i<19?null:candles.slice(i-19,i+1).reduce((v,k)=>v+k.v,0)/20).slice(-32);
+  const flow=!total?'거래량 미확인':divergence?'가격과 거래량 엇갈림':pressure===1?'매수 우세 추정':pressure===-1?'매도 우세 추정':'수급 혼조';
+  const danger=a.urgent==='stop', protect=a.urgent==='near-stop'||a.urgent==='reversal'||a.urgent==='reversal15'||a.status==='추세 약화';
+  const extend=!!(volume.extend&&volume.candidate&&!danger&&!protect);
+  const action=danger?'정리 검토':protect?'축소 검토':extend?'추가 익절 검토':a.urgent==='tp2'?'잔량 확인':a.urgent==='tp1'?'일부 익절 검토':verdict.startsWith('조건부 유지')?'조건부 유지':'판단 보류';
+  const hasAvg=followLevelNumber(avg);
+  const reason=danger?'손절 이탈 · 체결 확인':protect?'손절과 잔량 확인':extend?'거래량 돌파 · 체결 후 잔량만':a.urgent?'목표 도달 · 체결 확인':flow;
+  const guard=anchor?'1시간 종가 '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 재점검':'최초 손절 '+fmt(a.stop);
+  const caption=[(danger?'🔴':protect?'🟠':extend?'🔵':action==='조건부 유지'?'🟢':'🟡')+' '+signal.symbolId+' '+signal.dir+' · '+action,
+    reason+' | '+(hasAvg?'기록 평균가 '+pct(a.price,avg)+' (비용·배율 전)':'실제 평균가 미확인'),
+    danger?'최초 손절 '+fmt(a.stop)+' · 주문 확인':guard].join('\n');
+  const chart={symbol:signal.symbolId,dir:signal.dir,time:wHhmm(now),action,danger,protect,flow,pressure,divergence,slope,ratios,up,down,cmf,obv,
+    bars:candles.slice(-32),ema20:ema(20),ema50:ema(50),ma,price:a.price,entry:a.entry,avg:hasAvg?avg:null,stop:a.stop,
+    tp1:(a.tp1-a.entry)*sign>0?a.tp1:null,tp2:(a.tp2-a.entry)*sign>0?a.tp2:null,
+    support:support?support.price:null,resistance:resistance?resistance.price:null,target:extend?volume.candidate:null};
+  return {title:signal.symbolId+' '+signal.dir+' | '+volume.lines[0].replace('거래량 모멘텀: ','').split(' (')[0],caption,chart,
     labels:bars.map(b=>wHhmm(b.t+900000)),series};
 }
 
