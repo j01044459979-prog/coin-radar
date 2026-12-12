@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pathOutcome, buildFrames, collectSignalEvents, runSignalBacktest, renderSignalReport, summarizeSignals, SIGNAL_COHORTS, SBT } from '../signal/backtest.mjs';
+import { pathOutcome, compareExitPaths, buildFrames, collectSignalEvents, runSignalBacktest, renderSignalReport, summarizeSignals, SIGNAL_COHORTS, SBT } from '../signal/backtest.mjs';
 import { evaluateSignal, M15, SIG } from '../signal/evaluate.mjs';
 import { aggregate, H1 } from '../opportunity/indicators.mjs';
 import { ETH, SOL, BTC, wave, mirror } from './opportunity-fixture.mjs';
@@ -78,4 +78,19 @@ test('백테스트는 읽기 전용이다: 모듈·CLI에 Telegram·주문·계�
   assert.ok(!/fetch\(|jsonRequest|sendText|process\.env|TELEGRAM/.test(mod)); assert.ok(!/sendText|TELEGRAM_|process\.env|method:\s*['"]POST|\/trade\/|\/account\/|\/asset\//i.test(cli));
   const wf = readFileSync(new URL('../../.github/workflows/signal-backtest.yml', import.meta.url), 'utf8');
   assert.ok(!/secrets\.|schedule:|cron:/.test(wf) && /contents: read/.test(wf) && /branches: \['claude\/opportunity-radar-v2'\]/.test(wf));
+});
+
+
+test('동일 체결·손절로 낮은 R 비교 및 손절 이후 24시간 감사',()=>{
+  const rows=path([[100,100,100,100],[100,102,99,101],[101,101,97,98],...Array.from({length:96},()=>[100,104,99,103])]);
+  const base=pathOutcome(rows,0,'LONG',98,104);
+  const x=compareExitPaths(rows,0,'LONG',98,104,base);
+  assert.equal(base.kind,'stop');
+  assert.equal(x.alternatives['wickR0.8'].kind,'target');
+  assert.equal(x.alternatives['wickR1.2'].kind,'stop');
+  assert.equal(x.afterStop.complete,true);
+  assert.equal(x.afterStop.originalTargetHit,true);
+  assert.equal(x.afterStop.preStopMfeR,1);
+  const partial=compareExitPaths(rows.slice(0,10),0,'LONG',98,104,base);
+  assert.equal(partial.afterStop.originalTargetHit,null);
 });
