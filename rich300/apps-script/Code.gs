@@ -2964,6 +2964,42 @@ function followLevels({ market, now }) {
   const resistance = unique(raw.filter(x => x.kind === '저항' && x.price > price * (1 + tolerance)), false);
   return { ok: true, support, resistance, price };
 }
+// Volume confirmation is advisory, symmetric, and based on closed candles only.
+function followVolumeDecision({ signal, market, now }) {
+  const sign = signal.dir === 'LONG' ? 1 : signal.dir === 'SHORT' ? -1 : 0;
+  const price = followPrice(market.price), entry = followPrice(signal.entry), stop = followPrice(signal.stop);
+  const inspect = (key, step) => {
+    const bars = followLevelBars(market[key], 21, step, now);
+    if (!bars || !bars.every(b => Number.isFinite(b.v) && b.v >= 0) || now - (bars[20].t + step) > step + 5 * 60000) return null;
+    const b = bars[20], p = bars.slice(16,20), ratio = watchVolRatio(bars,20);
+    if (!Number.isFinite(ratio) || !followLevelNumber(b.o) || b.o < b.l || b.o > b.h || b.h <= b.l) return null;
+    const edge = sign > 0 ? Math.max(...p.map(x=>x.h)) : Math.min(...p.map(x=>x.l));
+    const opposite = sign > 0 ? Math.min(...p.map(x=>x.l)) : Math.max(...p.map(x=>x.h));
+    const closeStrength = sign > 0 ? (b.c-b.l)/(b.h-b.l) : (b.h-b.c)/(b.h-b.l);
+    return { ratio, close:b.c, edge, favorable:(b.c-edge)*sign>0 && (b.c-b.o)*sign>0 && closeStrength>=0.7,
+      adverse:(b.c-opposite)*sign<0, rejection:closeStrength<0.4 };
+  };
+  const m = inspect('bars15m',900000), h = inspect('bars1h',FOLLOW_HOUR_MS);
+  const fmt = n => followLevelFmt(n, price);
+  const lines = ['거래량 모멘텀: 15m ' + (m ? m.ratio.toFixed(2)+'배' : '확인 불가') + ' · 1H ' + (h ? h.ratio.toFixed(2)+'배' : '확인 불가') + ' (직전 20봉 평균)'];
+  if (!sign || !Number.isFinite(price) || !Number.isFinite(entry) || !Number.isFinite(stop) || (entry-stop)*sign<=0 || (price-stop)*sign<=0)
+    return { extend:false, lines:[...lines,'목표 연장 금지: 손절 기준 또는 가격 확인 우선'] };
+  if (!m || !h) return { extend:false, lines:[...lines,'거래량 근거 부족 · 기존 목표 유지'] };
+  if ((m.ratio>=2 && (m.adverse||m.rejection)) || (h.ratio>=1.3 && h.adverse))
+    return { extend:false, lines:[...lines,'거래량 급증에도 반대 돌파/종가 약세 · 수익 보호·축소 검토, 목표 연장 금지'] };
+  const aligned = wAligned(watchTrend(market.bars1h),signal.dir) && wAligned(watchTrend(market.bars4h),signal.dir);
+  const strong = m.ratio>=2 && h.ratio>=1.3 && m.favorable && h.favorable && aligned && (price-h.edge)*sign>0;
+  const targets = [followPrice(signal.tp1),followPrice(signal.tp2)].filter(t=>Number.isFinite(t)&&(t-entry)*sign>0);
+  const reached = targets.filter(t=>(h.close-t)*sign>=0 && (price-t)*sign>=0);
+  if (!strong || !reached.length) return { extend:false, lines:[...lines, strong?'강한 방향 돌파 · 기존 TP 체결 유지, 1H 목표 돌파 확정 후 잔량 재평가':'목표 연장 근거 미충족 · 기존 익절 계획 유지'] };
+  const levels = followLevels({market,now}), last = reached.reduce((a,b)=>(a-b)*sign>0?a:b);
+  const remaining = levels.ok ? (sign>0?levels.resistance:levels.support) : [];
+  const candidate = remaining.map(x=>x.price*(1-sign*FOLLOW_LEVEL_BUFFER)).find(x=>(x-last)*sign>0 && (x-price)*sign/price>=0.0025 && (x-entry)*sign/Math.abs(entry-stop)>=1);
+  return { extend:true, lines:[...lines,'강한 방향 돌파: 15m·1H 종가/거래량 확인 · 최초 TP 체결 먼저 확인',
+    candidate ? '잔량 연장 목표 후보 '+fmt(candidate)+' · 돌파 기준 '+fmt(h.edge)+' · 1H 종가 재이탈 시 연장 취소 검토' : '다음 확정 목표 없음 · 임의 목표 생성 없이 잔량 추적손절 검토',
+    '기존 익절 취소·손절 확대 금지 · 실제 체결 및 잔량은 직접 확인'] };
+}
+
 function followDetailedPlan({ signal, market, now }) {
   const levels = followLevels({ market, now });
   const dir = signal.dir, sign = dir === 'LONG' ? 1 : dir === 'SHORT' ? -1 : 0;
@@ -3106,6 +3142,7 @@ function followReport({ signal, market, btcMarket = null, now, enteredAt, urgent
     '② 추세 · 확인된 15분봉',
     a.trendText,
     a.m15Text,
+    ...(urgent ? [] : followVolumeDecision({signal,market,now}).lines),
     ...(urgent ? [''] : followDetailedPlan({ signal, market, now }).concat([''])),
     ...(urgent ? [] : evidence.concat([''])),
     urgent ? '③ 지금 판단과 대응' : '⑦ 지금 판단과 대응',
