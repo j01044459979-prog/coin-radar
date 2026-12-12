@@ -28,7 +28,7 @@ test('핵심 보장: 3단계 모두 체결 후 손절되는 최악 손실(수수
 });
 test('LONG/SHORT 대칭: 같은 R 구조를 거울상으로 두면 수량·위험이 같다', () => {
   const a = mk(), b = splanBuild({ symbol: 'ETHUSDT', dir: 'SHORT', entry: 3012.5, stop: 3045, equity: 300 });
-  assert.deepEqual(a.stages.map(s => s.qty), b.stages.map(s => s.qty)); assert.ok(Math.abs(a.worstLoss - b.worstLoss) / a.worstLoss < 0.01); assert.deepEqual(b.stages.map(s => s.price), [3012.5, 3022.25, 3032]); assert.deepEqual(b.tps.map(t => t.price), [2963.75, 2947.5]);
+  assert.deepEqual(a.stages.map(s => s.qty), b.stages.map(s => s.qty)); assert.ok(Math.abs(a.worstLoss - b.worstLoss) / a.worstLoss < 0.01); assert.deepEqual(b.stages.map(s => s.price), [3012.5, 3022.25, 3032]); assert.deepEqual(b.tps.map(t => t.price), [2980, 2963.75]);
 });
 test('수량은 내림: 올림하면 한도를 넘는 경계에서도 최악 손실이 한도 이하이고, 평가액이 커질수록 한도 사용률이 1에 가까워진다', () => {
   const small = mk({ equity: 300 }), big = mk({ equity: 30000 }); assert.ok(small.worstLoss <= small.riskBudget); assert.ok(big.worstLoss <= big.riskBudget); assert.ok(big.worstLoss / big.riskBudget > 0.98);
