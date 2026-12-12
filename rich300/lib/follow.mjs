@@ -421,6 +421,7 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const verdict=evidence[evidence.length-1].replace('종합 판단: ','');
   const pct=(n,base)=>followLevelNumber(n)&&followLevelNumber(base)?followSigned((n-base)*sign/base*100)+'%':'미설정';
   const base=Number.isFinite(avg)?avg:a.entry;
+  const volume=followVolumeDecision({signal,market,now});
   const plan=followDetailedPlan({signal,market,now});
   const stopPlan=plan.find(x=>x.indexOf('손절 최초 ')===0);
   const tpPlans=plan.filter(x=>/^TP[12] 최초 /.test(x));
@@ -434,6 +435,7 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
     '최초 SL '+fmt(a.stop)+' ('+pct(a.stop,base)+')',
     'TP1 '+fmt(a.tp1)+' ('+pct(a.tp1,base)+') / TP2 '+fmt(a.tp2)+' ('+pct(a.tp2,base)+')',
     a.trendText, a.m15Text,
+    ...volume.lines,
     '지지 '+(support?fmt(support.price):'미확인')+' / 저항 '+(resistance?fmt(resistance.price):'미확인'),
     '근거: '+a.why,
     '유지 재평가: '+(anchor?'1H 종가 '+fmt(anchor.price)+' '+(sign>0?'하향':'상향')+' 이탈':'방어 구간 미확인 · 최초 손절 기준 우선'),
@@ -449,7 +451,7 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
     if(tpPlans.some(x=>/연장 후보|보수적 조정 후보|조건부 목표/.test(x)))return null;
   }
   if(caption.length>1000)return null;
-  return {title:signal.symbolId+' '+signal.dir+' | '+a.status,caption,
+  return {title:signal.symbolId+' '+signal.dir+' | '+(volume.extend?'거래량 돌파 · 잔량 재평가':a.status),caption,
     labels:bars.map(b=>wHhmm(b.t+900000)),series};
 }
 
