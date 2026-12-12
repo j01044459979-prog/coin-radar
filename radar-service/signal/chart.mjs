@@ -42,7 +42,7 @@ const fmtUsdt = v => (v >= 100 ? v.toFixed(1) : v.toFixed(2));
 
 // 이미지에 쓰는 설명 3줄(4H 추세 / 1H 눌림목 / 15분 진입). 모두 evaluateSignal 결과에서 가져온다.
 export function reasonRows(ev) {
-  if(ev.strategy?.startsWith('ind-'))return (ev.evidence??[]).slice(0,3).map((v,i)=>({k:'독립 조건 '+(i+1),v}));
+  if(ev.strategy?.startsWith('ind-'))return (ev.evidence??[]).slice(0,3).map((v,i)=>({k:'진입 조건 '+(i+1),v}));
   const L = ev.dir === 'LONG', dec = priceDecimals(ev.entry), f = v => fmtPrice(v, dec);
   return [
     { k: '4H 추세', v: `${L ? '상승' : '하락'} 추세 유지` },
