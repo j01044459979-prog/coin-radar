@@ -261,6 +261,7 @@ export function followDetailedPlan({ signal, market, now }) {
   const favorable = dir === 'LONG' ? levels.resistance : levels.support;
   const defensive = dir === 'LONG' ? levels.support : levels.resistance;
   const failed = (price - stop) * sign <= 0;
+  const volume = followVolumeDecision({signal,market,now});
   const tpLines = tp.map((original, i) => {
     const base = 'TP' + (i + 1) + ' 최초 ' + old(original) + ' → ';
     if (failed) return base + '재설정 보류 (최초 손절선 이탈, 체결 확인 우선)';
@@ -273,8 +274,9 @@ export function followDetailedPlan({ signal, market, now }) {
     const reason = '(' + level.source + ' 앞 0.1%, 최초 위험폭 대비 ' + reward.toFixed(2) + 'R)';
     const state = reward < 1 || ahead < 0.0025
       ? '변경 보류 · 보상/거리 부족'
-      : hit ? '기존 TP 시세 도달 · 체결 확인 후 잔량의 조건부 목표'
-        : (Number.isFinite(original) && (candidate - original) * sign > 0 ? '연장 후보 · 1H 종가 돌파 확인 뒤만' : '보수적 조정 후보');
+      : (hit || (Number.isFinite(original) && (candidate - original) * sign > 0))
+        ? (volume.extend ? '연장 후보 · 체결 확인 후 잔량만, 거래량 돌파 충족' : '연장 보류 · 기존 TP 유지, 거래량 돌파 조건 미충족')
+        : '보수적 조정 후보';
     return base + fmt(candidate) + ' ' + reason + ' · ' + state;
   });
   let stopLine = '손절 최초 ' + fmt(stop) + ' → 변경 보류 (원래 위험 한도 유지)';
