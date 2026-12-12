@@ -2,6 +2,7 @@
 // 표현 원칙: 주문 권고가 아니다. '진입 관심가'는 관찰 가격이며 체결을 보장하지 않는다. 승률·수익 확률을 말하지 않는다.
 import { bold, escHtml, fmtPrice, htmlToPlain } from '../format.mjs';
 import { btcContextLines } from './btc-context.mjs';
+import { INDEPENDENT_LABELS } from './independent-entry.mjs';
 
 export const SIGNAL_DISCLAIMER = '※ 판단 보조용 · 주문 권고 아님\n※ 미검증 규칙 · 비용 왕복 {cost}% 가정';
 // 화면 폭 근사(한글·전각·이모지 2, 그 밖 1). 모바일 말풍선은 대략 폭 40~44에서 줄이 꺾인다.
@@ -24,6 +25,7 @@ export function signalDeadline(ev, now) {
 
 // Shared text and chart label; only candidate alerts use the entry-recording workflow.
 export function strategyLabel(ev) {
+  if(INDEPENDENT_LABELS[ev.strategy])return INDEPENDENT_LABELS[ev.strategy]+' [실험]';
   if (ev.strategy === 'ema-pullback') return ev.earlyLongPattern === 'sweep' ? 'EMA 저점 회복' :
     ev.earlyLongPattern === 'cooling' ? 'EMA 조정 후 반등' : 'EMA20/50 눌림목';
   if (ev.strategy === 'pullback') return '지지·저항 눌림목';
@@ -74,7 +76,7 @@ export function invalidatedMessage(symbol, event, { now } = {}) {
 // 미리보기·로그용 한 줄 요약
 export function summaryLine(symbol, ev) {
   if (!ev) return `${baseName(symbol)}: 분석 제외`;
-  if (ev.status === 'CANDIDATE') return `${baseName(symbol)}: ${ev.dir} ${ev.strategy === 'ema-pullback' ? 'EMA 눌림목 후보' : ev.strategy === 'pullback' ? '눌림목 반등 후보' : '진입 후보'} (진입 ${fmtPrice(ev.entry)} · 손절 ${fmtPrice(ev.stop)} · 1차 ${fmtPrice(ev.t1.price)} ${ev.t1.rr.toFixed(1)}R)`;
+  if (ev.status === 'CANDIDATE') return `${baseName(symbol)}: ${ev.dir} ${INDEPENDENT_LABELS[ev.strategy] ?? (ev.strategy === 'ema-pullback' ? 'EMA 눌림목 후보' : ev.strategy === 'pullback' ? '눌림목 반등 후보' : '진입 후보')} (진입 ${fmtPrice(ev.entry)} · 손절 ${fmtPrice(ev.stop)} · 1차 ${fmtPrice(ev.t1.price)} ${ev.t1.rr.toFixed(1)}R)`;
   if (ev.status === 'OBSERVE') return `${baseName(symbol)}: ${ev.dir} 관찰 — ${ev.blockers.join(' / ')}`;
   return `${baseName(symbol)}: WAIT — ${ev.why}`;
 }
