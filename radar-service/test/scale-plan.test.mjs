@@ -1,16 +1,16 @@
 // 분할 진입·익절 계획(scale.mjs) 시험. 합성 값만 쓰며 네트워크·주문 없음.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SPLAN, splanBuild, splanSpec, splanTpLegs, splanStatus, splanCheckAdd, splanLines, splanStatusLines, splanReasonText } from '../signal/scale.mjs';
+import { SPLAN, splanBuild, splanBreakEven, splanSpec, splanTpLegs, splanStatus, splanCheckAdd, splanLines, splanStatusLines, splanReasonText } from '../signal/scale.mjs';
 
 const mk = (o = {}) => splanBuild({ symbol: 'ETHUSDT', dir: 'LONG', entry: 3012.5, stop: 2980, equity: 300, ...o });
 const FILL = (kind, price, qty, at) => ({ kind, price, qty, at });
 const rng = seed => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 
-test('기본값: 진입 50/30/20, 추가 0.3R·0.6R, TP 1.5R 50%·2R 30%·잔여 20%, 거래당 위험 0.5%, 격리 3배→2배', () => {
-  assert.deepEqual([...SPLAN.weights], [0.5, 0.3, 0.2]); assert.deepEqual([...SPLAN.addR], [0.3, 0.6]); assert.deepEqual(SPLAN.tp.map(t => [t.r, t.w]), [[1.5, 0.5], [2, 0.3]]); assert.equal(SPLAN.riskPct, 0.005); assert.deepEqual([...SPLAN.levs], [3, 2]);
+test('기본값: 진입 50/30/20, 추가 0.3R·0.6R, TP 1R 50%·1.5R 30%·잔여 20%, 거래당 위험 0.5%, 격리 3배→2배', () => {
+  assert.deepEqual([...SPLAN.weights], [0.5, 0.3, 0.2]); assert.deepEqual([...SPLAN.addR], [0.3, 0.6]); assert.deepEqual(SPLAN.tp.map(t => [t.r, t.w]), [[1, 0.5], [1.5, 0.3]]); assert.equal(SPLAN.riskPct, 0.005); assert.deepEqual([...SPLAN.levs], [3, 2]);
   const p = mk(); assert.equal(p.status, 'ok'); assert.equal(p.lev, 3); assert.equal(p.stagesCount, 3); assert.equal(p.degraded, null); assert.deepEqual(p.stages.map(s => Math.round(s.weight * 100)), [50, 30, 20]); assert.equal(p.runnerWeight, 0.2);
-  assert.equal(p.R, 32.5); assert.deepEqual(p.stages.map(s => s.price), [3012.5, 3002.75, 2993]); assert.deepEqual(p.tps.map(t => t.price), [3061.25, 3077.5]);        // TP = 1차 진입가 + 1.5R·2R
+  assert.equal(p.R, 32.5); assert.deepEqual(p.stages.map(s => s.price), [3012.5, 3002.75, 2993]); assert.deepEqual(p.tps.map(t => t.price), [3045, 3061.25]);        // TP = 1차 진입가 + 1R·1.5R
   assert.equal(p.riskBudget, 1.5);
 });
 test('핵심 보장: 3단계 모두 체결 후 손절되는 최악 손실(수수료·슬리피지 포함)이 평가액의 0.5%를 넘지 않는다 — 난수 3,000건(LONG/SHORT·여러 가격대·평가액)', () => {
@@ -71,11 +71,11 @@ test('TP 체결 후: TP1 → 손절 본전 이동·미체결 추가 주문 취�
   const p = mk({ equity: 5000 }), q = p.stages.map(s => s.qty), all = [FILL('entry', 3012.5, q[0], 1), FILL('add', 3002.75, q[1], 2), FILL('add', 2993, q[2], 3)], total = q.reduce((a, b) => a + b, 0), legs = splanTpLegs(p, total);
   const avg = all.reduce((a, f) => a + f.price * f.qty, 0) / total;
   let st = splanStatus(p, all); assert.equal(st.openQty, Number(total.toFixed(3))); assert.equal(st.pending.length, 0);
-  st = splanStatus(p, [...all, FILL('reduce', 3061.25, legs.legs[0].qty, 4)]); assert.equal(st.tp1Done, true); assert.equal(st.stopKind, 'breakeven'); assert.ok(Math.abs(st.stopPrice - avg) < 1e-9); assert.equal(st.stopQty, Number((total - legs.legs[0].qty).toFixed(3)));
+  st = splanStatus(p, [...all, FILL('reduce', 3045, legs.legs[0].qty, 4)]); assert.equal(st.tp1Done, true); assert.equal(st.stopKind, 'breakeven'); assert.ok(Math.abs(st.stopPrice - splanBreakEven(p,avg)) < 1e-9); assert.equal(st.stopQty, Number((total - legs.legs[0].qty).toFixed(3)));
   const partial = splanStatus(p, [FILL('entry', 3012.5, q[0], 1), FILL('reduce', 3061.25, splanTpLegs(p, q[0]).legs[0].qty, 2)]); assert.ok(partial.pending.every(x => x.state === 'cancel-after-tp'));      // 2·3차 미체결 상태에서 TP1 → 취소 안내
-  const tp2 = [...all, FILL('reduce', 3061.25, legs.legs[0].qty, 4), FILL('reduce', 3077.5, legs.legs[1].qty, 5)];
+  const tp2 = [...all, FILL('reduce', 3045, legs.legs[0].qty, 4), FILL('reduce', 3061.25, legs.legs[1].qty, 5)];
   st = splanStatus(p, tp2, { lastHigh: 3200 }); assert.equal(st.tp2Done, true); assert.equal(st.stopKind, 'trailing'); assert.ok(Math.abs(st.stopPrice - (3200 - p.R)) < 1e-9); assert.equal(st.stopQty, st.runnerQty);
-  st = splanStatus(p, tp2, { lastHigh: 3030 }); assert.ok(Math.abs(st.stopPrice - avg) < 1e-9);                                                  // 추적선이 본전 아래면 본전 유지
+  st = splanStatus(p, tp2, { lastHigh: 3030 }); assert.ok(Math.abs(st.stopPrice - splanBreakEven(p,avg)) < 1e-9);                                                  // 추적선이 본전 아래면 본전 유지
   st = splanStatus(p, [...tp2, FILL('close', 3150, st.openQty, 6)]); assert.equal(st.closed, true); assert.equal(st.openQty, 0);
 });
 test('추가 진입 규칙: 사전 지정 가격·확인 조건에서만 허용, 무계획 물타기(더 깊은 가격·TP 후·1차 전·손절 밖·계획 수량 초과·한도 초과)는 거절', () => {
@@ -101,9 +101,13 @@ test('표시: 각 진입 가격·비중·증거금·예상 손실, 각 익절 �
   for (const s of p.stages) { assert.ok(t.includes(`${s.n}차 ${Math.round(s.weight * 100)}%`)); assert.ok(t.includes(s.price.toFixed(2))); assert.ok(t.includes(`증거금 ${s.margin.toFixed(2)}`)); assert.ok(t.includes(`손절 시 −${s.lossIfStop.toFixed(2)}`)); }
   for (const x of p.tps) { assert.ok(t.includes(`TP${x.n} ${x.price.toFixed(2)} (${x.r}R) ${Math.round(x.w * 100)}%`)); }
   assert.match(t, /잔여 20% 추적 손절/); assert.match(t, /총 증거금 [\d.]+ USDT \(평가액의 [\d.]+%, 한도 30%\)/); assert.match(t, /유지할 가용 잔고 ≥ [\d.]+ USDT/); assert.match(t, /최악 손실 −[\d.]+ USDT = 평가액의 0\.4\d% \(한도 0\.50%/); assert.match(t, /손실 만회용 추가 금지/); assert.match(t, /내림/);
-  const c = splanLines(p, { compact: true }); assert.ok(c.join('\n').length < 330, String(c.join('\n').length)); assert.match(c.join('\n'), /TP1 1\.5R 50%/);
+  const c = splanLines(p, { compact: true }); assert.ok(c.join('\n').length < 330, String(c.join('\n').length)); assert.match(c.join('\n'), /TP1 1R 50%/);
   assert.match(splanLines(mk({ equity: 0 }))[0], /거래 제외/); const st = splanStatusLines(p, splanStatus(p, [FILL('entry', 3012.5, p.stages[0].qty, 1)])).join('\n'); assert.match(st, /손절 수량 = 보유 수량/); assert.match(st, /미체결 2차/);
 });
 test('규격 기본값: 알려진 코인은 표, 그 밖은 가격대별(참고용)', () => {
   assert.deepEqual(splanSpec('BTCUSDT', 100000), { step: 0.001, minQty: 0.001, minNotional: 100, source: 'table' }); assert.equal(splanSpec('FOOUSDT', 2500).step, 0.001); assert.equal(splanSpec('FOOUSDT', 0.5).step, 1); assert.equal(splanSpec('FOOUSDT', 50).step, 0.1);
 });
+
+ test('비용 반영 본전: LONG/SHORT 왕복 수수료와 예상 손절 슬리피지 상쇄, 구버전 계획은 기존 유지',()=>{
+ for(const dir of ['LONG','SHORT']){const p=mk({dir,stop:dir==='LONG'?2980:3045}),a=3012.5,sg=dir==='LONG'?1:-1,f=p.params.feeBps/10000,slip=p.params.stopSlipBps/10000;const be=splanBreakEven(p,a),exec=be*(1-sg*slip);assert.ok(Math.abs((a-exec)*sg+f*(a+exec))<1e-8);assert.equal(splanBreakEven({...p,params:{...p.params,costAwareBe:false}},a),a);}
+ });
