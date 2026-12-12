@@ -52,7 +52,7 @@ export function emaSetup(c1h, c4h, now = Date.now(), rejected = null) {
   return { dir: long ? 'LONG' : 'SHORT', s, ema20: e20, ema50: e50, atr1: a1, asOf, c1h, c4h: done4, price: last1.c };
 }
 
-export function evaluateEmaPullback({ setup, c15, now }, { minRR = 1.5, validMin = 45, volumeFloor = EMA_RULES.volume } = {}) {
+export function evaluateEmaPullback({ setup, c15, now }, { minRR = 1.2, validMin = 45, volumeFloor = EMA_RULES.volume } = {}) {
   if (!setup) return { status: 'WAIT', why: 'EMA 4H·1H 추세/EMA20 접근 대기' };
   const { dir, s, ema20: e20, ema50: e50, atr1: a1 } = setup;
   if (!Array.isArray(c15) || c15.length < SIG.minBars15) return { status: 'WAIT', why: 'EMA 15분봉 부족' };
@@ -85,7 +85,7 @@ export function evaluateEmaPullback({ setup, c15, now }, { minRR = 1.5, validMin
   const costR = risk > 0 ? entry * SIG.costPct / 100 / risk : Infinity;
   const targets = candidates.map(o => ({ ...o, rr: (o.price - entry) * s / risk }));
   const first = targets[0] ?? null;
-  if (!first || first.rr - costR < minRR) block('확정 지지·저항 목표까지 비용 반영 1.5R 미달');
+  if (!first || first.rr - costR < minRR) block('확정 지지·저항 목표까지 비용 반영 '+minRR+'R 미달');
   if (blockers.length) return { status: 'OBSERVE', dir, strategy: 'ema-pullback', blockers };
   const score = emaConditionScore({ setup, near, volRel, netRR: first.rr - costR, riskAtr, chase });
   const next = targets.find(o => o.rr >= first.rr + SIG.t2ExtraR) ?? null;
