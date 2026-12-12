@@ -212,7 +212,9 @@ function tgRiskEquityMicro(env) {                      // 경고용: 오늘 시�
 // 규칙 위반(무계획 추가 진입 등)은 기본 차단, 명령 끝 force=1 이면 기록하되 요약에 경고를 남긴다.
 export const tgEquityNow = env => { const m = tgRiskEquityMicro(env); return m === null || m === undefined ? null : (Number(m) / 1e6).toFixed(2); };
 function tgPlanBuild(se, sid, sg, inp) {
-  return splanBuild({ symbol: sg.symbolId, dir: sg.dir, entry: Number(inp.entry), stop: Number(inp.stop), equity: Number(inp.equity), ...(inp.lev ? { lev: inp.lev } : {}), ...(inp.stages ? { params: { maxStages: inp.stages } } : {}) });
+  const legacy = inp.at != null && inp.exitVersion !== 2;
+  const params = { ...(inp.stages ? { maxStages: inp.stages } : {}), ...(legacy ? { tp: [{r:1.5,w:0.5},{r:2,w:0.3}], costAwareBe:false } : {}) };
+  return splanBuild({ symbol: sg.symbolId, dir: sg.dir, entry: Number(inp.entry), stop: Number(inp.stop), equity: Number(inp.equity), ...(inp.lev ? { lev: inp.lev } : {}), params });
 }
 export function tgPlanOf(se, sid) {
   const r = storeGet(se, 'plan', sid), sg = storeGet(se, 'signal', sid); if (!r || r.void || !sg || sg.void) return null;
@@ -308,7 +310,7 @@ function tgStorePlan(env, f, actor) {                       // 계획은 참고�
     const se = env.storeEnv(), sg = storeGet(se, 'signal', f.sid); if (!sg || sg.void || storeGet(se, 'plan', f.sid)) return;
     const eq = tgEquityNow(env); if (eq === null) return;
     const inp = { entry: f.price, stop: (f.plannedStop != null ? f.plannedStop : sg.data.stop), equity: eq }, plan = tgPlanBuild(se, f.sid, sg.data, inp); if (plan.status !== 'ok') return;
-    storeCreate(se, 'plan', { sid: f.sid, ...inp, lev: plan.lev, stages: plan.stagesCount, at: f.at }, { actor });
+    storeCreate(se, 'plan', { sid: f.sid, ...inp, lev: plan.lev, stages: plan.stagesCount, at: f.at, exitVersion: 2 }, { actor });
   } catch (e_) { /* 계획 저장 실패는 무시 */ }
 }
 function tgCommitFill(env, draft, actor) {             // 확인(저장) 이후에만 호출. fillId는 초안/폼 id로 고정 → 중복 확인·재처리에도 1건.

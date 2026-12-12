@@ -150,7 +150,7 @@ export function watchEvaluate({ pos, market, now, state, dayBlocked = false }) {
     const legs = st ? st.legs : [0, 1].map(i => ({ n: i + 1, price: custom ? pos.tp[i] : avg + sg * WATCH.tpR[i] * R0, qty: pos.openQty * (i === 0 ? 0.5 : 0.3), done: reds > i, custom })).filter(l => l.price != null);
     for (const leg of legs) {
       if (leg.done || (p - leg.price) * sg < 0) continue;
-      push(`TP${leg.n}`, `TP${leg.n}:${pos.sid}`, 'info', [leg.custom ? `${leg.n}차 익절가 ${wFmt(leg.price, leg.price)} 도달 (현재 ${wFmt(p, p)})` : `목표 ${leg.n === 1 ? '+1.5R' : '+2R'} 가격 ${wFmt(leg.price, leg.price)} 도달 (현재 ${wFmt(p, p)})`], `Binance에서 ${leg.n === 1 ? '50%' : '30%'}${leg.qty > 0 ? `(약 ${Number(leg.qty)}개)` : ''} 부분 청산 후 웹앱에 청산을 등록하세요`, { leg: leg.n });
+      push(`TP${leg.n}`, `TP${leg.n}:${pos.sid}`, 'info', [leg.custom ? `${leg.n}차 익절가 ${wFmt(leg.price, leg.price)} 도달 (현재 ${wFmt(p, p)})` : `목표 ${plan ? '+'+plan.tps[leg.n-1].r+'R' : '+'+WATCH.tpR[leg.n-1]+'R'} 가격 ${wFmt(leg.price, leg.price)} 도달 (현재 ${wFmt(p, p)})`], `Binance에서 ${leg.n === 1 ? '50%' : '30%'}${leg.qty > 0 ? `(약 ${Number(leg.qty)}개)` : ''} 부분 청산 후 웹앱에 청산을 등록하세요`, { leg: leg.n });
     }
   }
   // 3) 추가 진입 조건 충족 / 취소(분할 계획이 있을 때만)

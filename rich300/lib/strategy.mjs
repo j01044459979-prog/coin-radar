@@ -5,7 +5,7 @@
 //    ④ 본전·추적 손절은 *다음 봉*부터 적용 ⑤ 지정가는 해당 가격에 닿을 때만 체결(통과해도 더 좋은 체결 가정 없음) ⑥ 추천 시각 *이후*에 시작한 봉만 사용(이미 지나간 봉으로 체결을 만들지 않는다)
 //  · 위험 한도: 평가액 300 USDT 기준, 거래당 위험 1%(점수 80 이상 1.5%), 격리 최대 3배, 동시 사용 증거금 30%, 일일 가상 손실 −3% 도달 시 신규 추천 제외. 한도를 넘는 전략은 일반 추천으로 보내지 않는다.
 //  · 알림은 위치 감시와 같은 전송 규칙(한 번만·실패 재시도·상한)을 쓰되 상태는 별도 접두어(sg:)에 둔다.
-import { splanBuild, splanSign, splanTpLegs, splanExec, splanStopExec, splanReasonText, splanQty, splanDecimals } from './scaleplan.mjs';
+import { splanBuild, splanSign, splanTpLegs, splanExec, splanStopExec, splanBreakEven, splanReasonText, splanQty, splanDecimals } from './scaleplan.mjs';
 import { storeList, storeGet, storeCreate, storeRevise } from './store.mjs';
 import { kstDayOf } from './time.mjs';
 import { nullishOr } from './nullish.mjs';
@@ -137,11 +137,11 @@ export function sgyRunBars(s0, bars, now) {
     const merged = splanTpLegs(plan, sgyEnteredOf(x)).legs[0].qty <= 0, tp2Done = x.legs.some(l => l.n === 2), tp1Done = x.legs.some(l => l.n === 1) || (merged && tp2Done);
     if (sgyOpenOf(x) <= 1e-12) { sgyFinish(s, 'DONE', b.t, 'all-targets'); events.push(sgyEv(x, 'DONE', b.t, undefined)); break; }
     // 다음 봉부터 적용되는 손절 이동: TP1 후 본전, TP2 후 최고(최저)−1R(본전 아래로 내리지 않음)
-    const avg = sgyAvgExec(x);
-    if (tp1Done && x.stopKind === 'initial') { x.stopPrice = avg; x.stopKind = 'breakeven'; events.push(sgyEv(x, 'BE', b.t, avg)); }
+    const avg = sgyAvgExec(x), be = splanBreakEven(plan, avg);
+    if (tp1Done && x.stopKind === 'initial') { x.stopPrice = be; x.stopKind = 'breakeven'; events.push(sgyEv(x, 'BE', b.t, be)); }
     if (tp2Done) {
       x.ext = x.ext === undefined ? (sg > 0 ? b.h : b.l) : (sg > 0 ? Math.max(x.ext, b.h) : Math.min(x.ext, b.l));
-      const trail = x.ext - sg * plan.params.trailR * R, want = sg > 0 ? Math.max(avg, trail) : Math.min(avg, trail);
+      const trail = x.ext - sg * plan.params.trailR * R, want = sg > 0 ? Math.max(be, trail) : Math.min(be, trail);
       if ((want - x.stopPrice) * sg > 0) { const step = (want - x.stopPrice) * sg; x.stopKind = 'trailing'; x.stopPrice = want; if (step >= STRAT.trailStepR * R || !x.trailAnnounced) { x.trailAnnounced = true; events.push(sgyEv(x, 'TRAIL', b.t, want)); } }
     }
     if (b.t + b.dur - nullishOr(x.entryAt, b.t) > STRAT.maxTrackMs) { sgyFinish(s, 'EXPIRED', b.t + b.dur, 'max-track-time', b.c); events.push(sgyEv(x, 'EXPIRED', b.t + b.dur, b.c, { reason: 'max-track-time' })); break; }
@@ -267,7 +267,7 @@ export function sgyEventMessage(s, ev, { price, now, snap }) {
     case 'STOP': L.push(`손절 기준 ${F(ev.price)} (${{ initial: '최초 손절', breakeven: '본전 손절', trailing: '추적 손절' }[ev.kind] || ev.kind}) 15분 봉이 터치`, ...sgyResultLines(s)); break;
     case 'TP1': L.push(`TP1 ${F(ev.price)} 도달 · 전략상 ${Math.round(plan.tps[0].w * 100)}% 가상 청산(${splanQty(ev.qty || 0, plan.spec)})`, '다음 봉부터 손절이 본전으로 이동합니다.'); break;
     case 'TP2': L.push(`TP2 ${F(ev.price)} 도달 · 전략상 ${Math.round(plan.tps[1].w * 100)}% 가상 청산 · 잔여는 추적 손절로 관리`); break;
-    case 'BE': L.push(`TP1 이후 손절을 평균 진입가 ${F(ev.price)}(본전)로 옮기는 것을 제안합니다(유리한 방향만).`); break;
+    case 'BE': L.push(`TP1 이후 손절을 ${F(ev.price)}(${plan.params.costAwareBe ? '수수료·예상 슬리피지 반영 본전 후보' : '평균 진입가 본전'})로 옮기는 것을 제안합니다(유리한 방향만).`); break;
     case 'TRAIL': L.push(`추적 손절 기준 ${F(ev.price)} (최고·최저 기준 −${plan.params.trailR}R, 본전 아래로는 내리지 않음)`); break;
     case 'WEAK': L.push(`1시간 추세가 전략 방향과 반대 · 거래량 평균의 ${snap && snap.v1 ? snap.v1.toFixed(1) : '?'}배 · 손절까지 ${snap && snap.dStopR !== undefined ? snap.dStopR.toFixed(2) + 'R' : ''}`, '추가 진입은 없습니다. 전략 유지 여부를 점검하세요.'); break;
     case 'TREND_INVALID': case 'INVALIDATED': L.push(`사유: ${SGY_INV_WHY[ev.reason] || SGY_INV_WHY['4h-trend-flip']}`, '진입 전 전략이 취소되었습니다(진입 없음).'); break;

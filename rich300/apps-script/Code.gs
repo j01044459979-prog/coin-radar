@@ -273,7 +273,7 @@ const riskMicroLabel = m => decFormat(microToDec(m), 2);
 // 규칙(기본값 SPLAN):
 //  · 진입 3분할 50/30/20. 2·3차 가격은 1차 진입가에서 손절 쪽으로 0.3R·0.6R 떨어진 *사전 지정 가격*의 지정가. 확인 조건을 모두 만족할 때만 허용(splanAddRules).
 //    손절선(1R) 안에서만, TP 체결 전에만, 단계 순서대로만, 계획 수량 안에서만. 손실을 만회하려는 무계획 추가(물타기)는 금지 — 어긋나면 splanCheckAdd 가 거부한다.
-//  · 익절 TP1 1.5R 50% · TP2 2R 30% · 잔여 20% 는 추적 손절(TP2 이후 최고가−1R, 단 본전 아래로 내리지 않음). TP1 체결 후 손절은 평균 진입가(본전)로 올린다.
+//  · 익절 TP1 1R 50% · TP2 1.5R 30% · 잔여 20% 는 추적 손절(TP2 이후 최고가−1R, 단 본전 아래로 내리지 않음). TP1 체결 후 손절은 왕복 수수료·예상 손절 슬리피지 반영 본전으로 이동한다.
 //  · 수량: 계좌 평가액의 0.5%(riskPct) 를 거래당 계획 손실 한도로 삼아, 3단계가 모두 체결된 뒤 손절되는 *최악의 경우*(수수료·슬리피지 포함)가 한도를 넘지 않도록 계산한다.
 //    수량은 거래소 최소 단위로 *내림*한다(반올림해서 한도를 넘는 일이 없다). 내림 후 최악 손실을 다시 계산해 확인한다.
 //  · 격리 3배 기본, 청산가가 손절선보다 충분히 멀지 않으면 2배, 그래도 안 되면 거래 제외. 총 증거금은 평가액의 maxMarginUsage 를 넘지 않는다(초과하면 수량을 줄이고, 계획의 minSizeRatio 미만이면 제외).
@@ -282,7 +282,7 @@ const riskMicroLabel = m => decFormat(microToDec(m), 2);
 
 const SPLAN_NOTE = '계획은 참고용 계산이며 주문이 아닙니다';
 const SPLAN = Object.freeze({
-  weights: Object.freeze([0.5, 0.3, 0.2]), addR: Object.freeze([0.3, 0.6]), tp: Object.freeze([Object.freeze({ r: 1.5, w: 0.5 }), Object.freeze({ r: 2, w: 0.3 })]), trailR: 1, beAfterTp1: true,
+  weights: Object.freeze([0.5, 0.3, 0.2]), addR: Object.freeze([0.3, 0.6]), tp: Object.freeze([Object.freeze({ r: 1, w: 0.5 }), Object.freeze({ r: 1.5, w: 0.3 })]), trailR: 1, beAfterTp1: true, costAwareBe: true,
   riskPct: 0.005, feeBps: 5, entrySlipBps: 5, stopSlipBps: 10, levs: Object.freeze([3, 2]), mmr: 0.005, liqBuffer: 0.6,
   maxMarginUsage: 0.3, minSizeRatio: 0.4, maxCostShareOfR: 0.35, structureR: 0.25, addWindowBars: 16, addPriceTolR: 0.15,
 });
@@ -317,6 +317,13 @@ function splanStagePrices(dir, entry, stop, p, n, dp) {
 }
 const splanExec = (dir, price, bps) => price * (1 + splanSign(dir) * bps / 10000);                 // 진입 체결가(불리한 방향 슬리피지)
 const splanStopExec = (dir, stop, bps) => stop * (1 - splanSign(dir) * bps / 10000);               // 손절 체결가(불리한 방향 슬리피지)
+function splanBreakEven(plan, avg) {
+  // Existing persisted plans without the opt-in retain the original price-based BE.
+  if (plan.params.costAwareBe !== true) return avg;
+  const sign=splanSign(plan.dir), f=plan.params.feeBps/10000, slip=plan.params.stopSlipBps/10000;
+  // Avg is executed entry price; funding is unknown.
+  return avg*(1+sign*f)/((1-sign*f)*(1-sign*slip));
+}
 
 // 수량 배열(qtys[i])로 3단계가 모두 체결된 뒤 손절되는 최악의 손실(수수료·슬리피지 포함, 계좌 통화 단위). prices 는 계획 체결가.
 function splanWorstLoss(dir, prices, qtys, stop, p) {
@@ -378,7 +385,7 @@ function splanTry(p, c) {
   const totalMargin = stages.reduce((a, s) => a + s.margin, 0), avgE = stages.reduce((a, s) => a + s.execPrice * s.qty, 0) / total, liqDist = avgE * (1 / lev - p.mmr - f);
   const tps = p.tp.map((t, i) => ({ n: i + 1, r: t.r, w: t.w, price: splanRound(E1 + sg * t.r * R, dp) }));
   return { ok: true, plan: {
-    status: 'ok', note: SPLAN_NOTE, symbol, dir, entry: E1, stop: S, R, riskPct: R / E1, equity, lev, spec, params: { riskPct: p.riskPct, feeBps: p.feeBps, entrySlipBps: p.entrySlipBps, stopSlipBps: p.stopSlipBps, maxMarginUsage: p.maxMarginUsage, addR: p.addR.slice(0, n - 1), trailR: p.trailR, beAfterTp1: p.beAfterTp1 },
+    status: 'ok', note: SPLAN_NOTE, symbol, dir, entry: E1, stop: S, R, riskPct: R / E1, equity, lev, spec, params: { riskPct: p.riskPct, feeBps: p.feeBps, entrySlipBps: p.entrySlipBps, stopSlipBps: p.stopSlipBps, maxMarginUsage: p.maxMarginUsage, addR: p.addR.slice(0, n - 1), trailR: p.trailR, beAfterTp1: p.beAfterTp1, costAwareBe: p.costAwareBe === true },
     stagesCount: n, stages, tps, runnerWeight: splanRound(1 - p.tp.reduce((a, t) => a + t.w, 0), 4), totalQty: total, riskBudget: budget, worstLoss: worst.loss, worstLossPct: worst.loss / equity, worstFee: worst.fee, worstSlip: worst.slip,
     totalMargin, marginUsage: totalMargin / equity, minAvailable: equity - totalMargin, equityAfterWorst: equity - worst.loss, liqPrice: dir === 'LONG' ? avgE - liqDist : avgE + liqDist, liqRatio: liqWorst,
     add: { window: p.addWindowBars, structurePrice: splanRound(S + sg * p.structureR * R, dp), tolR: p.addPriceTolR },
@@ -409,10 +416,10 @@ function splanStatus(plan, fillsIn, ctx) {
   const eps = step / 2, legsTotal = splanTpLegs(plan, entered), cum1 = legsTotal.legs[0].qty, cum2 = cum1 + legsTotal.legs[1].qty;
   const tp2Done = reduced > eps && cum2 > 0 && reduced >= cum2 - eps, tp1Done = reduced > eps && (cum1 > 0 ? reduced >= cum1 - eps : tp2Done);          // 최소 단위 미만 구간은 다음 구간에 합쳐져 있다
   let stopPrice = plan.stop, stopKind = 'initial';
-  if (tp1Done && plan.params.beAfterTp1 && avgEntry !== null) { stopPrice = avgEntry; stopKind = 'breakeven'; }
+  if (tp1Done && plan.params.beAfterTp1 && avgEntry !== null) { stopPrice = splanBreakEven(plan, avgEntry); stopKind = 'breakeven'; }
   if (tp2Done && Number.isFinite(c.lastHigh) && avgEntry !== null) {                                                // 추적 손절: TP2 이후 최고가−trailR×R, 본전 아래로는 내리지 않음
     const ext = plan.dir === 'LONG' ? c.lastHigh : c.lastLow, trail = ext - sg * plan.params.trailR * plan.R;
-    if (Number.isFinite(ext)) { stopPrice = sg > 0 ? Math.max(avgEntry, trail) : Math.min(avgEntry, trail); stopKind = 'trailing'; }
+    if (Number.isFinite(ext)) { stopPrice = sg > 0 ? Math.max(stopPrice, splanBreakEven(plan, avgEntry), trail) : Math.min(stopPrice, splanBreakEven(plan, avgEntry), trail); stopKind = 'trailing'; }
   }
   const stopHit = open <= 0 && entered > 0;
   const pending = stages.filter(s => s.filled < s.plannedQty - step / 2 && s.n > 1).map(s => {
@@ -484,7 +491,7 @@ function splanLines(plan, opts) {
   for (const s of plan.stages) lines.push(`  ${s.n}차 ${Math.round(s.weight * 100)}% · ${splanFmtNum(s.price, dp)}${s.n > 1 ? ` (−${plan.params.addR[s.n - 2]}R)` : ''} · 수량 ${splanQty(s.qty, plan.spec)} · 증거금 ${splanFmtNum(s.margin, 2)} · 손절 시 −${splanFmtNum(s.lossIfStop, 2)}`);
   lines.push(`  추가 진입은 2·3차 가격에서만, 직전 15분봉 종가가 ${splanFmtNum(plan.add.structurePrice, dp)} ${plan.dir === 'LONG' ? '위' : '아래'}(구조 유지)·TP 체결 전·신호 후 ${plan.add.window * 15}분 안일 때만. 손실 만회용 추가 금지`);
   lines.push(`  손절 ${splanFmtNum(plan.stop, dp)} (1R=${splanFmtNum(plan.R, dp)}, 고정) · 최악 손실 −${splanFmtNum(plan.worstLoss, 2)} ${u} = 평가액의 ${splanFmtNum(plan.worstLossPct * 100, 2)}% (한도 ${splanFmtNum(plan.params.riskPct * 100, 2)}% · 수수료·슬리피지 포함)`);
-  lines.push(`  익절 ${plan.tps.map(t => `TP${t.n} ${splanFmtNum(t.price, dp)} (${t.r}R) ${Math.round(t.w * 100)}%`).join(' · ')} · 잔여 ${Math.round(plan.runnerWeight * 100)}% 추적 손절(TP1 후 손절=본전, TP2 후 최고가−${plan.params.trailR}R)`);
+  lines.push(`  익절 ${plan.tps.map(t => `TP${t.n} ${splanFmtNum(t.price, dp)} (${t.r}R) ${Math.round(t.w * 100)}%`).join(' · ')} · 잔여 ${Math.round(plan.runnerWeight * 100)}% 추적 손절(TP1 후 손절=본전${plan.params.costAwareBe ? '(비용 추정 포함)' : ''}, TP2 후 최고가−${plan.params.trailR}R)`);
   lines.push(`  총 증거금 ${splanFmtNum(plan.totalMargin, 2)} ${u} (평가액의 ${splanFmtNum(plan.marginUsage * 100, 1)}%, 한도 ${Math.round(plan.params.maxMarginUsage * 100)}%) · 유지할 가용 잔고 ≥ ${splanFmtNum(plan.minAvailable, 2)} ${u} · 청산가(근사) ${splanFmtNum(plan.liqPrice, dp)}`);
   lines.push(`  수량은 거래소 최소 단위(${plan.spec.step})로 내림 · 전량 체결 총 ${splanQty(plan.totalQty, plan.spec)} · ${plan.note}`);
   return lines;
@@ -1062,7 +1069,7 @@ const ENTITIES = {
     display: d => [d.day, d.status, String(d.attempts)] },
   // 분할 진입·익절 계획의 *입력*(불변): 첫 진입 기록 때 한 번 저장한다. 계획 자체는 이 값과 결정적 계산(scaleplan.mjs)으로 언제든 같은 결과로 다시 만든다.
   plan: { sheet: 'Plans', immutable: true, keyOf: d => d.sid, headers: ['sid', 'equity', 'entry', 'stop', 'lev', 'stages'],
-    normalize: d => { if (![2, 3].includes(d.lev)) bad('lev는 2 또는 3'); if (![1, 2, 3].includes(d.stages)) bad('stages는 1~3'); return { sid: needStr(d.sid, 'sid', 80), equity: schemaDecString(d.equity, 'equity', { positive: true }), entry: schemaDecString(d.entry, 'entry', { positive: true }), stop: schemaDecString(d.stop, 'stop', { positive: true }), lev: d.lev, stages: d.stages, at: needMs(d.at, 'at') }; },
+    normalize: d => { if (![2, 3].includes(d.lev)) bad('lev는 2 또는 3'); if (![1, 2, 3].includes(d.stages)) bad('stages는 1~3'); return { sid: needStr(d.sid, 'sid', 80), equity: schemaDecString(d.equity, 'equity', { positive: true }), entry: schemaDecString(d.entry, 'entry', { positive: true }), stop: schemaDecString(d.stop, 'stop', { positive: true }), lev: d.lev, stages: d.stages, at: needMs(d.at, 'at'), ...(d.exitVersion === 2 ? {exitVersion:2} : {}) }; },
     display: d => [d.sid, d.equity, d.entry, d.stop, String(d.lev), String(d.stages)] },
   // 사용자가 Binance 에서 직접 연 포지션의 *수동 등록*(추천 신호와 무관). 체결(fill)과 같은 sid 로 묶이며, 감시는 이 기록의 종목·손절·익절을 쓴다. 손절·익절은 수정(리비전)할 수 있고 이력이 남는다.
   manualpos: { sheet: 'ManualPositions', keyOf: d => d.sid, headers: ['sid', 'symbol', 'dir', 'stop', 'tp1', 'tp2'],
@@ -1728,7 +1735,9 @@ function tgRiskEquityMicro(env) {                      // 경고용: 오늘 시�
 // 규칙 위반(무계획 추가 진입 등)은 기본 차단, 명령 끝 force=1 이면 기록하되 요약에 경고를 남긴다.
 const tgEquityNow = env => { const m = tgRiskEquityMicro(env); return m === null || m === undefined ? null : (Number(m) / 1e6).toFixed(2); };
 function tgPlanBuild(se, sid, sg, inp) {
-  return splanBuild({ symbol: sg.symbolId, dir: sg.dir, entry: Number(inp.entry), stop: Number(inp.stop), equity: Number(inp.equity), ...(inp.lev ? { lev: inp.lev } : {}), ...(inp.stages ? { params: { maxStages: inp.stages } } : {}) });
+  const legacy = inp.at != null && inp.exitVersion !== 2;
+  const params = { ...(inp.stages ? { maxStages: inp.stages } : {}), ...(legacy ? { tp: [{r:1.5,w:0.5},{r:2,w:0.3}], costAwareBe:false } : {}) };
+  return splanBuild({ symbol: sg.symbolId, dir: sg.dir, entry: Number(inp.entry), stop: Number(inp.stop), equity: Number(inp.equity), ...(inp.lev ? { lev: inp.lev } : {}), params });
 }
 function tgPlanOf(se, sid) {
   const r = storeGet(se, 'plan', sid), sg = storeGet(se, 'signal', sid); if (!r || r.void || !sg || sg.void) return null;
@@ -1824,7 +1833,7 @@ function tgStorePlan(env, f, actor) {                       // 계획은 참고�
     const se = env.storeEnv(), sg = storeGet(se, 'signal', f.sid); if (!sg || sg.void || storeGet(se, 'plan', f.sid)) return;
     const eq = tgEquityNow(env); if (eq === null) return;
     const inp = { entry: f.price, stop: (f.plannedStop != null ? f.plannedStop : sg.data.stop), equity: eq }, plan = tgPlanBuild(se, f.sid, sg.data, inp); if (plan.status !== 'ok') return;
-    storeCreate(se, 'plan', { sid: f.sid, ...inp, lev: plan.lev, stages: plan.stagesCount, at: f.at }, { actor });
+    storeCreate(se, 'plan', { sid: f.sid, ...inp, lev: plan.lev, stages: plan.stagesCount, at: f.at, exitVersion: 2 }, { actor });
   } catch (e_) { /* 계획 저장 실패는 무시 */ }
 }
 function tgCommitFill(env, draft, actor) {             // 확인(저장) 이후에만 호출. fillId는 초안/폼 id로 고정 → 중복 확인·재처리에도 1건.
@@ -2598,7 +2607,7 @@ function watchEvaluate({ pos, market, now, state, dayBlocked = false }) {
     const legs = st ? st.legs : [0, 1].map(i => ({ n: i + 1, price: custom ? pos.tp[i] : avg + sg * WATCH.tpR[i] * R0, qty: pos.openQty * (i === 0 ? 0.5 : 0.3), done: reds > i, custom })).filter(l => l.price != null);
     for (const leg of legs) {
       if (leg.done || (p - leg.price) * sg < 0) continue;
-      push(`TP${leg.n}`, `TP${leg.n}:${pos.sid}`, 'info', [leg.custom ? `${leg.n}차 익절가 ${wFmt(leg.price, leg.price)} 도달 (현재 ${wFmt(p, p)})` : `목표 ${leg.n === 1 ? '+1.5R' : '+2R'} 가격 ${wFmt(leg.price, leg.price)} 도달 (현재 ${wFmt(p, p)})`], `Binance에서 ${leg.n === 1 ? '50%' : '30%'}${leg.qty > 0 ? `(약 ${Number(leg.qty)}개)` : ''} 부분 청산 후 웹앱에 청산을 등록하세요`, { leg: leg.n });
+      push(`TP${leg.n}`, `TP${leg.n}:${pos.sid}`, 'info', [leg.custom ? `${leg.n}차 익절가 ${wFmt(leg.price, leg.price)} 도달 (현재 ${wFmt(p, p)})` : `목표 ${plan ? '+'+plan.tps[leg.n-1].r+'R' : '+'+WATCH.tpR[leg.n-1]+'R'} 가격 ${wFmt(leg.price, leg.price)} 도달 (현재 ${wFmt(p, p)})`], `Binance에서 ${leg.n === 1 ? '50%' : '30%'}${leg.qty > 0 ? `(약 ${Number(leg.qty)}개)` : ''} 부분 청산 후 웹앱에 청산을 등록하세요`, { leg: leg.n });
     }
   }
   // 3) 추가 진입 조건 충족 / 취소(분할 계획이 있을 때만)
@@ -3578,11 +3587,11 @@ function sgyRunBars(s0, bars, now) {
     const merged = splanTpLegs(plan, sgyEnteredOf(x)).legs[0].qty <= 0, tp2Done = x.legs.some(l => l.n === 2), tp1Done = x.legs.some(l => l.n === 1) || (merged && tp2Done);
     if (sgyOpenOf(x) <= 1e-12) { sgyFinish(s, 'DONE', b.t, 'all-targets'); events.push(sgyEv(x, 'DONE', b.t, undefined)); break; }
     // 다음 봉부터 적용되는 손절 이동: TP1 후 본전, TP2 후 최고(최저)−1R(본전 아래로 내리지 않음)
-    const avg = sgyAvgExec(x);
-    if (tp1Done && x.stopKind === 'initial') { x.stopPrice = avg; x.stopKind = 'breakeven'; events.push(sgyEv(x, 'BE', b.t, avg)); }
+    const avg = sgyAvgExec(x), be = splanBreakEven(plan, avg);
+    if (tp1Done && x.stopKind === 'initial') { x.stopPrice = be; x.stopKind = 'breakeven'; events.push(sgyEv(x, 'BE', b.t, be)); }
     if (tp2Done) {
       x.ext = x.ext === undefined ? (sg > 0 ? b.h : b.l) : (sg > 0 ? Math.max(x.ext, b.h) : Math.min(x.ext, b.l));
-      const trail = x.ext - sg * plan.params.trailR * R, want = sg > 0 ? Math.max(avg, trail) : Math.min(avg, trail);
+      const trail = x.ext - sg * plan.params.trailR * R, want = sg > 0 ? Math.max(be, trail) : Math.min(be, trail);
       if ((want - x.stopPrice) * sg > 0) { const step = (want - x.stopPrice) * sg; x.stopKind = 'trailing'; x.stopPrice = want; if (step >= STRAT.trailStepR * R || !x.trailAnnounced) { x.trailAnnounced = true; events.push(sgyEv(x, 'TRAIL', b.t, want)); } }
     }
     if (b.t + b.dur - nullishOr(x.entryAt, b.t) > STRAT.maxTrackMs) { sgyFinish(s, 'EXPIRED', b.t + b.dur, 'max-track-time', b.c); events.push(sgyEv(x, 'EXPIRED', b.t + b.dur, b.c, { reason: 'max-track-time' })); break; }
@@ -3708,7 +3717,7 @@ function sgyEventMessage(s, ev, { price, now, snap }) {
     case 'STOP': L.push(`손절 기준 ${F(ev.price)} (${{ initial: '최초 손절', breakeven: '본전 손절', trailing: '추적 손절' }[ev.kind] || ev.kind}) 15분 봉이 터치`, ...sgyResultLines(s)); break;
     case 'TP1': L.push(`TP1 ${F(ev.price)} 도달 · 전략상 ${Math.round(plan.tps[0].w * 100)}% 가상 청산(${splanQty(ev.qty || 0, plan.spec)})`, '다음 봉부터 손절이 본전으로 이동합니다.'); break;
     case 'TP2': L.push(`TP2 ${F(ev.price)} 도달 · 전략상 ${Math.round(plan.tps[1].w * 100)}% 가상 청산 · 잔여는 추적 손절로 관리`); break;
-    case 'BE': L.push(`TP1 이후 손절을 평균 진입가 ${F(ev.price)}(본전)로 옮기는 것을 제안합니다(유리한 방향만).`); break;
+    case 'BE': L.push(`TP1 이후 손절을 ${F(ev.price)}(${plan.params.costAwareBe ? '수수료·예상 슬리피지 반영 본전 후보' : '평균 진입가 본전'})로 옮기는 것을 제안합니다(유리한 방향만).`); break;
     case 'TRAIL': L.push(`추적 손절 기준 ${F(ev.price)} (최고·최저 기준 −${plan.params.trailR}R, 본전 아래로는 내리지 않음)`); break;
     case 'WEAK': L.push(`1시간 추세가 전략 방향과 반대 · 거래량 평균의 ${snap && snap.v1 ? snap.v1.toFixed(1) : '?'}배 · 손절까지 ${snap && snap.dStopR !== undefined ? snap.dStopR.toFixed(2) + 'R' : ''}`, '추가 진입은 없습니다. 전략 유지 여부를 점검하세요.'); break;
     case 'TREND_INVALID': case 'INVALIDATED': L.push(`사유: ${SGY_INV_WHY[ev.reason] || SGY_INV_WHY['4h-trend-flip']}`, '진입 전 전략이 취소되었습니다(진입 없음).'); break;
@@ -4657,7 +4666,7 @@ function liveRunSection(name, env) { const f = LIVE_SECTIONS.find(([n]) => n ===
 function liveAutoAll(env) { return LIVE_SECTIONS.flatMap(([, f]) => f(env)); }
 
 // ── exports ──
-var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followVolumeDecision, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
+var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanBreakEven, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followVolumeDecision, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
 
 // ── gas/Adapters.gs ──
 /**
