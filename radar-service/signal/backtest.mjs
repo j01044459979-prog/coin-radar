@@ -107,7 +107,7 @@ export function summarizeSignals(rows, model = 'wick', { coins, days } = {}) {
     n, perCoinDay: coins && days ? n / coins / days : null, target: n ? kinds('target') / n : null, stop: n ? kinds('stop') / n : null, time: n ? kinds('time') / n : null,
     grossR: mean(r.map(x => x.o.gross)), netR: mean(net), ciLo: ci.lo, ciHi: ci.hi, netStressR: mean(r.map(x => x.o.netStress)), medianNetR: quant(net, 0.5),
     profitFactor: loss.length && loss.reduce((x, y) => x + y, 0) < 0 ? win.reduce((x, y) => x + y, 0) / -loss.reduce((x, y) => x + y, 0) : null,
-    plannedRR1: mean(r.map(x => x.rr1)), riskPct: mean(r.map(x => x.o.riskPct)), maeR: mean(r.map(x => x.o.mae)), maeP90R: quant(r.map(x => x.o.mae), 0.9), maePct: mean(r.map(x => x.o.maePct)), maePctP90: quant(r.map(x => x.o.maePct), 0.9),
+    plannedRR1: model.startsWith('wickR') && n ? Number(model.slice(5)) : mean(r.map(x => x.rr1)), riskPct: mean(r.map(x => x.o.riskPct)), maeR: mean(r.map(x => x.o.mae)), maeP90R: quant(r.map(x => x.o.mae), 0.9), maePct: mean(r.map(x => x.o.maePct)), maePctP90: quant(r.map(x => x.o.maePct), 0.9),
     mfeR: mean(r.map(x => x.o.mfe)), medianBars: quant(r.map(x => x.o.bars), 0.5),
   };
 }
