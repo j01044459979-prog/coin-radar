@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { memEnv } from './helpers/memenv.mjs';
 import { storeInit, storeCreate, storeList } from '../lib/store.mjs';
-import { followStart, followRead, followChoice, followKeyboard, followTick, followReport, followImageData, followAssess, followLevels, followDetailedPlan, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS } from '../lib/follow.mjs';
+import { followStart, followRead, followChoice, followKeyboard, followTick, followReport, followImageData, followAssess, followLevels, followDetailedPlan, followVolumeDecision, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS } from '../lib/follow.mjs';
 import { dayStartMs } from '../lib/time.mjs';
 
 const NOW = dayStartMs('2026-11-05') + 12 * 3600000 + 12 * 60000;
@@ -274,4 +274,24 @@ test('regular follow sends image data once, urgent remains text and preview neve
  assert.equal(followTick(x.env).alerts,1);assert.equal(x.calls[1].image,undefined);
  x.env.mode=()=> 'preview';x.setNow(NOW+FOLLOW_REPORT_INTERVAL_MS+60000);
  followTick(x.env);assert.equal(x.calls.length,2);
+});
+
+
+test('거래량 연장은 확정 방향 돌파와 상위 추세가 동반된 잔량에만 제안한다',()=>{
+  const m=market(NOW,.85);
+  const shock=(bars)=>bars.map((b,i)=>i===bars.length-1?{...b,o:.95,h:.96,l:.84,c:.85,v:300}:b);
+  const strong={...m,bars15m:shock(m.bars15m),bars1h:shock(m.bars1h)};
+  const a=followVolumeDecision({signal:SIG,market:strong,now:NOW});
+  assert.equal(a.extend,true); assert.match(a.lines.join(' '),/최초 TP 체결 먼저 확인/);
+  const weak={...strong,bars15m:strong.bars15m.map(b=>({...b,v:100}))};
+  assert.equal(followVolumeDecision({signal:SIG,market:weak,now:NOW}).extend,false);
+  const reject={...strong,bars15m:strong.bars15m.map((b,i)=>i===strong.bars15m.length-1?{...b,c:.955}:b)};
+  assert.match(followVolumeDecision({signal:SIG,market:reject,now:NOW}).lines.join(' '),/연장 금지/);
+  const stale={...strong,bars15m:strong.bars15m.map(b=>({...b,t:b.t-3600000}))};
+  assert.equal(followVolumeDecision({signal:SIG,market:stale,now:NOW}).extend,false);
+  assert.equal(followVolumeDecision({signal:SIG,market:{...strong,price:1.11},now:NOW}).extend,false);
+  const mirror=bars=>bars.map(b=>({...b,o:2-b.o,c:2-b.c,h:2-b.l,l:2-b.h}));
+  const long={...SIG,dir:'LONG',stop:'0.9',tp1:'1.1',tp2:'1.2'};
+  const lm={...strong,price:1.15,bars15m:mirror(strong.bars15m),bars1h:mirror(strong.bars1h),bars4h:mirror(strong.bars4h)};
+  assert.equal(followVolumeDecision({signal:long,market:lm,now:NOW}).extend,true);
 });
