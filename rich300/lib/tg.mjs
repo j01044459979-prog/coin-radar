@@ -517,14 +517,14 @@ function tgOnResponse(env, ev, sid, choice, cb, answer) {
   if (r.status === 'conflict') { const cur = storeGet(se, 'response', sid); answer(`이미 '${cur.data.choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[cur.data.choice]}'로 기록됨(수정은 앱에서)`); tgEdit(env, cb, shown + `\n→ ${cur.data.choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[cur.data.choice]}`); return { status: 'handled', action: 'response-conflict' }; }
   // 진입 응답은 실제 체결이 아니다. 매매일지의 '진입 확인·체결 미입력'으로만 표시하며,
   // /fill 안내 메시지와 추가 알림은 보내지 않는다. 안 했어 응답은 여기서 종료한다.
-  // An entered response opts in to 3-hour reassessment. No Fill is created.
+  // An entered response opts in to 2-hour reassessment. No Fill is created.
   // If an opt-in state update fails after the response is stored, the response still remains recorded.
   if (choice === 'entered') followStart(env.kv, sid, env.now());
-  const outcome = choice === 'entered' ? '진입 확인 · 웹앱 매매일지 기록 · 3시간 분석 등록 (실제 체결 미확인)' : choiceLabel;
+  const outcome = choice === 'entered' ? '진입 확인 · 웹앱 매매일지 기록 · 2시간 분석 등록 (실제 체결 미확인)' : choiceLabel;
   const a = answer(`기록: ${choiceLabel}`), e = tgEdit(env, cb, `${shown}\n→ ${outcome}`);
   return { status: 'handled', action: r.status === 'added' ? 'response-saved' : 'response-duplicate', replyFailed: !tgOkOrBenign(a) || !tgOkOrBenign(e) };
 }
-/** User can keep 3-hour analysis coming, or stop it without pretending the position was actually closed at the exchange. */
+/** User can keep 2-hour analysis coming, or stop it without pretending the position was actually closed at the exchange. */
 function tgOnFollow(env, ev, sid, action, cb, answer) {
   if (!TG_SID_RE.test(sid)) { const a = answer('유효하지 않은 신호입니다'); return { status: 'handled', action: 'follow-invalid', replyFailed: !tgOkOrBenign(a) }; }
   const se = env.storeEnv(), response = storeGet(se, 'response', sid);

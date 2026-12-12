@@ -2040,14 +2040,14 @@ function tgOnResponse(env, ev, sid, choice, cb, answer) {
   if (r.status === 'conflict') { const cur = storeGet(se, 'response', sid); answer(`이미 '${cur.data.choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[cur.data.choice]}'로 기록됨(수정은 앱에서)`); tgEdit(env, cb, shown + `\n→ ${cur.data.choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[cur.data.choice]}`); return { status: 'handled', action: 'response-conflict' }; }
   // 진입 응답은 실제 체결이 아니다. 매매일지의 '진입 확인·체결 미입력'으로만 표시하며,
   // /fill 안내 메시지와 추가 알림은 보내지 않는다. 안 했어 응답은 여기서 종료한다.
-  // An entered response opts in to 3-hour reassessment. No Fill is created.
+  // An entered response opts in to 2-hour reassessment. No Fill is created.
   // If an opt-in state update fails after the response is stored, the response still remains recorded.
   if (choice === 'entered') followStart(env.kv, sid, env.now());
-  const outcome = choice === 'entered' ? '진입 확인 · 웹앱 매매일지 기록 · 3시간 분석 등록 (실제 체결 미확인)' : choiceLabel;
+  const outcome = choice === 'entered' ? '진입 확인 · 웹앱 매매일지 기록 · 2시간 분석 등록 (실제 체결 미확인)' : choiceLabel;
   const a = answer(`기록: ${choiceLabel}`), e = tgEdit(env, cb, `${shown}\n→ ${outcome}`);
   return { status: 'handled', action: r.status === 'added' ? 'response-saved' : 'response-duplicate', replyFailed: !tgOkOrBenign(a) || !tgOkOrBenign(e) };
 }
-/** User can keep 3-hour analysis coming, or stop it without pretending the position was actually closed at the exchange. */
+/** User can keep 2-hour analysis coming, or stop it without pretending the position was actually closed at the exchange. */
 function tgOnFollow(env, ev, sid, action, cb, answer) {
   if (!TG_SID_RE.test(sid)) { const a = answer('유효하지 않은 신호입니다'); return { status: 'handled', action: 'follow-invalid', replyFailed: !tgOkOrBenign(a) }; }
   const se = env.storeEnv(), response = storeGet(se, 'response', sid);
@@ -3493,12 +3493,15 @@ const sgyHm = ms => new Date(ms + 9 * 3600000).toISOString().slice(11, 16);
 const sgyBase = sym => String(sym).replace(/USDT$/, '');
 const sgyRiskPct = score => (Number.isFinite(score) && score >= STRAT.strongScore ? STRAT.riskStrong : STRAT.riskBase);
 
+// 가상 계좌·수량 한도는 연구 장부에만 남긴다. 가격 구조·비용·유효시간 검증은 그대로 유지.
+const sgyVirtualCapitalOnly = reason => ['too-many-active', 'day-loss-limit', 'leverage-over-3x', 'risk-over-budget', 'margin-cap-total', 'plan-margin-cap', 'plan-min-size', 'plan-size-too-small', 'plan-liq-buffer', 'plan-internal-risk'].includes(reason);
+
 // ── 생성 ──
 // fe: feedParseEntry 결과(candidate). ctx: { now, activeMargin, dayPnl }. 반환 { ok, s } | { ok:false, reason, notify, s? } — 거절도 CANCELLED 기록으로 남긴다.
 function sgyBuild(fe, { now, activeMargin = 0, dayPnl = 0, activeCount = 0, stage = null }) {
   const base = { sid: fe.sid, symbolId: fe.symbolId, dir: fe.dir, createdAt: now, updatedAt: now, score: fe.score === null ? undefined : fe.score, entry: String(fe.entry), stop: String(fe.stop) };
   const x0 = { recAt: nullishOr(fe.createdAt, fe.closeT), arrivedAt: now, validUntil: fe.validUntil, closeT: fe.closeT, triggerT: fe.triggerT, startT: 0, lastBarT: 0, fills: [], legs: [], events: [], stopPrice: fe.stop, stopKind: 'initial', rr1: fe.rr1, ref1: fe.ref1, ref2: fe.ref2, evidence: fe.evidence, volRel: fe.volRel, btcAlign: fe.btcAlign, costPct: fe.costPct, kind: 'virtual' };
-  const cancel = (reason, notify, plan) => ({ ok: false, reason, notify, s: { ...base, state: 'CANCELLED', endedAt: now, x: { ...x0, reason, ...(plan ? { plan } : {}) } } });
+  const cancel = (reason, notify, plan) => ({ ok: false, reason, notify: notify && !sgyVirtualCapitalOnly(reason), s: { ...base, state: 'CANCELLED', endedAt: now, x: { ...x0, reason, ...(plan ? { plan } : {}) } } });
   if (now > fe.validUntil) return cancel('expired-on-arrival', now - fe.closeT <= 3 * 3600000);      // 아주 늦게 도착한 오래된 추천은 조용히 기록만
   if (activeCount >= STRAT.maxActive) return cancel('too-many-active', true);
   if (dayPnl <= -STRAT.dayLossPct * STRAT.equity) return cancel('day-loss-limit', true);
@@ -3811,6 +3814,8 @@ function strategyTick(env) {
   // 2) 활성 전략 추적
   out.preview = [];
   for (const s0 of [...rows.values()].sort((a, b) => a.createdAt - b.createdAt)) {
+    // 차단은 발송·재발송 경로 이전에 적용한다. 이전 실패 알림도 사용자에게 보내지 않는다.
+    if (s0.state === 'CANCELLED' && sgyVirtualCapitalOnly(s0.x.reason)) continue;
     const ns = wLoadState(kv, s0.sid), nsRaw = JSON.stringify(ns), msgs = [];
     const push = (ev, text, level) => msgs.push({ key: ev.key || `${ev.type}:${s0.sid}${ev.n ? ':' + ev.n : ''}${ev.at ? ':' + ev.at : ''}`, sid: s0.sid, level, text });
     let s = s0;
@@ -4773,7 +4778,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = '6d55e23c1be6';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = 'eceea1d15bde';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {

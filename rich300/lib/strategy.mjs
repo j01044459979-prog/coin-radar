@@ -31,12 +31,15 @@ const sgyHm = ms => new Date(ms + 9 * 3600000).toISOString().slice(11, 16);
 const sgyBase = sym => String(sym).replace(/USDT$/, '');
 export const sgyRiskPct = score => (Number.isFinite(score) && score >= STRAT.strongScore ? STRAT.riskStrong : STRAT.riskBase);
 
+// 가상 계좌·수량 한도는 연구 장부에만 남긴다. 가격 구조·비용·유효시간 검증은 그대로 유지.
+const sgyVirtualCapitalOnly = reason => ['too-many-active', 'day-loss-limit', 'leverage-over-3x', 'risk-over-budget', 'margin-cap-total', 'plan-margin-cap', 'plan-min-size', 'plan-size-too-small', 'plan-liq-buffer', 'plan-internal-risk'].includes(reason);
+
 // ── 생성 ──
 // fe: feedParseEntry 결과(candidate). ctx: { now, activeMargin, dayPnl }. 반환 { ok, s } | { ok:false, reason, notify, s? } — 거절도 CANCELLED 기록으로 남긴다.
 export function sgyBuild(fe, { now, activeMargin = 0, dayPnl = 0, activeCount = 0, stage = null }) {
   const base = { sid: fe.sid, symbolId: fe.symbolId, dir: fe.dir, createdAt: now, updatedAt: now, score: fe.score === null ? undefined : fe.score, entry: String(fe.entry), stop: String(fe.stop) };
   const x0 = { recAt: nullishOr(fe.createdAt, fe.closeT), arrivedAt: now, validUntil: fe.validUntil, closeT: fe.closeT, triggerT: fe.triggerT, startT: 0, lastBarT: 0, fills: [], legs: [], events: [], stopPrice: fe.stop, stopKind: 'initial', rr1: fe.rr1, ref1: fe.ref1, ref2: fe.ref2, evidence: fe.evidence, volRel: fe.volRel, btcAlign: fe.btcAlign, costPct: fe.costPct, kind: 'virtual' };
-  const cancel = (reason, notify, plan) => ({ ok: false, reason, notify, s: { ...base, state: 'CANCELLED', endedAt: now, x: { ...x0, reason, ...(plan ? { plan } : {}) } } });
+  const cancel = (reason, notify, plan) => ({ ok: false, reason, notify: notify && !sgyVirtualCapitalOnly(reason), s: { ...base, state: 'CANCELLED', endedAt: now, x: { ...x0, reason, ...(plan ? { plan } : {}) } } });
   if (now > fe.validUntil) return cancel('expired-on-arrival', now - fe.closeT <= 3 * 3600000);      // 아주 늦게 도착한 오래된 추천은 조용히 기록만
   if (activeCount >= STRAT.maxActive) return cancel('too-many-active', true);
   if (dayPnl <= -STRAT.dayLossPct * STRAT.equity) return cancel('day-loss-limit', true);
@@ -349,6 +352,8 @@ export function strategyTick(env) {
   // 2) 활성 전략 추적
   out.preview = [];
   for (const s0 of [...rows.values()].sort((a, b) => a.createdAt - b.createdAt)) {
+    // 차단은 발송·재발송 경로 이전에 적용한다. 이전 실패 알림도 사용자에게 보내지 않는다.
+    if (s0.state === 'CANCELLED' && sgyVirtualCapitalOnly(s0.x.reason)) continue;
     const ns = wLoadState(kv, s0.sid), nsRaw = JSON.stringify(ns), msgs = [];
     const push = (ev, text, level) => msgs.push({ key: ev.key || `${ev.type}:${s0.sid}${ev.n ? ':' + ev.n : ''}${ev.at ? ':' + ev.at : ''}`, sid: s0.sid, level, text });
     let s = s0;

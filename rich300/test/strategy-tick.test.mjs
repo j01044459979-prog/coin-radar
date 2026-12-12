@@ -99,10 +99,12 @@ test('시세 지연·API 장애: 낡은 시세/실패면 상태를 바꾸지 않
   w.mkFail = null; w.at(51); assert.equal(w.rows()[0].state, 'STOP'); assert.ok(w.texts().length > n);
   const s = world(); s.at(5); const good = s.market; s.market = sym => ({ ...good(sym), priceAt: s.now - 11 * 60000 }); assert.equal(s.at(10).stale >= 1, true);
 });
-test('위험 한도: 동시 증거금 30% 초과 새 추천은 일반 추천으로 보내지 않고 "추천 제외" 안내 1건', () => {
+test('위험 한도: 동시 증거금 30% 초과는 연구 장부에만 기록하고 신규·재시도 알림을 보내지 않는다', () => {
   const m = world(); m.at(5); const e2 = entry({ sid: 'SG-ETH-L-ddd333', closeT: String(CLOSE + 10 * 60000), triggerT: String(CLOSE), validUntil: String(CLOSE + 55 * 60000) }); m.feedRaw = signFeed([entry(), e2]);
-  const rr = m.at(10); const rows = m.rows(); assert.equal(rows.length, 2); assert.equal(rows[1].state, 'CANCELLED'); assert.equal(rows[1].x.reason, 'margin-cap-total'); assert.equal(rr.cancelled, 1);
-  assert.match(m.texts().at(-1), /^\[RICH300 실행 불가\]/); assert.match(m.texts().at(-1), /진입 추천이 아닙니다/); const nn = m.texts().length; m.at(15); assert.equal(m.texts().length, nn);
+  const before = m.sends.length; const rr = m.at(10); const rows = m.rows(); assert.equal(rows.length, 2); assert.equal(rows[1].state, 'CANCELLED'); assert.equal(rows[1].x.reason, 'margin-cap-total'); assert.equal(rr.cancelled, 1);
+  assert.equal(m.sends.length, before); assert.equal(rr.sent, 0);
+  const sid = rows[1].sid; m.kv.set('sg:' + sid, JSON.stringify({ sent: { ['CANCEL:' + sid]: { st: 'failed', next: m.now - 1, text: '[RICH300 실행 불가] old', at: m.now - 60000 } } }));
+  m.at(15); assert.equal(m.sends.length, before); assert.equal(m.rows()[1].x.reason, 'margin-cap-total');
 });
 test('일일 손실 한도: 가상 손실이 −3%(−9 USDT)에 닿으면 이후 새 전략은 CANCELLED(day-loss-limit) 로 제외', () => {
   const w = world(); const all = [], bb = (C, k, o, h, l, c) => ({ t: CLOSE + (C + 15) * 60000 + k * M, o, h, l, c, v: 100 }), allBars = [];
@@ -110,8 +112,8 @@ test('일일 손실 한도: 가상 손실이 −3%(−9 USDT)에 닿으면 이�
   const lose = (i, C) => { all.push(mk(i, C)); w.feedRaw = signFeed(all, { ts: CLOSE + (C + 3) * 60000 }); w.bars15 = allBars; const r = w.at(C + 5); assert.equal(r.created, 1, `#${i} ${JSON.stringify(r)}`); allBars.push(bb(C, 0, 2010, 2012, 1999, 2005), bb(C, 1, 2005, 2006, 1960, 1965)); w.at(C + 46); assert.equal(w.rows()[i - 1].state, 'STOP'); };
   lose(1, 0); lose(2, 120); const total2 = w.rows().reduce((a, r) => a + r.x.result.usdt, 0); assert.ok(total2 < -7 && total2 > -9, String(total2));                              // 아직 한도 전
   lose(3, 240); const total3 = w.rows().reduce((a, r) => a + r.x.result.usdt, 0); assert.ok(total3 <= -9, String(total3));
-  all.push(mk(4, 360)); w.feedRaw = signFeed(all, { ts: CLOSE + 363 * 60000 }); const rr = w.at(365); assert.equal(rr.cancelled, 1); const row4 = w.rows()[3]; assert.deepEqual([row4.state, row4.x.reason], ['CANCELLED', 'day-loss-limit']);
-  assert.match(w.texts().at(-1), /^\[RICH300 실행 불가\]/); assert.match(w.texts().at(-1), /일일 가상 손실 한도\(−3%\)/); assert.equal(w.texts().filter(t => /^\[RICH300 매매 전략\]/.test(t)).length, 3);
+  const before = w.sends.length; all.push(mk(4, 360)); w.feedRaw = signFeed(all, { ts: CLOSE + 363 * 60000 }); const rr = w.at(365); assert.equal(rr.cancelled, 1); const row4 = w.rows()[3]; assert.deepEqual([row4.state, row4.x.reason], ['CANCELLED', 'day-loss-limit']);
+  assert.equal(w.sends.length, before); assert.equal(rr.sent, 0); assert.equal(w.texts().filter(t => /^\[RICH300 매매 전략\]/.test(t)).length, 3);
 });
 test('분리: 추천 전략의 가상 성적은 실제 체결(Fills)·수동 포지션에 쓰이지 않는다 · 시트는 Strategies 한 곳', () => {
   const w = world(); w.at(5); w.bars15 = [b(0, 2010, 2012, 1999, 2005)]; w.at(31); assert.ok(w.m.sheets.has('Strategies')); assert.equal((w.m.sheets.get('Fills') || []).length, 0); assert.equal((w.m.sheets.get('ManualPositions') || []).length, 0);
