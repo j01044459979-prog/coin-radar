@@ -2995,7 +2995,7 @@ function followVolumeDecision({ signal, market, now }) {
   const levels = followLevels({market,now}), last = reached.reduce((a,b)=>(a-b)*sign>0?a:b);
   const remaining = levels.ok ? (sign>0?levels.resistance:levels.support) : [];
   const candidate = remaining.map(x=>x.price*(1-sign*FOLLOW_LEVEL_BUFFER)).find(x=>(x-last)*sign>0 && (x-price)*sign/price>=0.0025 && (x-entry)*sign/Math.abs(entry-stop)>=1);
-  return { extend:true, lines:[...lines,'강한 방향 돌파: 15m·1H 종가/거래량 확인 · 최초 TP 체결 먼저 확인',
+  return { extend:true, candidate: candidate ?? null, lines:[...lines,'강한 방향 돌파: 15m·1H 종가/거래량 확인 · 최초 TP 체결 먼저 확인',
     candidate ? '잔량 연장 목표 후보 '+fmt(candidate)+' · 돌파 기준 '+fmt(h.edge)+' · 1H 종가 재이탈 시 연장 취소 검토' : '다음 확정 목표 없음 · 임의 목표 생성 없이 잔량 추적손절 검토',
     '기존 익절 취소·손절 확대 금지 · 실제 체결 및 잔량은 직접 확인'] };
 }
@@ -3186,6 +3186,7 @@ function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const pct=(n,base)=>followLevelNumber(n)&&followLevelNumber(base)?followSigned((n-base)*sign/base*100)+'%':'미설정';
   const base=Number.isFinite(avg)?avg:a.entry;
   const volume=followVolumeDecision({signal,market,now});
+  if(volume.extend && volume.candidate) add('잔량 연장 목표',volume.candidate,'#22D3EE');
   const plan=followDetailedPlan({signal,market,now});
   const stopPlan=plan.find(x=>x.indexOf('손절 최초 ')===0);
   const tpPlans=plan.filter(x=>/^TP[12] 최초 /.test(x));
@@ -3198,7 +3199,7 @@ function followImageData({signal,market,btcMarket=null,now,trade=null}) {
     '방향 가격 변화 '+pct(a.price,base)+' (비용·레버리지 제외)',
     '최초 SL '+fmt(a.stop)+' ('+pct(a.stop,base)+')',
     'TP1 '+fmt(a.tp1)+' ('+pct(a.tp1,base)+') / TP2 '+fmt(a.tp2)+' ('+pct(a.tp2,base)+')',
-    a.trendText, a.m15Text,
+    ...(volume.extend ? [] : [a.trendText, a.m15Text]),
     ...volume.lines,
     '지지 '+(support?fmt(support.price):'미확인')+' / 저항 '+(resistance?fmt(resistance.price):'미확인'),
     '근거: '+a.why,
