@@ -9,7 +9,7 @@ import {openTrade,advanceTrade,closedRecord} from './paper.mjs';
 
 export const INDEPENDENT_LABELS=Object.freeze({
  'ind-box':'박스권 돌파','ind-squeeze':'변동성 압축 돌파','ind-level':'지지·저항 반전',
- 'ind-failed':'4시간 가짜 돌파 반전','ind-donchian':'돈치안 채널 돌파','ind-accum':'매집 압축 재지지'
+ 'ind-failed':'4시간 가짜 돌파 반전','ind-donchian':'Donchian 채널 돌파','ind-accum':'매집 압축 재지지'
 });
 export const independentMode=env=>['on','preview'].includes(env?.RADAR_INDEPENDENT_ENTRY)?env.RADAR_INDEPENDENT_ENTRY:'off';
 const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
@@ -39,15 +39,15 @@ export function independentSetups(c1,c4,now,anchor=null){
   const history=h.slice(-41,-1),level=side>0?lo(history):hi(history),ext=side>0?x.l:x.h;
   const wick=side>0?Math.min(x.o,x.c)-x.l:x.h-Math.max(x.o,x.c);
   if(Math.abs(ext-level)<=.5*a&&side*(x.c-level)>.25*a&&side*(x.c-x.o)>0&&x.h>x.l&&wick/(x.h-x.l)>=.35&&v>=1)
-   add('ind-level',side,level,ext-side*.2*a,x.c,asOf,['1H 40봉 주요 가격대 재시험','반전 꼬리 · 거래대금 ×'+v.toFixed(2)]);
+   add('ind-level',side,level,ext-side*.2*a,x.c,asOf,['1H 40봉 주요 가격대 재시험','반전 봉 · 거래대금 ×'+v.toFixed(2)]);
  }
  if(f.length){
   const k=reversal(f.slice(-21)),z=f.at(-1);
-  if(k)add('ind-failed',k.side,k.level,k.stop-k.side*.2*a,z.c,z.t+H4,['4H 직전 20봉 극단 돌파 실패','확정 종가 기존 범위 복귀']);
+  if(k)add('ind-failed',k.side,k.level,k.stop-k.side*.2*a,z.c,z.t+H4,['4H 직전 20봉 고점·저점 돌파 실패','확정 종가 기존 범위 재진입']);
  }
  // Use existing proven-by-unit-test observation rules, not their profitability claims.
  const d=evaluateDonchian(c1,c4,now);
- if(d?.stage==='BREAKOUT')add('ind-donchian',d.dir==='LONG'?1:-1,d.dir==='LONG'?d.upper:d.lower,d.stop,d.entry,d.asOf,['4H 돈치안 20봉 확정 돌파','EMA200 방향 일치']);
+ if(d?.stage==='BREAKOUT')add('ind-donchian',d.dir==='LONG'?1:-1,d.dir==='LONG'?d.upper:d.lower,d.stop,d.entry,d.asOf,['4H Donchian 20봉 확정 돌파','EMA200 방향 일치']);
  const acc=anchor?accumulationRetest(c1,anchor,now):null;
  if(acc?.stage==='RETEST')add('ind-accum',1,acc.upper,acc.stop,acc.entry,acc.asOf,['거래량 돌파 이후 1H 재지지','매집 여부는 확인 불가']);
  return out;
@@ -80,7 +80,7 @@ export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=4
   const dir=s>0?'LONG':'SHORT';
   out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,volRel:v,
    zone:{lo:Math.min(p.level,entry),hi:Math.max(p.level,entry),level:p.level},level:p.level,triggerT:x.t,triggerCloseT:closeT,validUntil:Math.min(closeT+validMin*60000,p.asOf+45*60000),
-   zoneKey:'IND:'+p.strategy+':'+dir+':'+Number(p.level).toPrecision(8),score:60,stageLabel:'독립 전략 실험',blockers:[],tags:[],
+   zoneKey:'IND:'+p.strategy+':'+dir+':'+Number(p.level).toPrecision(8),score:60,stageLabel:'개별 전략 실험',blockers:[],tags:[],
    evidence:[...p.evidence,'15m 확정 · 비용 후 '+t1.net.toFixed(2)+'R · '+t1.source]});
  }
  return out;

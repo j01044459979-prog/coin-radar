@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {independentSetups,independentCandidates,chooseIndependent,independentPaper} from '../signal/independent-entry.mjs';
+import {independentSetups,independentCandidates,chooseIndependent,independentPaper,independentSummary,INDEPENDENT_LABELS} from '../signal/independent-entry.mjs';
 const H=3600000,M=900000,N=200*H;
 const make=(n,tf,price=100)=>Array.from({length:n},(_,i)=>({t:N-(n-i)*tf,o:price,h:price+1,l:price-1,c:price,q:100}));
 test('independent box breakout does not require 4H trend or 1H pullback',()=>{
@@ -37,4 +37,12 @@ test('on routes an independent candidate through Telegram and feed, preview reco
   assert.equal(sd.sent.length,mode==='on'?1:0);
   if(mode==='on'){assert.match(sd.sent[0].text,/박스권 돌파/);assert.equal(state.signal.coins.ETHUSDT.status,'active');assert.equal(state.signal.feed.length,1);}
  }
+});
+
+test('all six independent strategies have separate closed and open paper results',()=>{
+ const keys=['ind-box','ind-squeeze','ind-level','ind-failed','ind-donchian','ind-accum'];
+ assert.deepEqual(Object.keys(INDEPENDENT_LABELS).sort(),[...keys].sort());
+ const closed=keys.map((strategy,i)=>({strategy,res:{wick:{kind:i%2?'stop':'target',net:i%2?-i:i+1}}}));
+ const summary=independentSummary({open:[{strategy:'ind-level'}],closed});
+ keys.forEach((key,i)=>assert.deepEqual(summary[key],{open:key==='ind-level'?1:0,n:1,meanNetR:i%2?-i:i+1,stop:i%2,target:1-i%2}));
 });
