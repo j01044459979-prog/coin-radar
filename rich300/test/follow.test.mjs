@@ -310,7 +310,8 @@ test('mobile review: three lines, closed candles, volume context and stop priori
  assert.ok(img.caption.length<150);
  assert.equal(img.chart.avg,null);
  assert.equal(draw({...m,price:1.12}).chart.action,'정리 검토');
- assert.equal(draw({...m,bars4h:m.bars4h.slice(0,-1)}).chart.ratios[2],null);
+ assert.equal(draw({...m,bars4h:m.bars4h.slice(0,-1)}),null);
+ assert.equal(draw({...m,bars4h:m.bars4h.map(b=>({...b,v:0}))}).chart.ratios[2],null);
  const flat=draw({...m,bars15m:m.bars15m.map(b=>({...b,v:0}))});
  assert.equal(flat.chart.cmf,null);
  assert.equal(flat.chart.flow,'거래량 미확인');
