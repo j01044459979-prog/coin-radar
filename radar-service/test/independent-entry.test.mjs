@@ -19,3 +19,22 @@ test('independent box breakout does not require 4H trend or 1H pullback',()=>{
  assert.equal(book.open.length,1);assert.equal(book.open[0].strategy,long.strategy);
  assert.equal(independentPaper(book,[{symbol:'ETHUSDT',ev:long}],{},N).open.length,1);
 });
+
+import {signalStep} from '../signal/step.mjs';
+import {sender,store,oppState} from './signal-fixture.mjs';
+test('on routes an independent candidate through Telegram and feed, preview records without sending',async()=>{
+ const h=make(60,H);h[h.length-1]={...h.at(-1),o:100.5,h:102,l:100.3,c:101.7,q:180};
+ const m=make(60,M,101.7).map(b=>({...b,t:b.t+M}));
+ const now=N+M+60000;
+ for(const mode of ['on','preview']){
+  const state=oppState(['ETHUSDT'],'LONG',1,N-H),sd=sender(),sv=store();
+  const out=await signalStep({now,state,env:{RADAR_SIGNAL:'on',RADAR_INDEPENDENT_ENTRY:mode,RADAR_RICH300_FEED:'on',RADAR_SIGNAL_PAPER:'on'},send:sd.send,save:sv.save,
+   collectHour:async()=>({coins:{'ETH-USDT-SWAP':{symbol:'ETHUSDT',status:'fresh',c1h:h,c4h:[]}},calls:2}),
+   collectM15:async()=>({coins:{'ETH-USDT-SWAP':{status:'fresh',c15:m}},calls:1}),
+   analyze:()=>({status:'ok',stage:0,dir:null,metrics:{atr1:2},checks:[]}),renderChart:null});
+  assert.ok(out.independent.candidates>=1);
+  assert.ok(state.signal.paper.independent.open.length>=1);
+  assert.equal(sd.sent.length,mode==='on'?1:0);
+  if(mode==='on'){assert.match(sd.sent[0].text,/박스권 돌파/);assert.equal(state.signal.coins.ETHUSDT.status,'active');assert.equal(state.signal.feed.length,1);}
+ }
+});

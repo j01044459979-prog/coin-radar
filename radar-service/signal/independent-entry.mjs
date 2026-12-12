@@ -100,7 +100,7 @@ export function independentPaper(previous,rows,bars,now){
  for(const {symbol,ev} of rows){
   const key=symbol+':'+ev.strategy+':'+ev.dir;
   if(now-(book.seen[key]??-Infinity)<2*H1||book.open.some(p=>p.symbol===symbol&&p.strategy===ev.strategy))continue;
-  if(book.open.filter(p=>p.strategy===ev.strategy).length>=20){book.skipped++;continue;}
+  if(book.open.length>=16||book.open.filter(p=>p.strategy===ev.strategy).length>=4){book.skipped++;continue;}
   const p=openTrade(symbol,ev,now);p.strategy=ev.strategy;p.id=key+':'+ev.triggerT;p.startT=Math.ceil(now/M15)*M15;
   book.open.push(p);book.seen[key]=now;
  }
