@@ -7,7 +7,7 @@ import { M15, SIG } from './evaluate.mjs';
 const PULLBACK_VOL_MULT = 1.0;
 const finite = x => Number.isFinite(x) && x > 0;
 
-export function evaluatePullback({ a, c1h, c15, now }, { minRR = 1.5, validMin = 45 } = {}) {
+export function evaluatePullback({ a, c1h, c15, now }, { minRR = 1.2, validMin = 45 } = {}) {
   if (a?.status !== 'ok' || a.stage < 2 || !['LONG', 'SHORT'].includes(a.dir) ||
       !a.zone || !finite(a.metrics?.atr1) || !finite(a.invalidation) ||
       !Array.isArray(c1h) || c1h.length < 60 || !Array.isArray(c15) || c15.length < SIG.minBars15) return null;

@@ -52,6 +52,8 @@ const opportunity = options => runAfterCycle({ state, save, env: process.env, ..
 const signal = options => runSignalAfterCycle({ state, save, env: { ...process.env, RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: process.env.RADAR_SHORT_TF_PAPER_ONLY || 'off', RADAR_TF_COMPARISON: 'on' }, ...options }).catch(() => null);
 
 if (args.has('--gate')) {
+  const { signalSettings } = await import('./signal/config.mjs');
+  console.log('Radar effective minimum RR:', signalSettings().minRR);
   // 실행 여부 판단만 한다(수집·전송 없음). 결과는 GITHUB_OUTPUT의 run=true|false, alert=true|false.
   const now = Date.now();
   const before = JSON.stringify([state.quiet, state.degraded]);

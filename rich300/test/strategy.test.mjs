@@ -11,11 +11,11 @@ const live = (o = {}) => { const r = sgyBuild(fe(o), { now: CLOSE + 5 * 60000 })
 const run = (s, bars, now = START + 60 * M) => sgyRunBars(s, bars, now);
 const types = r => r.events.map(e => e.type);
 
-test('생성: 위험 1%(점수 80 이상 1.5%) · 분할 50/30/20 · TP1 +1.5R · TP2 +2R · 격리 3배 이하 · 최대 손실이 예산 이내', () => {
+test('생성: 위험 1%(점수 80 이상 1.5%) · 분할 50/30/20 · TP1 +1R · TP2 +1.5R · 격리 3배 이하 · 최대 손실이 예산 이내', () => {
   const a = live(), b = live({ score: 85, sid: 'SG-ETH-L-zzz999' }), p = a.x.plan, q = b.x.plan;
   assert.equal(sgyRiskPct(70), 0.01); assert.equal(sgyRiskPct(80), 0.015); assert.equal(a.x.riskLabel, 'base'); assert.equal(b.x.riskLabel, 'strong');
   assert.ok(p.riskBudget > 2.99 && p.riskBudget < 3.01 && q.riskBudget > 4.49 && q.riskBudget < 4.51); assert.ok(p.worstLoss <= p.riskBudget && q.worstLoss <= q.riskBudget); assert.ok(q.totalQty > p.totalQty);
-  assert.deepEqual(p.stages.map(s => Math.round(s.weight * 10) / 10), [0.5, 0.3, 0.2]); assert.deepEqual(p.tps.map(t => [t.r, t.price]), [[1.5, 2045], [2, 2060]]); assert.ok(p.lev <= 3 && p.marginUsage <= 0.3 + 1e-9); assert.equal(a.state, 'WAIT_ENTRY');
+  assert.deepEqual(p.stages.map(s => Math.round(s.weight * 10) / 10), [0.5, 0.3, 0.2]); assert.deepEqual(p.tps.map(t => [t.r, t.price]), [[1, 2030], [1.5, 2045]]); assert.ok(p.lev <= 3 && p.marginUsage <= 0.3 + 1e-9); assert.equal(a.state, 'WAIT_ENTRY');
 });
 test('위험 한도 초과 전략은 추천하지 않고 CANCELLED 로 기록: 일일 손실 −3% · 증거금 한도 · 동시 추적 수 · 계획 불가 · 도착 지연', () => {
   const ctx = (o = {}) => ({ now: CLOSE + 60000, ...o });
@@ -26,7 +26,7 @@ test('위험 한도 초과 전략은 추천하지 않고 CANCELLED 로 기록: �
   const late = sgyBuild(fe(), { now: VALID + 1 }); assert.deepEqual([late.reason, late.notify], ['expired-on-arrival', true]); assert.equal(sgyBuild(fe(), { now: CLOSE + 4 * 3600000 }).notify, false);       // 늦게 도착: 안내 1건 · 아주 오래된 추천은 조용히 기록만
 });
 test('정상 승리 시나리오: 진입 → TP1(본전 이동 다음 봉부터) → TP2 → 트레일링 → 추적 손절로 종료, 전략 기준 가상 성적 양수', () => {
-  let s = live(); const bars = [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2048, 2003, 2046), bar(2, 2046, 2065, 2044, 2062), bar(3, 2062, 2090, 2060, 2088), bar(4, 2088, 2089, 2050, 2052)];
+  let s = live(); const bars = [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2038, 2003, 2036), bar(2, 2046, 2065, 2044, 2062), bar(3, 2062, 2090, 2060, 2088), bar(4, 2088, 2089, 2050, 2052)];
   const r1 = run(s, bars.slice(0, 1)); assert.deepEqual(types(r1), ['ENTRY']); assert.equal(r1.s.state, 'ENTRY_TRIGGERED'); assert.equal(r1.s.x.fills[0].price, 2000);
   const r2 = run(r1.s, bars.slice(0, 2)); assert.deepEqual(types(r2), ['TP1', 'BE']); assert.equal(r2.s.state, 'TP1'); assert.equal(r2.s.x.stopKind, 'breakeven');
   const r3 = run(r2.s, bars.slice(0, 3)); assert.deepEqual(types(r3), ['ADD_CANCEL', 'ADD_CANCEL', 'TP2', 'TRAIL']);       // TP1 이후 미체결 2·3차는 취소 안내 assert.equal(r3.s.state, 'TP2'); assert.ok(r3.s.x.stopPrice > 2000);
@@ -35,7 +35,7 @@ test('정상 승리 시나리오: 진입 → TP1(본전 이동 다음 봉부터)
   const res = r5.s.x.result; assert.ok(res.usdt > 0 && res.r > 0 && res.pct > 0); assert.ok(res.fee > 0); assert.equal(r5.s.x.legs.length, 2);
 });
 test('멱등: 같은 봉을 다시 처리해도 체결·이벤트·상태가 늘지 않는다(장애 복구 후 재실행 안전)', () => {
-  const bars = [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2048, 2003, 2046)]; const a = run(live(), bars), b = run(a.s, bars); assert.deepEqual(b.events, []); assert.deepEqual(b.s.x, a.s.x); assert.equal(b.s.state, a.s.state);
+  const bars = [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2038, 2003, 2036)]; const a = run(live(), bars), b = run(a.s, bars); assert.deepEqual(b.events, []); assert.deepEqual(b.s.x, a.s.x); assert.equal(b.s.state, a.s.state);
   const c = run(a.s, [bar(0, 1, 1, 1, 1), ...bars]); assert.deepEqual(c.s.x.fills, a.s.x.fills);
 });
 test('보수적 판정 ① 진입 봉에서 손절선까지 내려가면 1·2·3차가 모두 체결된 뒤 손절(최악 손실 ≤ 위험 예산)', () => {
@@ -45,27 +45,27 @@ test('보수적 판정 ① 진입 봉에서 손절선까지 내려가면 1·2·3
 test('보수적 판정 ② 같은 봉에서 손절·익절이 모두 닿으면 손절 · ③ 진입 체결 봉에서는 익절 인정 안 함', () => {
   let r = run(live(), [bar(0, 2010, 2012, 1999, 2005)]); const both = run(r.s, [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2050, 1969, 2000)]); assert.deepEqual(types(both), ['ADD', 'ADD', 'STOP']);       // 같은 봉에서 손절선까지 내려가며 2·3차도 체결된 뒤 손절(최악 가정) assert.equal(both.s.x.legs.length, 0);
   const entryBar = run(live(), [bar(0, 2010, 2050, 1999, 2040)]); assert.deepEqual(types(entryBar), ['ENTRY']); assert.equal(entryBar.s.x.legs.length, 0); assert.equal(entryBar.s.state, 'ENTRY_TRIGGERED');                       // 진입 봉의 고점이 TP1 을 넘어도 익절 없음
-  const next = run(entryBar.s, [bar(0, 2010, 2050, 1999, 2040), bar(1, 2040, 2046, 2038, 2045)]); assert.deepEqual(types(next), ['TP1', 'BE']);
+  const next = run(entryBar.s, [bar(0, 2010, 2050, 1999, 2040), bar(1, 2040, 2044, 2038, 2043)]); assert.deepEqual(types(next), ['TP1', 'BE']);
 });
 test('보수적 판정 ④ 본전 손절은 TP1 다음 봉부터 적용: TP1 봉의 저가가 본전 아래여도 그 봉에서는 손절 아님 → 다음 봉에 본전 손절(이익 잠금)', () => {
-  let r = run(live(), [bar(0, 2010, 2012, 1999, 2005)]); const tp = run(r.s, [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2048, 1995, 2040)]);      // TP1 봉 저가 1995 < 평균 진입(≈2000)이지만 초기 손절 1970 위
-  assert.equal(tp.s.state, 'TP1'); const stop = run(tp.s, [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2048, 1995, 2040), bar(2, 2040, 2042, 1998, 2000)]); assert.equal(stop.s.state, 'STOP'); assert.equal(stop.s.x.stopExit.kind, 'breakeven');
+  let r = run(live(), [bar(0, 2010, 2012, 1999, 2005)]); const tp = run(r.s, [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2038, 1995, 2036)]);      // TP1 봉 저가 1995 < 평균 진입(≈2000)이지만 초기 손절 1970 위
+  assert.equal(tp.s.state, 'TP1'); const stop = run(tp.s, [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2038, 1995, 2036), bar(2, 2040, 2042, 1998, 2000)]); assert.equal(stop.s.state, 'STOP'); assert.equal(stop.s.x.stopExit.kind, 'breakeven');
   assert.ok(stop.s.x.result.usdt > 0);                                                                                                               // TP1 이익 > 본전 손절 비용
 });
 test('진입 전: 지정가에 닿기 전에 TP1 가격이 먼저 닿으면 무효(추격 금지) · 유효시간이 지나면 만료 · 추천 시각 이전 봉은 쓰지 않는다', () => {
   const run1 = run(live(), [bar(0, 2020, 2050, 2010, 2048)]); assert.equal(run1.s.state, 'INVALIDATED'); assert.equal(run1.s.x.reason, 'tp1-before-entry'); assert.equal(run1.s.x.result, null); assert.deepEqual(types(run1), ['INVALIDATED']);
-  const exp = run(live(), [bar(0, 2020, 2030, 2010, 2025), bar(1, 2025, 2031, 2012, 2028), bar(2, 2028, 2032, 2015, 2030), bar(3, 2030, 2033, 2018, 2031)]); assert.equal(exp.s.state, 'EXPIRED'); assert.equal(exp.s.x.reason, 'entry-window-passed'); assert.equal(exp.s.endedAt, VALID);
+  const exp = run(live(), [bar(0, 2020, 2029, 2010, 2025), bar(1, 2025, 2029, 2012, 2028), bar(2, 2028, 2029, 2015, 2029), bar(3, 2029, 2029, 2018, 2029)]); assert.equal(exp.s.state, 'EXPIRED'); assert.equal(exp.s.x.reason, 'entry-window-passed'); assert.equal(exp.s.endedAt, VALID);
   const early = run(live(), [{ t: CLOSE, o: 2000, h: 2001, l: 1990, c: 1995, v: 1, dur: M }]); assert.equal(early.s.state, 'WAIT_ENTRY'); assert.equal(early.s.x.fills.length, 0);              // 추천 이전 봉으로 체결을 만들지 않음
   const notClosed = run(live(), [bar(0, 2010, 2012, 1999, 2005)], START + 1000); assert.equal(notClosed.s.x.fills.length, 0);                                                                 // 마감 전 봉은 사용하지 않음
 });
 test('추가 진입(2·3차): 사전 가격 + 구조 유지일 때만 · TP 이후·구조 이탈·시간 초과는 취소 알림 후 다시 체결하지 않음', () => {
   const ok = run(live(), [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2008, 1990, 1995)]); assert.deepEqual(types(ok), ['ENTRY', 'ADD']); assert.equal(ok.s.x.fills.length, 2);               // 2차 = 2000 − 0.3×30 = 1991
   const struct = live(); const sp = struct.x.plan.add.structurePrice; const broke = run(struct, [bar(0, 2010, 2012, 1999, sp - 1), bar(1, sp - 1, sp, 1990, sp - 2)]); assert.ok(types(broke).includes('ADD_CANCEL')); assert.equal(broke.s.x.fills.length, 1);
-  const after = run(live(), [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2048, 2003, 2046), bar(2, 2046, 2047, 1985, 2000)]); assert.ok(after.events.some(e => e.type === 'ADD_CANCEL' && e.reason === 'after-tp'));
-  const again = run(after.s, [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2048, 2003, 2046), bar(2, 2046, 2047, 1985, 2000), bar(3, 2000, 2001, 1980, 1990)]); assert.equal(again.s.x.fills.length, 1);
+  const after = run(live(), [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2038, 2003, 2036), bar(2, 2046, 2047, 1985, 2000)]); assert.ok(after.events.some(e => e.type === 'ADD_CANCEL' && e.reason === 'after-tp'));
+  const again = run(after.s, [bar(0, 2010, 2012, 1999, 2005), bar(1, 2005, 2038, 2003, 2036), bar(2, 2046, 2047, 1985, 2000), bar(3, 2000, 2001, 1980, 1990)]); assert.equal(again.s.x.fills.length, 1);
 });
 test('SHORT 대칭: 손절은 위, 익절은 아래', () => {
-  const s = live({ dir: 'SHORT', sid: 'SG-ETH-S-abc123', entry: 2000, stop: 2030 }); const bars = [bar(0, 1990, 2001, 1988, 1995), bar(1, 1995, 1996, 1950, 1954), bar(2, 1954, 1955, 1938, 1940)];
+  const s = live({ dir: 'SHORT', sid: 'SG-ETH-S-abc123', entry: 2000, stop: 2030 }); const bars = [bar(0, 1990, 2001, 1988, 1995), bar(1, 1995, 1996, 1965, 1968), bar(2, 1954, 1955, 1938, 1940)];
   const r = run(s, bars); assert.deepEqual(types(r).slice(0, 3), ['ENTRY', 'TP1', 'BE']); assert.ok(types(r).includes('TP2')); const stop = run(r.s, [...bars, bar(3, 1940, 1990, 1939, 1985)]); assert.equal(stop.s.state, 'STOP'); assert.ok(stop.s.x.result.usdt > 0);
   const loss = run(live({ dir: 'SHORT', sid: 'SG-ETH-S-abc124', entry: 2000, stop: 2030 }), [bar(0, 1990, 2001, 1988, 1995), bar(1, 1995, 2031, 1994, 2020)]); assert.equal(loss.s.state, 'STOP'); assert.ok(loss.s.x.result.usdt < 0);
 });

@@ -28,7 +28,7 @@ const f2 = x => Number(x).toFixed(2);
 const pctOf = (v, base) => (v - base) / base * 100;
 
 // ignore: 백테스트 대조군 전용(예: ['trigger','volume']으로 '맥락만' 판정). 운영 경로는 쓰지 않는다. 막힘 이유마다 tags에 분류가 들어간다.
-export function evaluateSignal({ a, c15, now }, { minRR = 1.5, validMin = 45, P = SIG, ignore = [] } = {}) {
+export function evaluateSignal({ a, c15, now }, { minRR = 1.2, validMin = 45, P = SIG, ignore = [] } = {}) {
   const wait = why => ({ status: 'WAIT', why, blockers: [why] });
   if (!a || a.status !== 'ok') return wait(`4H·1H 분석 불가(${a?.reason ?? '데이터 없음'})`);
   if (a.stage < 2 || !a.dir || !a.zone || !a.plan) return wait(a.stage === 1 ? '1H 눌림 구조 미충족(구간 접근 단계)' : '4H 추세·1H 눌림 조건 미충족');

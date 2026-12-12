@@ -185,7 +185,7 @@ test('설정: 기본 off·잘못된 값은 안전한 기본값, 범위 검사', 
   assert.equal(signalMode({}), 'off'); assert.equal(signalMode({ RADAR_SIGNAL: 'ON' }), 'on'); assert.equal(signalMode({ RADAR_SIGNAL: 'true' }), 'off'); assert.equal(signalMode({ RADAR_SIGNAL: 'preview' }), 'preview');
   assert.deepEqual(signalSettings({}), { mode: 'off', ...SIGNAL_DEFAULTS, paper: false }); assert.equal(signalSettings({ RADAR_SIGNAL_PAPER: 'ON' }).paper, true); assert.equal(signalSettings({ RADAR_SIGNAL_PAPER: 'true' }).paper, false);
   const s = signalSettings({ RADAR_SIGNAL: 'on', RADAR_SIGNAL_VALID_MIN: '30', RADAR_SIGNAL_MIN_RR: '2.5', RADAR_SIGNAL_MAX_PER_DAY: '5' }); assert.deepEqual([s.validMin, s.minRR, s.maxPerDay], [30, 2.5, 5]);
-  const bad = signalSettings({ RADAR_SIGNAL_VALID_MIN: '5', RADAR_SIGNAL_MIN_RR: '0.5', RADAR_SIGNAL_MAX_PER_DAY: '999' }); assert.deepEqual([bad.validMin, bad.minRR, bad.maxPerDay], [45, 1.5, 20]);
+  const bad = signalSettings({ RADAR_SIGNAL_VALID_MIN: '5', RADAR_SIGNAL_MIN_RR: '0.5', RADAR_SIGNAL_MAX_PER_DAY: '999' }); assert.deepEqual([bad.validMin, bad.minRR, bad.maxPerDay], [45, 1.2, 20]);
   assert.equal(signalSettings({ RADAR_SIGNAL_VALID_MIN: '45abc' }).validMin, 45);
   assert.equal(signalSettings({ RADAR_SIGNAL_MAX_PER_DAY: 'unlimited' }).maxPerDay, Infinity);
 });
@@ -396,7 +396,7 @@ test('연결부: 꺼져 있으면 null·호출 없음, 시간 예산이 부족�
 test('운영 파일: 기존 스케줄·읽기 권한·동시성 보존, 15분 후보 활성 및 일일 상한 해제, 모의 비교 유지', () => {
   const yml = readFileSync(new URL('../../.github/workflows/radar.yml', import.meta.url), 'utf8');
   assert.match(yml, /cron: '\*\/5 \* \* \* \*'/); assert.match(yml, /group: radar/); assert.match(yml, /timeout-minutes: 8/); assert.match(yml, /permissions:\n  contents: read\n  actions: read/);
-  assert.match(yml, /RADAR_SIGNAL: 'on'/); assert.match(yml, /RADAR_SIGNAL_VALID_MIN: \$\{\{ vars\.RADAR_SIGNAL_VALID_MIN \|\| '45' \}\}/); assert.match(yml, /RADAR_SIGNAL_MIN_RR: \$\{\{ vars\.RADAR_SIGNAL_MIN_RR \|\| '1\.5' \}\}/); assert.match(yml, /RADAR_SIGNAL_MAX_PER_DAY: 'unlimited'/); assert.match(yml, /RADAR_SIGNAL_PAPER: \$\{\{ vars\.RADAR_SIGNAL_PAPER \|\| 'off' \}\}/);
+  assert.match(yml, /RADAR_SIGNAL: 'on'/); assert.match(yml, /RADAR_SIGNAL_VALID_MIN: \$\{\{ vars\.RADAR_SIGNAL_VALID_MIN \|\| '45' \}\}/); assert.match(yml, /RADAR_SIGNAL_MIN_RR: \$\{\{ vars\.RADAR_SIGNAL_MIN_RR \|\| '1\.2' \}\}/); assert.match(yml, /RADAR_SIGNAL_MAX_PER_DAY: 'unlimited'/); assert.match(yml, /RADAR_SIGNAL_PAPER: \$\{\{ vars\.RADAR_SIGNAL_PAPER \|\| 'off' \}\}/);
   assert.match(yml, /RADAR_EMA_LIVE: 'off'/);
   assert.match(yml, /RADAR_OPPORTUNITY: \$\{\{ vars\.RADAR_OPPORTUNITY \|\| 'off' \}\}/);
   assert.ok(!/RADAR_OPPORTUNITY_(TOP|MIN_STAGE|MAX_PER_HOUR|MAX_PER_DAY|FIRST_RUN): .*vars\.RADAR_SIGNAL/.test(yml));

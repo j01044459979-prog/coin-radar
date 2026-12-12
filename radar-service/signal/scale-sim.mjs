@@ -3,7 +3,7 @@
 // TP 체결 전이며 신호 후 허용 시간 안일 때만 유효하고, 봉의 저가가 닿으면 min(가격, 시가)에 불리한 슬리피지를 더해 체결한다. 같은 봉에서 추가 체결과 손절이 모두 가능하면 추가 체결 후 손절(최악),
 // 손절과 익절이 모두 가능하면 손절 먼저. 손절선·본전·추적 손절의 갭은 시가에서 청산(손절 슬리피지 상정보다 나쁠 수 있으며, 그 초과는 budgetExceeded 로 센다).
 // 비용: 수수료 편도 feeBps(진입·청산 모두), 슬리피지는 시장성 체결(진입·손절·시간 종료)에만 적용. TP는 지정가라 슬리피지 없음. 펀딩 제외.
-import { SPLAN, splanBuild, splanTpLegs } from './scale.mjs';
+import { SPLAN, splanBuild, splanTpLegs, splanBreakEven } from './scale.mjs';
 
 export const SSIM = Object.freeze({ equity: 300, maxBars: 192, window: SPLAN.addWindowBars });
 
@@ -38,7 +38,7 @@ export function scaleSimulate(bars, i, ev, opts = {}) {
     if (s > 0 ? b.l <= stopPrice : b.h >= stopPrice) { sell(execPx(-s, stopPrice, slipS), open); kind = stopKind(); exitBar = j; break; }
     // 4) 익절(지정가): 진입이 끝난 수량 기준 배분
     const L = splanTpLegs(plan, entered).legs, reach = k => (s > 0 ? b.h >= L[k].price : b.l <= L[k].price);
-    if (!tp1 && reach(0)) { sell(L[0].price, Math.min(open, L[0].qty)); tp1 = true; if (p.beAfterTp1) stopPrice = s > 0 ? Math.max(stopPrice, cost / entered) : Math.min(stopPrice, cost / entered); }
+    if (!tp1 && reach(0)) { sell(L[0].price, Math.min(open, L[0].qty)); tp1 = true; if (p.beAfterTp1) stopPrice = s > 0 ? Math.max(stopPrice, splanBreakEven(plan,cost/entered)) : Math.min(stopPrice, splanBreakEven(plan,cost/entered)); }
     if (tp1 && !tp2 && reach(1) && open > 1e-12) { sell(L[1].price, Math.min(open, L[1].qty)); tp2 = true; ext = L[1].price; }
     if (tp2) { ext = s > 0 ? Math.max(ext, b.h) : Math.min(ext, b.l); const trail = ext - s * p.trailR * R; stopPrice = s > 0 ? Math.max(stopPrice, trail) : Math.min(stopPrice, trail); }   // 다음 봉부터 적용
     prevClose = b.c;
@@ -76,7 +76,7 @@ export const SCALE_VARIANTS = Object.freeze([
 // 익절 비율 비교(모두 단일 진입, 같은 0.5% 위험 한도): 기본 50/30/20 대 30/30/40(잔여 40% 추적 손절). 트레일링은 TP2 체결 뒤 최고가−1R(본전 아래로는 내리지 않음).
 const ONE = { weights: [1], maxStages: 1, addR: [] };
 export const TP_VARIANTS = Object.freeze([
-  { id: 'tp-50-30-20', label: '익절 50/30/20 (1.5R·2R, 잔여 20% 추적)', params: { ...ONE } },
+  { id: 'tp-50-30-20', label: '익절 50/30/20 (1R·1.5R, 잔여 20% 추적)', params: { ...ONE } },
   { id: 'tp-30-30-40', label: '익절 30/30/40 (1.5R·2.5R, 잔여 40% 추적)', params: { ...ONE, tp: [{ r: 1.5, w: 0.3 }, { r: 2.5, w: 0.3 }] } },
   { id: 'tp-30-30-40-2r', label: '익절 30/30/40 (1.5R·2R, 잔여 40% 추적)', params: { ...ONE, tp: [{ r: 1.5, w: 0.3 }, { r: 2, w: 0.3 }] } },
   { id: 'tp-30-30-40-nobe', label: '익절 30/30/40 · TP1 후 본전 이동 없음', params: { ...ONE, tp: [{ r: 1.5, w: 0.3 }, { r: 2.5, w: 0.3 }], beAfterTp1: false } },

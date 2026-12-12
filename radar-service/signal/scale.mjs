@@ -6,7 +6,7 @@
 // 규칙(기본값 SPLAN):
 //  · 진입 3분할 50/30/20. 2·3차 가격은 1차 진입가에서 손절 쪽으로 0.3R·0.6R 떨어진 *사전 지정 가격*의 지정가. 확인 조건을 모두 만족할 때만 허용(splanAddRules).
 //    손절선(1R) 안에서만, TP 체결 전에만, 단계 순서대로만, 계획 수량 안에서만. 손실을 만회하려는 무계획 추가(물타기)는 금지 — 어긋나면 splanCheckAdd 가 거부한다.
-//  · 익절 TP1 1.5R 50% · TP2 2R 30% · 잔여 20% 는 추적 손절(TP2 이후 최고가−1R, 단 본전 아래로 내리지 않음). TP1 체결 후 손절은 평균 진입가(본전)로 올린다.
+//  · 익절 TP1 1R 50% · TP2 1.5R 30% · 잔여 20% 는 추적 손절(TP2 이후 최고가−1R, 단 본전 아래로 내리지 않음). TP1 체결 후 손절은 왕복 수수료·예상 손절 슬리피지 반영 본전으로 이동한다.
 //  · 수량: 계좌 평가액의 0.5%(riskPct) 를 거래당 계획 손실 한도로 삼아, 3단계가 모두 체결된 뒤 손절되는 *최악의 경우*(수수료·슬리피지 포함)가 한도를 넘지 않도록 계산한다.
 //    수량은 거래소 최소 단위로 *내림*한다(반올림해서 한도를 넘는 일이 없다). 내림 후 최악 손실을 다시 계산해 확인한다.
 //  · 격리 3배 기본, 청산가가 손절선보다 충분히 멀지 않으면 2배, 그래도 안 되면 거래 제외. 총 증거금은 평가액의 maxMarginUsage 를 넘지 않는다(초과하면 수량을 줄이고, 계획의 minSizeRatio 미만이면 제외).
@@ -15,7 +15,7 @@
 
 export const SPLAN_NOTE = '계획은 참고용 계산이며 주문이 아닙니다';
 export const SPLAN = Object.freeze({
-  weights: Object.freeze([0.5, 0.3, 0.2]), addR: Object.freeze([0.3, 0.6]), tp: Object.freeze([Object.freeze({ r: 1.5, w: 0.5 }), Object.freeze({ r: 2, w: 0.3 })]), trailR: 1, beAfterTp1: true,
+  weights: Object.freeze([0.5, 0.3, 0.2]), addR: Object.freeze([0.3, 0.6]), tp: Object.freeze([Object.freeze({ r: 1, w: 0.5 }), Object.freeze({ r: 1.5, w: 0.3 })]), trailR: 1, beAfterTp1: true, costAwareBe: true,
   riskPct: 0.005, feeBps: 5, entrySlipBps: 5, stopSlipBps: 10, levs: Object.freeze([3, 2]), mmr: 0.005, liqBuffer: 0.6,
   maxMarginUsage: 0.3, minSizeRatio: 0.4, maxCostShareOfR: 0.35, structureR: 0.25, addWindowBars: 16, addPriceTolR: 0.15,
 });
@@ -50,6 +50,13 @@ export function splanStagePrices(dir, entry, stop, p, n, dp) {
 }
 export const splanExec = (dir, price, bps) => price * (1 + splanSign(dir) * bps / 10000);                 // 진입 체결가(불리한 방향 슬리피지)
 export const splanStopExec = (dir, stop, bps) => stop * (1 - splanSign(dir) * bps / 10000);               // 손절 체결가(불리한 방향 슬리피지)
+export function splanBreakEven(plan, avg) {
+  // Existing persisted plans without the opt-in retain the original price-based BE.
+  if (plan.params.costAwareBe !== true) return avg;
+  const sign=splanSign(plan.dir), f=plan.params.feeBps/10000, slip=plan.params.stopSlipBps/10000;
+  // Avg is executed entry price; funding is unknown.
+  return avg*(1+sign*f)/((1-sign*f)*(1-sign*slip));
+}
 
 // 수량 배열(qtys[i])로 3단계가 모두 체결된 뒤 손절되는 최악의 손실(수수료·슬리피지 포함, 계좌 통화 단위). prices 는 계획 체결가.
 export function splanWorstLoss(dir, prices, qtys, stop, p) {
@@ -111,7 +118,7 @@ export function splanTry(p, c) {
   const totalMargin = stages.reduce((a, s) => a + s.margin, 0), avgE = stages.reduce((a, s) => a + s.execPrice * s.qty, 0) / total, liqDist = avgE * (1 / lev - p.mmr - f);
   const tps = p.tp.map((t, i) => ({ n: i + 1, r: t.r, w: t.w, price: splanRound(E1 + sg * t.r * R, dp) }));
   return { ok: true, plan: {
-    status: 'ok', note: SPLAN_NOTE, symbol, dir, entry: E1, stop: S, R, riskPct: R / E1, equity, lev, spec, params: { riskPct: p.riskPct, feeBps: p.feeBps, entrySlipBps: p.entrySlipBps, stopSlipBps: p.stopSlipBps, maxMarginUsage: p.maxMarginUsage, addR: p.addR.slice(0, n - 1), trailR: p.trailR, beAfterTp1: p.beAfterTp1 },
+    status: 'ok', note: SPLAN_NOTE, symbol, dir, entry: E1, stop: S, R, riskPct: R / E1, equity, lev, spec, params: { riskPct: p.riskPct, feeBps: p.feeBps, entrySlipBps: p.entrySlipBps, stopSlipBps: p.stopSlipBps, maxMarginUsage: p.maxMarginUsage, addR: p.addR.slice(0, n - 1), trailR: p.trailR, beAfterTp1: p.beAfterTp1, costAwareBe: p.costAwareBe === true },
     stagesCount: n, stages, tps, runnerWeight: splanRound(1 - p.tp.reduce((a, t) => a + t.w, 0), 4), totalQty: total, riskBudget: budget, worstLoss: worst.loss, worstLossPct: worst.loss / equity, worstFee: worst.fee, worstSlip: worst.slip,
     totalMargin, marginUsage: totalMargin / equity, minAvailable: equity - totalMargin, equityAfterWorst: equity - worst.loss, liqPrice: dir === 'LONG' ? avgE - liqDist : avgE + liqDist, liqRatio: liqWorst,
     add: { window: p.addWindowBars, structurePrice: splanRound(S + sg * p.structureR * R, dp), tolR: p.addPriceTolR },
@@ -142,10 +149,10 @@ export function splanStatus(plan, fillsIn, ctx) {
   const eps = step / 2, legsTotal = splanTpLegs(plan, entered), cum1 = legsTotal.legs[0].qty, cum2 = cum1 + legsTotal.legs[1].qty;
   const tp2Done = reduced > eps && cum2 > 0 && reduced >= cum2 - eps, tp1Done = reduced > eps && (cum1 > 0 ? reduced >= cum1 - eps : tp2Done);          // 최소 단위 미만 구간은 다음 구간에 합쳐져 있다
   let stopPrice = plan.stop, stopKind = 'initial';
-  if (tp1Done && plan.params.beAfterTp1 && avgEntry !== null) { stopPrice = avgEntry; stopKind = 'breakeven'; }
+  if (tp1Done && plan.params.beAfterTp1 && avgEntry !== null) { stopPrice = splanBreakEven(plan, avgEntry); stopKind = 'breakeven'; }
   if (tp2Done && Number.isFinite(c.lastHigh) && avgEntry !== null) {                                                // 추적 손절: TP2 이후 최고가−trailR×R, 본전 아래로는 내리지 않음
     const ext = plan.dir === 'LONG' ? c.lastHigh : c.lastLow, trail = ext - sg * plan.params.trailR * plan.R;
-    if (Number.isFinite(ext)) { stopPrice = sg > 0 ? Math.max(avgEntry, trail) : Math.min(avgEntry, trail); stopKind = 'trailing'; }
+    if (Number.isFinite(ext)) { stopPrice = sg > 0 ? Math.max(stopPrice, splanBreakEven(plan, avgEntry), trail) : Math.min(stopPrice, splanBreakEven(plan, avgEntry), trail); stopKind = 'trailing'; }
   }
   const stopHit = open <= 0 && entered > 0;
   const pending = stages.filter(s => s.filled < s.plannedQty - step / 2 && s.n > 1).map(s => {
@@ -217,7 +224,7 @@ export function splanLines(plan, opts) {
   for (const s of plan.stages) lines.push(`  ${s.n}차 ${Math.round(s.weight * 100)}% · ${splanFmtNum(s.price, dp)}${s.n > 1 ? ` (−${plan.params.addR[s.n - 2]}R)` : ''} · 수량 ${splanQty(s.qty, plan.spec)} · 증거금 ${splanFmtNum(s.margin, 2)} · 손절 시 −${splanFmtNum(s.lossIfStop, 2)}`);
   lines.push(`  추가 진입은 2·3차 가격에서만, 직전 15분봉 종가가 ${splanFmtNum(plan.add.structurePrice, dp)} ${plan.dir === 'LONG' ? '위' : '아래'}(구조 유지)·TP 체결 전·신호 후 ${plan.add.window * 15}분 안일 때만. 손실 만회용 추가 금지`);
   lines.push(`  손절 ${splanFmtNum(plan.stop, dp)} (1R=${splanFmtNum(plan.R, dp)}, 고정) · 최악 손실 −${splanFmtNum(plan.worstLoss, 2)} ${u} = 평가액의 ${splanFmtNum(plan.worstLossPct * 100, 2)}% (한도 ${splanFmtNum(plan.params.riskPct * 100, 2)}% · 수수료·슬리피지 포함)`);
-  lines.push(`  익절 ${plan.tps.map(t => `TP${t.n} ${splanFmtNum(t.price, dp)} (${t.r}R) ${Math.round(t.w * 100)}%`).join(' · ')} · 잔여 ${Math.round(plan.runnerWeight * 100)}% 추적 손절(TP1 후 손절=본전, TP2 후 최고가−${plan.params.trailR}R)`);
+  lines.push(`  익절 ${plan.tps.map(t => `TP${t.n} ${splanFmtNum(t.price, dp)} (${t.r}R) ${Math.round(t.w * 100)}%`).join(' · ')} · 잔여 ${Math.round(plan.runnerWeight * 100)}% 추적 손절(TP1 후 손절=본전${plan.params.costAwareBe ? '(비용 추정 포함)' : ''}, TP2 후 최고가−${plan.params.trailR}R)`);
   lines.push(`  총 증거금 ${splanFmtNum(plan.totalMargin, 2)} ${u} (평가액의 ${splanFmtNum(plan.marginUsage * 100, 1)}%, 한도 ${Math.round(plan.params.maxMarginUsage * 100)}%) · 유지할 가용 잔고 ≥ ${splanFmtNum(plan.minAvailable, 2)} ${u} · 청산가(근사) ${splanFmtNum(plan.liqPrice, dp)}`);
   lines.push(`  수량은 거래소 최소 단위(${plan.spec.step})로 내림 · 전량 체결 총 ${splanQty(plan.totalQty, plan.spec)} · ${plan.note}`);
   return lines;

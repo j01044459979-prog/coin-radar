@@ -31,7 +31,7 @@ export function scaleDecorate(part, symbol, ev, env = process.env) {
   if (!scaleEnabled(env) || part.kind !== 'candidate') return part;
   const plan = scalePlanFor(symbol, ev, env); if (!plan) return part;
   const full = splanLines(plan, { assumed: true }), compact = splanLines(plan, { compact: true });
-  const note = '※ 목표(TP)는 위 레이더 목표와 별개로 1R 기준(1.5R·2R). 평가액은 가정값 — 앱에서 실제 평가액으로 다시 계산';
+  const note = '※ 목표(TP)는 위 레이더 목표와 별개로 1R 기준(1R·1.5R). 평가액은 가정값 — 앱에서 실제 평가액으로 다시 계산';
   const text = part.text + '\n\n' + full.map(escHtml).join('\n') + '\n' + escHtml(note), plain = (part.plain ?? '') + '\n\n' + full.join('\n') + '\n' + note;
   if (text.length > 3300) return part;
   return { ...part, text, plain, scale: { plan, compact: compact.join('\n') } };
