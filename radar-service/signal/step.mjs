@@ -30,7 +30,7 @@ import { renderDonchianChart, donchianCaption } from './donchian-chart.mjs';
 import { evaluatePullback } from './pullback-alert.mjs';
 import { emaSetup, evaluateEmaPullback, EMA_PRIORITY } from './ema-pullback.mjs';
 import { evaluateFibPullback, applyFibGate } from './fib-pullback.mjs';
-import { candidateMessage, invalidatedMessage, summaryLine } from './message.mjs';
+import { candidateMessage, summaryLine } from './message.mjs';
 import { r9Decorate, r9Caption } from './rich300.mjs';
 import { signalTransition } from './transition.mjs';
 import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
@@ -486,15 +486,14 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     for(const i of cand)gates.set(i,btcGate({btc1h,btc4h:hourData.btc4h,btc15m:b15,btc5m:b5,derivatives,coin1h:rows.find(r=>r.symbol===i.symbol)?.c1h,dir:i.event.ev.dir,at:i.event.ev.triggerCloseT}));
   }
   const eligible=gateMode==='on'?cand.filter(i=>gates.get(i)?.allow).sort((a,b)=>gates.get(b).score-gates.get(a).score||b.score-a.score||b.rr-a.rr):cand;
-  const room = Math.max(0, cfg.maxPerDay - dy.candidates), toSend = [...inv, ...eligible.slice(0, room)].slice(0, MAX_MESSAGES_PER_RUN);
+  const room = Math.max(0, cfg.maxPerDay - dy.candidates), toSend = eligible.slice(0, room).slice(0, MAX_MESSAGES_PER_RUN);
   for (const i of cand) {
     const row = audit.rows[i.symbol];
     if (row) (row.candidates ??= []).push({ direction: i.event.ev.dir, strategy: i.event.ev.strategy ?? i.channel ?? 'legacy', route: !eligible.includes(i) ? 'btc-gate' : !toSend.includes(i) ? 'dispatch-limit' : 'selected' });
   }
-  base.invalidated = inv.length; base.candidates = cand.length; base.held = items.length - toSend.length;
+  base.invalidated = inv.length; base.candidates = cand.length; base.held = cand.length - toSend.length;
   base.btcGate={mode:gateMode,assessed:gates.size,wouldBlock:[...gates.values()].filter(g=>!g.allow).length,preview:cand.slice(0,10).filter(i=>gates.has(i)).map(i=>({symbol:i.symbol,...gates.get(i)}))};
   const msgs = toSend.map(i => {
-    if (i.event.type !== 'candidate') return { i, m: invalidatedMessage(i.symbol, i.event, { now }) };
     const btc=btcFor(i),g=gates.get(i);
     let part=candidateMessage(i.symbol,i.event.ev,{now,btc});
     if(g){
@@ -587,6 +586,14 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   for (const [sym, next] of Object.entries(commitNow)) sg.coins[sym] = next;
   for (const [sym, next] of Object.entries(emaCommitNow)) sg.emaCoins[sym] = next;
+  // Retire invalid recommendations internally without a Telegram dispatch slot or retry.
+  for (const i of inv) {
+    (i.channel === 'ema' ? sg.emaCoins : sg.coins)[i.symbol] = i.committed;
+    dy.invalidated += 1;
+    if (feedEnabled(env)) feedPush(sg, feedInvalidatedOf(i.symbol, i.event, { now }), now);
+  }
+  if (sg.inflight?.key?.endsWith(':invalidated')) sg.inflight = null;
+  if (inv.length && !(await safeSave())) return { ...base, sentMessages: 0, saveError };
   for (const [sym, c] of Object.entries(sg.coins)) if (c.status === 'closed' && now - (c.closedAt || c.lastBar15 || 0) > PRUNE_MS) delete sg.coins[sym];
   for (const [sym, c] of Object.entries(sg.emaCoins ?? {})) if (c.status === 'closed' && now - (c.closedAt || c.lastBar15 || 0) > PRUNE_MS) delete sg.emaCoins[sym];
   // 신호 이미지: 진입 후보마다 실제 확정 15분봉으로 PNG 1장을 만든다. 실패·시간 초과는 그 신호만 기존 텍스트 알림으로 대체한다(예외를 던지지 않는다).
@@ -696,10 +703,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         return; // separate live alert only: no trade journal, EMA state, RICH300 feed or auto-order
       }
       (i.channel === 'ema' ? sg.emaCoins : sg.coins)[i.symbol] = i.committed;
-      if (i.event.type === 'candidate') dy.candidates += 1; else dy.invalidated += 1;
+      dy.candidates += 1;
       if (feedEnabled(env)) {                                                                    // RICH300 피드: Telegram 전달이 *확인된* 알림만. 두 번 시도해도 확정되지 않아 '전달된 것으로 간주'한 경우(assumed)는 자동 추적 대상에서 제외한다.
         if (assumed) base.feedExcluded = (base.feedExcluded ?? 0) + 1;
-        else { try { feedPush(sg, i.event.type === 'candidate' ? feedEntryOf(i.symbol, i.event.ev, { now }) : feedInvalidatedOf(i.symbol, i.event, { now }), now); } catch { /* 피드 기록 실패가 알림 경로에 번지지 않는다 */ } }
+        else { try { feedPush(sg, feedEntryOf(i.symbol, i.event.ev, { now }), now); } catch { /* 피드 기록 실패가 알림 경로에 번지지 않는다 */ } }
       } });
     if (i.event.type === 'candidate') audit.deliveries.push({ symbol: i.symbol, direction: i.event.ev.dir, strategy: i.event.ev.strategy ?? i.channel ?? 'legacy', outcome: out });
     if (out === 'deadline') { timedOut = true; break; }

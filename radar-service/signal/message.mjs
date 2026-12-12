@@ -64,15 +64,6 @@ export function candidateMessage(symbol, ev, { now, btc } = {}) {
   return { text, plain: htmlToPlain(text), html: true, kind: 'candidate' };
 }
 
-export function invalidatedMessage(symbol, event, { now } = {}) {
-  const L = event.dir === 'LONG';
-  const lines = [`🚨 ${bold('포지션 관리')} | ${bold(baseName(symbol))} ${bold(event.dir)} · ${bold('무효화')}`, `상태 관찰 ▶ 진입 후보 ▶ ${bold('무효화')}`,
-    '사유', escHtml(event.reason), `현재 ${fmtPrice(event.price)} · 손절 ${fmtPrice(event.stop)}`, `신호 생성 ${kst(event.triggerT + 15 * 60000)} KST`,
-    '', '앞서 알린 진입 후보는', '더 이상 유효하지 않습니다.', '', escHtml('※ 판단 보조용 · 주문 권고 아님'), escHtml('※ 미검증 규칙')];
-  const text = lines.join('\n');
-  return { text, plain: htmlToPlain(text), html: true, kind: 'invalidated' };
-}
-
 // 미리보기·로그용 한 줄 요약
 export function summaryLine(symbol, ev) {
   if (!ev) return `${baseName(symbol)}: 분석 제외`;
