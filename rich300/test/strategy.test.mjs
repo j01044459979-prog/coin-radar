@@ -19,9 +19,9 @@ test('생성: 위험 1%(점수 80 이상 1.5%) · 분할 50/30/20 · TP1 +1R · 
 });
 test('위험 한도 초과 전략은 추천하지 않고 CANCELLED 로 기록: 일일 손실 −3% · 증거금 한도 · 동시 추적 수 · 계획 불가 · 도착 지연', () => {
   const ctx = (o = {}) => ({ now: CLOSE + 60000, ...o });
-  const day = sgyBuild(fe(), ctx({ dayPnl: -9.01 })); assert.deepEqual([day.ok, day.reason, day.notify, day.s.state], [false, 'day-loss-limit', true, 'CANCELLED']);
+  const day = sgyBuild(fe(), ctx({ dayPnl: -9.01 })); assert.deepEqual([day.ok, day.reason, day.notify, day.s.state], [false, 'day-loss-limit', false, 'CANCELLED']);
   assert.equal(sgyBuild(fe(), ctx({ dayPnl: -8.9 })).ok, true);
-  const mc = sgyBuild(fe(), ctx({ activeMargin: 89 })); assert.equal(mc.reason, 'margin-cap-total'); assert.equal(sgyBuild(fe(), ctx({ activeCount: 10 })).reason, 'too-many-active');
+  const mc = sgyBuild(fe(), ctx({ activeMargin: 89 })); assert.deepEqual([mc.reason, mc.notify], ['margin-cap-total', false]); const full = sgyBuild(fe(), ctx({ activeCount: 10 })); assert.deepEqual([full.reason, full.notify], ['too-many-active', false]);
   const near = sgyBuild(fe({ sid: 'SG-ETH-L-near01', stop: 1999 }), ctx()); assert.equal(near.ok, false); assert.equal(near.reason, 'plan-cost-heavy'); assert.equal(near.s.state, 'CANCELLED');              // 손절폭 대비 비용이 너무 커 계획 불가
   const late = sgyBuild(fe(), { now: VALID + 1 }); assert.deepEqual([late.reason, late.notify], ['expired-on-arrival', true]); assert.equal(sgyBuild(fe(), { now: CLOSE + 4 * 3600000 }).notify, false);       // 늦게 도착: 안내 1건 · 아주 오래된 추천은 조용히 기록만
 });
