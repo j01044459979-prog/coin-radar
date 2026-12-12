@@ -83,8 +83,8 @@ test('손절 시나리오: 손절 접근(시세) → 손절 조건 충족 한 �
   w.bars15.push(b(1, 2005, 2006, 1968, 1972)); w.price = 1972; w.at(46); const row = w.rows()[0]; assert.equal(row.state, 'STOP'); assert.ok(row.x.result.usdt < 0 && row.x.result.r < 0); assert.match(w.texts().at(-1), /최종 가상 성적: −/);
   const n = w.texts().length; w.at(51); w.at(56); assert.equal(w.texts().length, n);
 });
-test('진입 대기 중 무효화·만료도 기록하고 알린다: TP1 선도달 / 유효시간 경과', () => {
-  const a = world(); a.at(5); a.bars15 = [b(0, 2020, 2050, 2010, 2048)]; a.at(31); assert.equal(a.rows()[0].state, 'INVALIDATED'); assert.match(a.texts().at(-1), /전략 무효화/); assert.match(a.texts().at(-1), /TP1 가격이 먼저 닿음/);
+test('진입 대기 무효화는 조용히 기록하고 만료 알림은 유지', () => {
+  const a = world(); a.at(5); a.bars15 = [b(0, 2020, 2050, 2010, 2048)]; a.at(31); assert.equal(a.rows()[0].state, 'INVALIDATED'); assert.ok(!a.texts().some(t=>/전략 무효화/.test(t)));
   const e = world(); e.at(5); e.bars15 = [b(0, 2020, 2029, 2010, 2025), b(1, 2025, 2029, 2012, 2028), b(2, 2028, 2029, 2015, 2029)]; e.at(61); assert.equal(e.rows()[0].state, 'EXPIRED'); assert.match(e.texts().at(-1), /전략 만료/); assert.match(e.texts().at(-1), /진입 없음/);
 });
 test('전송 장애: 신규 메시지 전송 실패 → 같은 본문 재시도(사용자에게 1번) · 계속 실패하면 유효시간 후 조용히 만료 · 전송 성공 기록이 남음', () => {
@@ -119,7 +119,7 @@ test('분리: 추천 전략의 가상 성적은 실제 체결(Fills)·수동 포
 });
 test('COIN RADAR 가 진입 전에 무효화하면 전략도 무효화(진입 후에는 전략 자체 규칙) · 중복 안내 없음', () => {
   const w = world(); w.at(5); const inv = { type: 'invalidated', sid: 'SG-ETH-L-abc123', at: String(CLOSE + 12 * 60000), reason: '구조 소멸' };
-  w.feedRaw = signFeed([entry(), inv], { ts: CLOSE + 11 * 60000 }); w.at(12); assert.equal(w.rows()[0].state, 'INVALIDATED'); assert.equal(w.rows()[0].x.reason, 'radar-invalidated'); assert.match(w.texts().at(-1), /COIN RADAR 가 이 추천을 무효화/); const n = w.texts().length; w.at(17); assert.equal(w.texts().length, n);
+  w.feedRaw = signFeed([entry(), inv], { ts: CLOSE + 11 * 60000 }); w.at(12); assert.equal(w.rows()[0].state, 'INVALIDATED'); assert.equal(w.rows()[0].x.reason, 'radar-invalidated'); assert.ok(!w.texts().some(t=>/COIN RADAR 가 이 추천을 무효화/.test(t))); const n = w.texts().length; w.at(17); assert.equal(w.texts().length, n);
   const e = world(); e.at(5); e.bars15 = [b(0, 2010, 2012, 1999, 2005)]; e.at(31); e.feedRaw = signFeed([entry(), inv], { ts: CLOSE + 31 * 60000 }); e.at(32); assert.equal(e.rows()[0].state, 'TRACKING');
 });
 test('되돌림(재사용) 차단: 이미 받은 것보다 오래된 피드는 새 전략을 만들지 않는다 · 같은 피드를 다시 읽는 것은 허용(중복 생성 없음)', () => {

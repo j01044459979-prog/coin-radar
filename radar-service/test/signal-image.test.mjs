@@ -96,12 +96,12 @@ test('사진 전송이 HTTP 4xx로 거절되면 같은 시도에서 텍스트로
   const o4 = await signalStep({ ...r3.args, now: NOW + 6 * 60000, force: true, state: r3.st, sendPhoto: net.fn });                                                          // 재시도는 텍스트(중복 위험이 더 낮은 단일 경로)
   assert.equal(o4.sentMessages, 1); assert.equal(r3.sd.sent.length, 1); assert.equal(r3.st.signal.inflight, null);
 });
-test('sendPhoto 미제공(기존 경로)이면 동작이 이전과 완전히 같다 / 무효화 알림은 항상 텍스트', async () => {
+test('sendPhoto 미제공(기존 경로)이면 동작이 이전과 완전히 같다 / 무효화는 사진·텍스트 모두 발송하지 않음', async () => {
   const r = mk(); const out = await signalStep(r.args); assert.equal(out.sentMessages, 1); assert.equal(out.photoSent, undefined); assert.equal(r.sd.sent.length, 1);
   const ph = photoSender(), r2 = mk({ sendPhoto: ph.fn, renderChart: fakePng }); await signalStep(r2.args);
   const bad = mk15({ closeT: NOW - 60000 + 15 * 60000, lastClose: 96, lastOpen: 98, lastLow: 95, lastHigh: 98 });
   const inv = await signalStep({ ...r2.args, now: NOW + 15 * 60000 + 60000, ...collectors({ c15: bad }) });
-  if (inv.invalidated) { assert.equal(ph.sent.length, 1); assert.match(r2.sd.sent.at(-1).text, /무효화/); }
+  if (inv.invalidated) { assert.equal(ph.sent.length, 1); assert.equal(r2.sd.sent.length,0); assert.equal(inv.sentMessages,0); }
 });
 test('telegramPhotoSender 재사용: 캡션 1024자 초과·이미지 없음은 거부(기존 함수 그대로)', async () => {
   const send = telegramPhotoSender('t', '123', async () => new Response('{}', { status: 200 }));

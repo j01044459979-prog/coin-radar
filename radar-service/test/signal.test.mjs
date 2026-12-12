@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { evaluateSignal, invalidation, SIG, M15 } from '../signal/evaluate.mjs';
 import { H1 } from '../opportunity/indicators.mjs';
 import { signalTransition, blank } from '../signal/transition.mjs';
-import { candidateMessage, invalidatedMessage, SIGNAL_DISCLAIMER, displayWidth } from '../signal/message.mjs';
+import { candidateMessage, SIGNAL_DISCLAIMER, displayWidth } from '../signal/message.mjs';
 import { signalCaption } from '../signal/chart.mjs';
 import { signalSettings, signalMode, SIGNAL_DEFAULTS } from '../signal/config.mjs';
 import { signalStep, runSignalSafe, normalizeSignal, watchlist, expandedWatchlist, scanSignalMarket, SIGNAL_WATCH_LIMIT, SIGNAL_MARKET_LIMIT, MAX_ATTEMPTS } from '../signal/step.mjs';
@@ -157,12 +157,7 @@ test('메시지: 모바일 가독성(모든 줄 화면 폭 ≤ 44, 전체 ≤ 15
   const t = candidateMessage('ETHUSDT', ev()).plain; assert.doesNotMatch(t, /레버리지|증거금|5배|10배|20배/); assert.ok(!/권장|추천|사세요|하세요/.test(t));
   assert.match(candidateMessage('ETHUSDT', ev(mkA({ metrics: { ...mkA().metrics, btcAlign: '역방향' } }))).plain, /BTC 4H 방향과 반대/);
 });
-test('메시지: 무효화 메시지와 외부 문자열 이스케이프', () => {
-  const t = invalidatedMessage('ETHUSDT', { dir: 'LONG', reason: '15분봉 종가 97.40가 손절 기준 97.50을 하향 이탈 <x>', price: 97.4, stop: 97.5, triggerT: T }).plain;
-  for (const need of ['무효화', 'ETH', 'LONG', '사유', '97.40', '신호 생성 21:15 KST', '더 이상 유효하지 않습니다']) assert.ok(t.includes(need), need);
-  for (const line of invalidatedMessage('ETHUSDT', { dir: 'LONG', reason: '15분 종가 97.400가 손절 97.500 하향 이탈', price: 97.4, stop: 97.5, triggerT: T }).plain.split('\n')) assert.ok(displayWidth(line) <= 44, `무효화 메시지 줄 폭 ${displayWidth(line)}: ${line}`);
-  const html = invalidatedMessage('ETHUSDT', { dir: 'LONG', reason: '<script>', price: 1, stop: 1, triggerT: T }).text; assert.ok(!html.includes('<script>') && html.includes('&lt;script&gt;'));
-});
+
 
 
 test('후보 알림: 사진 캡션과 텍스트에 유효 종료 날짜·남은 시간·현재가 아님 표시', () => {
@@ -216,11 +211,11 @@ test('실행: 유효시간이 지나면 조용히 만료 → 쿨다운 뒤 새 �
   const t = e.validUntil + 2 * 60000, slotNow = Math.floor(t / M15) * M15 + 60000, c = mk15({ closeT: Math.floor(slotNow / M15) * M15 });
   const out = await signalStep({ ...r.args, now: slotNow, a: undefined, analyze: () => mkA({ asOf: Math.floor(slotNow / 3600000) * 3600000 }), ...collectors({ c15: c }) }); assert.equal(out.sentMessages, 0); assert.equal(r.st.signal.coins.ETHUSDT.status, 'closed'); assert.equal(r.st.signal.coins.ETHUSDT.closeReason, 'expired'); assert.equal(r.sd.sent.length, 1);
 });
-test('실행: 무효화는 알린 신호에 대해 1회만 알리고 신호를 닫는다', async () => {
-  const r = run(); await signalStep(r.args);
+test('실행: 무효화는 Telegram 발송 없이 내부 상태와 RICH300 피드만 갱신한다', async () => {
+  const r = run({env:{RADAR_RICH300_FEED:'on'}}); await signalStep(r.args);
   const bc = mk15({ closeT: T + 2 * M15, lastClose: 97.4, lastOpen: 98.0, lastHigh: 98.1, lastLow: 97.3, level: 98 }), at = T + 2 * M15 + 60000;
-  const out = await signalStep({ ...r.args, now: at, ...collectors({ c15: bc }) }); assert.equal(out.invalidated, 1); assert.equal(out.sentMessages, 1); assert.match(r.sd.sent[1].text, /무효화/); assert.equal(r.st.signal.coins.ETHUSDT.closeReason, 'invalidated');
-  await signalStep({ ...r.args, now: at + M15, ...collectors({ c15: mk15({ closeT: T + 3 * M15, level: 98, lastClose: 97.4, lastOpen: 98, lastHigh: 98.1, lastLow: 97.3 }) }) }); assert.equal(r.sd.sent.length, 2, '무효화 알림은 한 번만');
+  const out = await signalStep({ ...r.args, now: at, ...collectors({ c15: bc }) }); assert.equal(out.invalidated, 1); assert.equal(out.sentMessages, 0); assert.equal(r.st.signal.feed.filter(e=>e.type==='invalidated').length,1); assert.equal(r.st.signal.coins.ETHUSDT.closeReason, 'invalidated');
+  await signalStep({ ...r.args, now: at + M15, ...collectors({ c15: mk15({ closeT: T + 3 * M15, level: 98, lastClose: 97.4, lastOpen: 98, lastHigh: 98.1, lastLow: 97.3 }) }) }); assert.equal(r.sd.sent.length, 1, '무효화 알림은 발송하지 않음');
 });
 test('실행: 15분봉이 확정 대기여도 활성 신호의 시간 만료는 계속 처리된다', async () => {
   const r = run(); await signalStep(r.args);
@@ -469,11 +464,11 @@ test('BTC gate preview preserves candidate; live incomplete context blocks entry
   assert.equal(out.candidates,1);assert.equal(out.btcGate.wouldBlock,1);assert.equal(out.sentMessages,0);
   assert.notEqual(b.st.signal.coins.ETHUSDT?.status,'active');
 });
-test('BTC gate does not suppress existing invalidation alerts',async()=>{
+test('BTC gate keeps silent internal invalidation',async()=>{
   const r=run();await signalStep(r.args);
   const bc=mk15({closeT:T+2*M15,lastClose:97.4,lastOpen:98,lastHigh:98.1,lastLow:97.3,level:98});
   const out=await signalStep({...r.args,env:{...r.args.env,RADAR_BTC_GATE:'on'},now:T+2*M15+60000,...collectors({c15:bc})});
-  assert.equal(out.invalidated,1);assert.equal(out.sentMessages,1);assert.match(r.sd.sent[1].text,/무효화/);
+  assert.equal(out.invalidated,1);assert.equal(out.sentMessages,0);assert.equal(r.st.signal.coins.ETHUSDT.status,'closed');
 });
 
 test('market rotation does not mark a required but unavailable 15m candle as completed',async()=>{
