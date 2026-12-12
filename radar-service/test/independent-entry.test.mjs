@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {independentSetups,independentCandidates,chooseIndependent,independentPaper} from '../signal/independent-entry.mjs';
+const H=3600000,M=900000,N=200*H;
+const make=(n,tf,price=100)=>Array.from({length:n},(_,i)=>({t:N-(n-i)*tf,o:price,h:price+1,l:price-1,c:price,q:100}));
+test('independent box breakout does not require 4H trend or 1H pullback',()=>{
+ const h=make(60,H);h[h.length-1]={...h.at(-1),o:100.5,h:102,l:100.3,c:101.7,q:180};
+ const setups=independentSetups(h,[],N);
+ assert.ok(setups.some(x=>x.strategy==='ind-box'&&x.side===1));
+ const m=make(60,M,101.7);m[m.length-1]={...m.at(-1),h:102,l:101.3,q:120};
+ const e=independentCandidates(setups,m,h,[],N);
+ assert.ok(e.some(x=>x.strategy==='ind-box'&&x.dir==='LONG'&&x.t1.net>=1.2));
+ const short=h.map(b=>({...b,o:200-b.o,c:200-b.c,h:200-b.l,l:200-b.h}));
+ assert.ok(independentSetups(short,[],N).some(x=>x.strategy==='ind-box'&&x.side===-1));
+ assert.deepEqual(independentCandidates(setups,m.slice(0,-1),h,[],N),[]);
+ assert.deepEqual(independentCandidates(setups,m,h,[],N,{minRR:5}),[]);
+ const long=e[0];assert.equal(chooseIndependent([long,{...long,dir:'SHORT'}]),null);
+ const book=independentPaper(null,[{symbol:'ETHUSDT',ev:long}],{},N);
+ assert.equal(book.open.length,1);assert.equal(book.open[0].strategy,long.strategy);
+ assert.equal(independentPaper(book,[{symbol:'ETHUSDT',ev:long}],{},N).open.length,1);
+});
