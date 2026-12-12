@@ -43,8 +43,8 @@ test('손절 위험(추세 반대 + 거래량 증가): 1시간 추세가 반대�
   assert.deepEqual(only(ev(long(), 1985), 'STOP'), []);                                                              // 추세 정상
 });
 test('TP1·TP2 도달: 계획 가격 기준, 이미 청산 등록된 구간은 다시 알리지 않는다', () => {
-  assert.deepEqual(types(ev(long(), 2044)), []); const r = ev(long(), 2046); assert.deepEqual(types(r), ['TP1']); assert.match(r.events[0].action, /50%/);
-  assert.deepEqual(types(ev(long(), 2061)).sort(), ['TP1', 'TP2']);
+  assert.deepEqual(types(ev(long(), 2029)), []); const r = ev(long(), 2030); assert.deepEqual(types(r), ['TP1']); assert.match(r.events[0].action, /50%/);
+  assert.deepEqual(types(ev(long(), 2045)).sort(), ['TP1', 'TP2']);
   const leg1 = plan.tps[0], reduced = long({ fills: [...long().fills, { kind: 'reduce', price: 2046, qty: Math.round(q1 * 0.5 * 1000) / 1000, at: T0 - H }], openQty: q1 - Math.round(q1 * 0.5 * 1000) / 1000 });
   assert.ok(!types(ev(reduced, 2046)).includes('TP1')); void leg1;
 });
@@ -67,7 +67,7 @@ test('추가 진입 취소: 익절 시작·구조 이탈·4시간 추세 반전'
 test('추적손절: TP1 뒤 본전, TP2 뒤 추적 — 유리한 방향으로만 이동하고 낮추지 않는다', () => {
   const legs = ev(long(), 2000).snap; void legs;
   const q = Math.round(q1 * 0.5 * 1000) / 1000, p1 = long({ fills: [...long().fills, { kind: 'reduce', price: 2046, qty: q, at: T0 - 2 * H }], openQty: q1 - q });
-  const r1 = ev(p1, 2050); const tr = r1.events.find(e => e.type === 'TRAIL'); assert.ok(tr); assert.equal(tr.newStop, 2000); assert.equal(r1.state.lastStop, 2000);
+  const r1 = ev(p1, 2050); const tr = r1.events.find(e => e.type === 'TRAIL'); assert.ok(tr); const be = 2000 * 1.0005 / (0.9995 * 0.999); assert.equal(tr.newStop, be); assert.equal(r1.state.lastStop, be);
   assert.ok(!types(ev(p1, 2050, { state: r1.state })).includes('TRAIL'));                                    // 같은 단계 재알림 없음
   const q2 = Math.round(q1 * 0.3 * 1000) / 1000, p2 = long({ fills: [...p1.fills, { kind: 'reduce', price: 2061, qty: q2, at: T0 - H }], openQty: q1 - q - q2 });
   const hi = { b1: bars(100, { start: 1900, extra: 0 }).map((b, i, a) => (i === a.length - 2 ? { ...b, h: 2150 } : b)) };

@@ -85,7 +85,7 @@ test('손절 시나리오: 손절 접근(시세) → 손절 조건 충족 한 �
 });
 test('진입 대기 중 무효화·만료도 기록하고 알린다: TP1 선도달 / 유효시간 경과', () => {
   const a = world(); a.at(5); a.bars15 = [b(0, 2020, 2050, 2010, 2048)]; a.at(31); assert.equal(a.rows()[0].state, 'INVALIDATED'); assert.match(a.texts().at(-1), /전략 무효화/); assert.match(a.texts().at(-1), /TP1 가격이 먼저 닿음/);
-  const e = world(); e.at(5); e.bars15 = [b(0, 2020, 2030, 2010, 2025), b(1, 2025, 2031, 2012, 2028), b(2, 2028, 2032, 2015, 2030)]; e.at(61); assert.equal(e.rows()[0].state, 'EXPIRED'); assert.match(e.texts().at(-1), /전략 만료/); assert.match(e.texts().at(-1), /진입 없음/);
+  const e = world(); e.at(5); e.bars15 = [b(0, 2020, 2029, 2010, 2025), b(1, 2025, 2029, 2012, 2028), b(2, 2028, 2029, 2015, 2029)]; e.at(61); assert.equal(e.rows()[0].state, 'EXPIRED'); assert.match(e.texts().at(-1), /전략 만료/); assert.match(e.texts().at(-1), /진입 없음/);
 });
 test('전송 장애: 신규 메시지 전송 실패 → 같은 본문 재시도(사용자에게 1번) · 계속 실패하면 유효시간 후 조용히 만료 · 전송 성공 기록이 남음', () => {
   const w = world(); w.sendOk = () => false; const a = w.at(5); assert.deepEqual([a.created, a.failed, a.sent], [1, 1, 0]); assert.equal(w.rows()[0].state, 'CANDIDATE');
