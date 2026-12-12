@@ -44,6 +44,23 @@ export function pathOutcome(c15, i, dir, stop, target, { stopModel = 'wick', hor
   return { kind, entry, risk, riskPct: risk / entry * 100, gross, net: gross - cr(costBps), netStress: gross - cr(stressBps), mae, maePct: mae * risk / entry * 100, mfe, bars };
 }
 
+// Paired exit comparison, same next-open entry and original stop. No live threshold changes.
+export function compareExitPaths(c15,i,dir,stop,originalTarget,baseline,{horizon=SBT.horizon15}={}) {
+  const ent=c15[i+1], s=dir==='LONG'?1:-1, risk=ent && (ent.o-stop)*s;
+  if (!(risk>0) || !baseline || baseline.skipped) return null;
+  const alternatives={};
+  for(const rr of [0.8,1,1.2,1.5]) alternatives['wickR'+rr]=pathOutcome(c15,i,dir,stop,ent.o+s*rr*risk,{horizon});
+  let afterStop=null;
+  if(baseline.kind==='stop'){
+    const j=i+baseline.bars, future=c15.slice(j+1,j+97);
+    const complete=future.length===96 && future.every((b,k)=>b.t===c15[j].t+(k+1)*M15);
+    const best=future.length?Math.max(...future.map(b=>((s>0?b.h:b.l)-ent.o)*s/risk)):null;
+    afterStop={complete, bars:future.length, bestR:best, originalTargetHit:complete?future.some(b=>((s>0?b.h:b.l)-originalTarget)*s>=0):null,
+      preStopMfeR:baseline.bars>1?Math.max(0,...c15.slice(i+1,j).map(b=>((s>0?b.h:b.l)-ent.o)*s/risk)):0};
+  }
+  return {alternatives,afterStop};
+}
+
 // 15분봉 → 1H·4H (마감된 봉만)
 export function buildFrames(c15) { const c1h = aggregate(c15, M15, H1), c4h = aggregate(c1h); return { c1h, c4h }; }
 
@@ -74,7 +91,9 @@ export function collectSignalEvents(symbol, c15, btc15 = null, { from = SBT.warm
       const res = {};
       for (const model of ['close', 'wick']) { res[model] = pathOutcome(c15, i, e.dir, e.stop, t1, { stopModel: model, horizon }); res[`${model}T2`] = pathOutcome(c15, i, e.dir, e.stop, t2 ?? t1, { stopModel: model, horizon }); }
       if (!res.wick || res.wick.skipped) continue;                                              // 다음 봉 시가가 이미 손절 기준을 넘음
-      bucket.push({ symbol, i, t: closeT, dir: e.dir, strategy: 'S', stop: e.stop, stage: a.stage, score: a.score?.total ?? null, volRel: e.volRel, rr1: e.t1.rr, net1: e.t1.net, hasT2: Boolean(e.t2), riskPct: e.riskPct, btcAlign: a.metrics.btcAlign, res });
+      const exitComparison=compareExitPaths(c15,i,e.dir,e.stop,t1,res.wick,{horizon});
+      if(exitComparison) Object.assign(res,exitComparison.alternatives);
+      bucket.push({ afterStop:exitComparison?.afterStop??null, symbol, i, t: closeT, dir: e.dir, strategy: 'S', stop: e.stop, stage: a.stage, score: a.score?.total ?? null, volRel: e.volRel, rr1: e.t1.rr, net1: e.t1.net, hasT2: Boolean(e.t2), riskPct: e.riskPct, btcAlign: a.metrics.btcAlign, res });
     }
   }
   return out;
@@ -97,6 +116,7 @@ export const SIGNAL_COHORTS = Object.freeze([
   ['신호 전체 · 스탑주문 모형 · 1차 목표', 'sig', 'wick', r => r],
   ['신호 전체 · 종가 모형(운영 무효화 규칙) · 1차 목표', 'sig', 'close', r => r],
   ['신호 전체 · 스탑주문 모형 · 2차 목표(있는 신호만)', 'sig', 'wickT2', withT2],
+  ...[0.8,1,1.2,1.5].map(rr=>['동일 신호 · 고정 '+rr+'R 비교(비용 전 목표)', 'sig', 'wickR'+rr, r=>r]),
   ['신호 LONG', 'sig', 'wick', r => r.filter(x => x.dir === 'LONG')],
   ['신호 SHORT', 'sig', 'wick', r => r.filter(x => x.dir === 'SHORT')],
   ['신호 · 4H·1H 3단계만', 'sig', 'wick', r => r.filter(x => x.stage === 3)],
@@ -116,7 +136,9 @@ export function runSignalBacktest(coinData, btc15, opts = {}) {
     const rows = f(pools[pool]);
     return { name, model, all: summarizeSignals(rows, model, { coins: n, days }), first: summarizeSignals(rows.filter(x => x.t < mid), model, { coins: n, days: days / 2 }), second: summarizeSignals(rows.filter(x => x.t >= mid), model, { coins: n, days: days / 2 }) };
   });
-  return { coins: n, days, events: events.length, control: control.length, midT: mid, cohorts, raw: { events, control } };
+  const stopped=events.filter(e=>e.afterStop), complete=stopped.filter(e=>e.afterStop.complete);
+  const stopAudit={stopped:stopped.length,complete:complete.length,targetHit:complete.filter(e=>e.afterStop.originalTargetHit).length,preStopMfeR:mean(stopped.map(e=>e.afterStop.preStopMfeR)),postStopBestR:mean(complete.map(e=>e.afterStop.bestR))};
+  return { coins: n, days, events: events.length, control: control.length, midT: mid, cohorts, stopAudit, raw: { events, control } };
 }
 
 const f = (x, d = 2) => (x === null || x === undefined || !Number.isFinite(x) ? '-' : x.toFixed(d));
@@ -124,5 +146,5 @@ const pc = x => (x === null || x === undefined || !Number.isFinite(x) ? '-' : `$
 export function renderSignalReport(r, meta = {}) {
   const row = c => { const a = c.all; return `| ${c.name} | ${a.n} | ${f(a.perCoinDay, 3)} | ${pc(a.target)}/${pc(a.stop)}/${pc(a.time)} | ${f(a.plannedRR1, 1)} | ${f(a.netR, 3)} [${f(a.ciLo, 2)}, ${f(a.ciHi, 2)}] | ${f(a.netStressR, 3)} | ${f(a.medianNetR, 2)} | ${f(a.profitFactor, 2)} | ${f(a.maeR, 2)} / ${f(a.maeP90R, 2)} | ${f(a.maePct, 1)}% / ${f(a.maePctP90, 1)}% | ${f(c.first.netR, 3)} (${c.first.n}) | ${f(c.second.netR, 3)} (${c.second.n}) |`; };
   return [`### 15분봉 진입 트리거 과거 데이터 검증 (${meta.note ?? ''})`, `종목 ${r.coins}개 · 평가 기간 약 ${r.days.toFixed(0)}일 · 신호 ${r.events}건 · 대조군 ${r.control}건 · 보유 최대 ${SBT.horizon15 / 4}시간 · 비용 왕복 ${SBT.costBps}bp(민감도 ${SBT.stressBps}bp)`, '',
-    '| 코호트 | 이벤트 | 이벤트/종목/일 | 목표/손절/미결정 | 계획 손익비(1차) | 평균 순손익비 [95% CI] | 30bp 순손익비 | 중앙값 | PF | MAE 평균/p90 (R) | MAE 평균/p90 (%) | 전반 | 후반 |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|', ...r.cohorts.map(row)].join('\n');
+    '| 코호트 | 이벤트 | 이벤트/종목/일 | 목표/손절/미결정 | 계획 손익비(1차) | 평균 순손익비 [95% CI] | 30bp 순손익비 | 중앙값 | PF | MAE 평균/p90 (R) | MAE 평균/p90 (%) | 전반 | 후반 |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|', ...r.cohorts.map(row), '', ...(r.stopAudit?['손절 후 24H 감사: 전체 '+r.stopAudit.stopped+'건 / 완전 관측 '+r.stopAudit.complete+'건 / 기존 목표 재도달 '+r.stopAudit.targetHit+'건 · 손절봉 제외 사전 최대 유리폭 평균 '+f(r.stopAudit.preStopMfeR,2)+'R']:[])].join('\n');
 }
