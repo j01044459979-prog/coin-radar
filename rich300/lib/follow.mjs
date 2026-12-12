@@ -452,7 +452,7 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
     if(tpPlans.some(x=>/연장 후보|보수적 조정 후보|조건부 목표/.test(x)))return null;
   }
   if(caption.length>1000)return null;
-  return {title:signal.symbolId+' '+signal.dir+' | '+(volume.extend?'거래량 돌파 · 잔량 재평가':a.status),caption,
+  return {title:signal.symbolId+' '+signal.dir+' | '+volume.lines[0].replace('거래량 모멘텀: ','').split(' (')[0],caption,
     labels:bars.map(b=>wHhmm(b.t+900000)),series};
 }
 

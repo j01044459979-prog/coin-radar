@@ -72,14 +72,12 @@ function rich300FollowPhoto_(tgEnv, chatId, text, sid, image) {
     });
     blob = Charts.newLineChart().setDataTable(table.build()).setDimensions(1080, 920)
       .setTitle(image.title).setLegendPosition(Charts.Position.BOTTOM)
-      .setColors(image.series.map(function (series) { return series.color; }))
-      .setOption('backgroundColor', '#111827')
-      .setOption('titleTextStyle', { color: '#F9FAFB', fontSize: 27 })
-      .setOption('legend.textStyle', { color: '#F9FAFB', fontSize: 16 })
-      .setOption('hAxis.textStyle', { color: '#D1D5DB', fontSize: 13 })
-      .setOption('vAxis.textStyle', { color: '#D1D5DB', fontSize: 16 })
-      .setOption('chartArea', { left: 145, top: 100, width: '78%', height: '62%' })
-      .setOption('lineWidth', 3).build().getAs('image/png').setName('rich300-position.png');
+      .setColors(image.series.map(function (series) { return ({
+        '#E5E7EB': '#1F2937', '#FBBF24': '#B45309', '#60A5FA': '#1D4ED8', '#A78BFA': '#7C3AED',
+        '#F87171': '#DC2626', '#34D399': '#15803D', '#10B981': '#065F46', '#6EE7B7': '#0F766E',
+        '#FB923C': '#C2410C', '#22D3EE': '#0369A1'
+      })[series.color] || series.color; }))
+      .build().getAs('image/png').setName('rich300-position.png');
   } catch (err) { return fallback(); }
   // Single photo attempt: timeout/server uncertainty must not trigger a second
   // text message, which could duplicate an already-delivered report.
