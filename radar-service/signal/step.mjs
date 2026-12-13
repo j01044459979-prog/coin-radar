@@ -332,7 +332,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     const oldRoutes=alternatives.filter(e=>!isResearchRoute(e.strategy));
     const pilotRoutes=alternatives.filter(e=>isResearchRoute(e.strategy));
     const allowedPilot=pilotRoutes.filter(e=>{
-      const gate=researchGate(paper?.independent,e.strategy,e.dir);
+      const gate=researchGate(paper?.independent,e.strategy,e.dir,structure?'structure-v1':null);
       if(!gate.ok){base.independent.research.paused++;return false;}
       base.independent.research.eligible++;
       return pilotMode==='on'&&paperOn;
@@ -555,7 +555,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   // 모의매매 추적: 실제 신호 경로와 완전히 격리한다(예외는 삼키고, 전송하지 않으며, state.signal.paper에만 쓴다).
   let paperChanged = false;
   if (paperOn) {
-    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); if(structure)base.structurePerformance=structureCohort([...(paper.closed??[]),...(paper.independent?.closed??[])]); paperChanged = true;
+    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent,structure?'structure-v1':null);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); if(structure)base.structurePerformance=structureCohort([...(paper.closed??[]),...(paper.independent?.closed??[])]); paperChanged = true;
       if(compareTf) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
     catch (error) { base.paperError = String(error.message).slice(0, 80); }
   }
