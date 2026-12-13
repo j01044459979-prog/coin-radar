@@ -2,7 +2,7 @@
 // 표현 원칙: 주문 권고가 아니다. '진입 관심가'는 관찰 가격이며 체결을 보장하지 않는다. 승률·수익 확률을 말하지 않는다.
 import { bold, escHtml, fmtPrice, htmlToPlain } from '../format.mjs';
 import { btcContextLines } from './btc-context.mjs';
-import { INDEPENDENT_LABELS } from './independent-entry.mjs';
+import { INDEPENDENT_LABELS, isResearchRoute } from './independent-entry.mjs';
 
 export const SIGNAL_DISCLAIMER = '※ 판단 보조용 · 주문 권고 아님\n※ 미검증 규칙 · 비용 왕복 {cost}% 가정';
 // 화면 폭 근사(한글·전각·이모지 2, 그 밖 1). 모바일 말풍선은 대략 폭 40~44에서 줄이 꺾인다.
@@ -32,12 +32,19 @@ export function strategyLabel(ev) {
   return '15분 거래량 돌파';
 }
 
+// Current forward paper results, never the old research-model win rate.
+export function researchPerformanceLines(ev){
+  if(!isResearchRoute(ev.strategy))return [];
+  const s=ev.researchStats;
+  return [s?.n?'모의 최근 '+s.n+'건 · 승률 '+(s.winRate*100).toFixed(1)+'% · 평균 '+s.meanNetR.toFixed(2)+'R':'신규 진입 모형 · 종료 표본 없음',
+    '실험 전략 · 과거 4H 연구 결과와 별개 · 실제 승률 아님'];
+}
 // 진입 후보 메시지: 가격 기준 손절폭만 표시하며 자금 배분은 사용자가 결정한다.
 export function candidateMessage(symbol, ev, { now, btc } = {}) {
   const L = ev.dir === 'LONG', lines = [];
   lines.push(`${icon(ev.dir)} ${bold('진입 검토 ' + ev.dir)} | ${bold(baseName(symbol))}`);
   lines.push(`상태 관찰 ▶ ${bold('진입 후보')} ▶ 무효화`);
-  lines.push('📌 전략: ' + strategyLabel(ev));
+  lines.push('📌 전략: ' + strategyLabel(ev),...researchPerformanceLines(ev));
   lines.push('🧭 지금: 실시간 호가 확인', '   유효시간 내만 검토 · 추격 금지');
   lines.push(`⏱ 생성 ${kst(ev.triggerCloseT)} KST (15분봉 확정)`, `   유효 ${kst(ev.triggerCloseT)}~${kst(ev.validUntil)} KST`);
   const timing = signalDeadline(ev, now);
