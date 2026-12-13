@@ -6,12 +6,17 @@ import {evaluateDonchian} from './donchian.mjs';
 import {accumulationRetest} from './accumulation.mjs';
 import {reversal} from './multi-study.mjs';
 import {openTrade,advanceTrade,closedRecord} from './paper.mjs';
+import {rules as tenRules} from './ten-rules.mjs';
 
 export const INDEPENDENT_LABELS=Object.freeze({
  'ind-box':'박스권 돌파','ind-squeeze':'변동성 압축 돌파','ind-level':'지지·저항 반전',
- 'ind-failed':'4시간 가짜 돌파 반전','ind-donchian':'Donchian 채널 돌파','ind-accum':'매집 압축 재지지'
+ 'ind-failed':'4시간 가짜 돌파 반전','ind-donchian':'Donchian 채널 돌파','ind-accum':'매집 압축 재지지',
+ 'ind-rsi':'RSI 반전','ind-bollinger':'볼린저밴드 재진입','ind-wavetrend':'WaveTrend 반전'
 });
 export const independentMode=env=>['on','preview'].includes(env?.RADAR_INDEPENDENT_ENTRY)?env.RADAR_INDEPENDENT_ENTRY:'off';
+export const RESEARCH_ROUTES=Object.freeze({'ind-rsi':'RSI','ind-bollinger':'Bollinger','ind-wavetrend':'WaveTrend'});
+export const isResearchRoute=k=>Object.hasOwn(RESEARCH_ROUTES,k);
+export const researchMode=env=>['on','preview'].includes(env?.RADAR_RESEARCH_ENTRY)?env.RADAR_RESEARCH_ENTRY:'off';
 const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
 const hi=a=>Math.max(...a.map(b=>b.h)),lo=a=>Math.min(...a.map(b=>b.l));
 const ok=n=>Number.isFinite(n)&&n>0;
@@ -21,7 +26,7 @@ function closed(raw,tf,now,n){
 }
 function vol(a){const q=a.slice(-21,-1).map(b=>b.q);return q.length===20&&q.every(v=>Number.isFinite(v)&&v>=0)&&mean(q)>0&&Number.isFinite(a.at(-1).q)?a.at(-1).q/mean(q):null;}
 function width(a){const c=a.map(b=>b.c),m=mean(c);return Math.sqrt(mean(c.map(x=>(x-m)**2)))/m;}
-export function independentSetups(c1,c4,now,anchor=null){
+export function independentSetups(c1,c4,now,anchor=null,{research=false}={}){
  const h=closed(c1,H1,now,60),f=closed(c4,H4,now,24);
  if(!h.length)return [];
  const x=h.at(-1),asOf=x.t+H1,a=atr(h,14).at(-1),v=vol(h),out=[];
@@ -50,6 +55,19 @@ export function independentSetups(c1,c4,now,anchor=null){
  if(d?.stage==='BREAKOUT')add('ind-donchian',d.dir==='LONG'?1:-1,d.dir==='LONG'?d.upper:d.lower,d.stop,d.entry,d.asOf,['4H Donchian 20봉 확정 돌파','EMA200 방향 일치']);
  const acc=anchor?accumulationRetest(c1,anchor,now):null;
  if(acc?.stage==='RETEST')add('ind-accum',1,acc.upper,acc.stop,acc.entry,acc.asOf,['거래량 돌파 이후 1H 재지지','매집 여부는 확인 불가']);
+ if(research && now%H4<45*60000){
+  const source=tenRules(c4,now);
+  const last=f.at(-1);
+  if(source&&last&&ok(source.atr)&&source.at===last.t+H4){
+   for(const [strategy,name] of Object.entries(RESEARCH_ROUTES)){
+    const side=source.signals[name];
+    if(side!==1&&side!==-1)continue;
+    const stop=last.c-side*1.5*source.atr;
+    if(ok(stop))out.push({strategy,side,level:last.c,stop,close:last.c,asOf:source.at,atr:source.atr,
+      evidence:['4H '+name+' 확정 반전 · 기존 연구 규칙','실험 진입 모형 · 기존 연구 승률과 별개']});
+   }
+  }
+ }
  return out;
 }
 export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=45}={}){
@@ -71,12 +89,14 @@ export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=4
    if(value===(s>0?hi(a):lo(a))&&(value-entry)*s>.1*p.atr)levels.push(value);
   }
   const distances=levels.map(y=>(y-entry)*s).sort((a,b)=>a-b),barrier=distances[0]??Infinity;
-  const costR=entry*SIG.costPct/100/risk,dist=Math.min(1.5*risk,barrier);
+  const modelR=isResearchRoute(p.strategy)?2:1.5;
+  const costR=entry*SIG.costPct/100/risk,dist=Math.min(modelR*risk,barrier);
   if(dist/risk-costR<minRR)continue;
   const t=(d,source)=>({price:entry+s*d,pct:s*d/entry*100,rr:d/risk,net:d/risk-costR,source});
-  const t1=t(dist,barrier<=1.5*risk?'확정 스윙':'1.5R 모형 목표');
+  const t1=t(dist,barrier<=modelR*risk?'확정 스윙':modelR+'R 모형 목표');
   const second=Math.min(2*risk,barrier),t2=second>dist+.1*risk?t(second,'2R 모형 또는 확정 스윙'):null;
   if(!ok(t1.price)||(t2&&!ok(t2.price)))continue;
+  if(isResearchRoute(p.strategy)&&Math.ceil(now/M15)*M15>=Math.min(closeT+validMin*60000,p.asOf+45*60000))continue;
   const dir=s>0?'LONG':'SHORT';
   out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,volRel:v,
    zone:{lo:Math.min(p.level,entry),hi:Math.max(p.level,entry),level:p.level},level:p.level,triggerT:x.t,triggerCloseT:closeT,validUntil:Math.min(closeT+validMin*60000,p.asOf+45*60000),
@@ -95,12 +115,12 @@ export function independentPaper(previous,rows,bars,now){
  const book=previous&&Array.isArray(previous.open)&&Array.isArray(previous.closed)?structuredClone(previous):{open:[],closed:[],seen:{},gaps:0,skipped:0};
  book.seen??={};
  const next=[];
- for(const p of book.open){const r=bars[p.symbol]?advanceTrade(p,bars[p.symbol]):'open';if(r==='open')next.push(p);else if(r==='closed')book.closed.push({...closedRecord(p),strategy:p.strategy});else book.gaps++;}
+ for(const p of book.open){const r=bars[p.symbol]?advanceTrade(p,bars[p.symbol]):'open';if(r==='open')next.push(p);else if(r==='closed')book.closed.push({...closedRecord(p),strategy:p.strategy,...(isResearchRoute(p.strategy)?{pilotExitAt:p.startT+(p.m.wick.n??0)*M15}: {})});else book.gaps++;}
  book.open=next;
  for(const {symbol,ev} of rows){
   const key=symbol+':'+ev.strategy+':'+ev.dir;
   if(now-(book.seen[key]??-Infinity)<2*H1||book.open.some(p=>p.symbol===symbol&&p.strategy===ev.strategy))continue;
-  if(book.open.length>=16||book.open.filter(p=>p.strategy===ev.strategy).length>=4){book.skipped++;continue;}
+  if(book.open.filter(p=>isResearchRoute(p.strategy)===isResearchRoute(ev.strategy)).length>=(isResearchRoute(ev.strategy)?12:16)||book.open.filter(p=>p.strategy===ev.strategy).length>=4){book.skipped++;continue;}
   const p=openTrade(symbol,ev,now);p.strategy=ev.strategy;p.id=key+':'+ev.triggerT;p.startT=Math.ceil(now/M15)*M15;
   book.open.push(p);book.seen[key]=now;
  }
@@ -112,5 +132,35 @@ export function independentSummary(book){
  return Object.fromEntries(Object.keys(INDEPENDENT_LABELS).map(k=>{
   const a=book.closed.filter(p=>p.strategy===k).map(p=>p.res.wick).filter(x=>Number.isFinite(x.net));
   return [k,{open:book.open.filter(p=>p.strategy===k).length,n:a.length,meanNetR:a.length?mean(a.map(x=>x.net)):null,stop:a.filter(x=>x.kind==='stop').length,target:a.filter(x=>x.kind==='target').length}];
+ }));
+}
+
+// The new execution model is NOT the delayed 4H research model. Only its own
+// forward, fee-adjusted closes can pause/re-enable its alert route.
+function researchRows(book,key,dir=null){
+ return (book?.closed??[]).filter(p=>p.strategy===key&&(!dir||p.dir===dir)&&Number.isFinite(p.res?.wick?.net)).sort((a,b)=>(a.pilotExitAt??0)-(b.pilotExitAt??0));
+}
+function researchStats(rows){
+ const a=rows.map(p=>p.res.wick);
+ const n=a.length,wins=a.filter(x=>x.net>0).length;
+ let consecutiveStops=0,maxStops=0;
+ for(const x of a){consecutiveStops=x.kind==='stop'?consecutiveStops+1:0;maxStops=Math.max(maxStops,consecutiveStops);}
+ const stress=a.filter(x=>Number.isFinite(x.netStress));
+ return {n,wins,winRate:n?wins/n:null,meanNetR:n?mean(a.map(x=>x.net)):null,
+  meanStressR:n&&stress.length===n?mean(stress.map(x=>x.netStress)):null,consecutiveStops,maxStops};
+}
+export function researchGate(book,key,dir){
+ if(!isResearchRoute(key))return {ok:true,reason:'legacy'};
+ const all=researchStats(researchRows(book,key).slice(-30));
+ const side=researchStats(researchRows(book,key,dir).slice(-30));
+ const bad=s=>s.consecutiveStops>=5||(s.n>=30&&(s.meanNetR<=0||s.meanStressR===null||s.meanStressR<=0));
+ return {ok:!bad(all)&&!bad(side),reason:bad(all)?'recent-all-deterioration':bad(side)?'recent-direction-deterioration':'experimental',
+   all,side};
+}
+export function researchSummary(book){
+ return Object.fromEntries(Object.keys(RESEARCH_ROUTES).map(k=>{
+  const a=researchRows(book,k),windows=rows=>Object.fromEntries([30,50,100].map(n=>[n,researchStats(rows.slice(-n))]));
+  return [k,{all:windows(a),long:windows(researchRows(book,k,'LONG')),short:windows(researchRows(book,k,'SHORT')),
+   gateLong:researchGate(book,k,'LONG'),gateShort:researchGate(book,k,'SHORT')}];
  }));
 }
