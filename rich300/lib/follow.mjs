@@ -456,7 +456,6 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const action=danger?'정리 검토':protect?'축소 검토':extend?'추가 익절 검토':a.urgent==='tp2'?'잔량 확인':a.urgent==='tp1'?'일부 익절 검토':verdict.startsWith('조건부 유지')?'조건부 유지':'판단 보류';
   const hasAvg=followLevelNumber(avg);
   const reason=danger?'손절 이탈 · 체결 확인':protect?'손절과 잔량 확인':extend?'거래량 돌파 · 체결 후 잔량만':a.urgent?'목표 도달 · 체결 확인':flow;
-  const guard=anchor?'1시간 종가 '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 재점검':'최초 손절 '+fmt(a.stop);
   // Keep the photo and caption tied to the same assessment, without changing orders.
   const favorable=sign>0?resistance:support;
   const direction=sign>0?'상향':'하향';
@@ -464,14 +463,20 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const keep=favorable?'1H 종가 '+fmt(favorable.price)+' '+direction+' 돌파 시 유지 근거 재평가':'유지 근거: 새 확정 구조 확인 필요';
   const invalid=anchor?'1H 종가 '+fmt(anchor.price)+' '+adverseDirection+' 이탈 시 유지 재검토':'방어 구간 미확인 · 최초 손절 기준 우선';
   const plan=followDetailedPlan({signal,market,now});
-  const adjustments=plan.filter(s=>/^(TP[12] 최초|손절 최초)/.test(s));
+  const adjustments=danger||protect?['최초 손절·익절 주문 및 잔량 확인 우선 · 가격 조정 보류']:plan.filter(s=>/^(TP[12] 최초|손절 최초)/.test(s));
+  const stopProposal=adjustments.map(s=>s.match(/당기기 검토 ([0-9.]+)/)).find(Boolean);
+  const tpProposal=adjustments.map(s=>s.includes('보수적 조정 후보')&&s.match(/^(TP[12]).*?→ ([0-9.]+)/)).find(Boolean);
+  const planShort=danger||a.urgent&&!extend?'체결 확인':protect?'조정 보류':[
+    stopProposal?'손절 후보 '+stopProposal[1]:'손절 유지',
+    extend?'익절 연장 '+fmt(volume.candidate):tpProposal?tpProposal[1]+' 후보 '+tpProposal[2]:'TP 유지'
+  ].join(' / ');
   const trendShort=t=>t.state==='up'?'상승':t.state==='down'?'하락':t.state==='flat'?'보합':'판단 보류';
   const footer=[
-    '판단 근거: '+(a.urgent?reason:'1H '+trendShort(a.t1)+' / 4H '+trendShort(a.t4)+' / '+flow),
+    '판단 근거: '+(a.urgent?reason.replace(/ · /g,' / '):'1H '+trendShort(a.t1)+' / 4H '+trendShort(a.t4)+' / '+flow),
     '유지 조건: '+(favorable?'1H '+fmt(favorable.price)+(sign>0?' 위':' 아래')+' 돌파':'확정봉 확인'),
     '유지 재검토: '+(anchor?'1H '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 이탈':'최초 손절 '+fmt(a.stop)),
-    '손절 / 익절: '+(danger||a.urgent?'체결 확인':extend?'연장 '+fmt(volume.candidate):'조정 검토'),
-    '추가 보류 / '+(hasAvg?'기록 평균가 기준':'실제 평균가 미확인')
+    '계획: '+planShort,
+    '추가 보류 / '+(hasAvg?'기록 평균가':'실제 평균가 미확인')
   ];
   const caption=[
     (danger?'🔴':protect?'🟠':extend?'🔵':action==='조건부 유지'?'🟢':'🟡')+' '+signal.symbolId+' '+signal.dir+' · '+action,
