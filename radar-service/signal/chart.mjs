@@ -3,7 +3,7 @@
 // 가격·거래량은 입력(확정 15분봉과 evaluateSignal 결과)만 쓴다. 값이 없으면 그리지 않으며 임의 값을 만들지 않는다. 렌더링 실패는 호출자가 텍스트 알림으로 대체한다.
 import { C, esc, renderPng, textW } from '../chart.mjs';
 import { fmtPrice, priceDecimals } from '../format.mjs';
-import { baseName, signalDeadline, strategyLabel } from './message.mjs';
+import { baseName, signalDeadline, strategyLabel, researchPerformanceLines } from './message.mjs';
 import { btcContextLines } from './btc-context.mjs';
 import { buildReferenceSvg,renderReferenceChart } from './price-chart.mjs';
 
@@ -60,6 +60,7 @@ export function signalCaption(symbol, ev, opts = {}) {
     ...(opts.test ? [`[${TEST_BANNER}]`] : []),
     `${ev.dir === 'LONG' ? '🟢' : '🔴'} 진입 검토 ${ev.dir} | ${baseName(symbol)}`,
     '📌 전략: ' + strategyLabel(ev),
+    ...researchPerformanceLines(ev),
     '🧭 지금: 조건 확정 · 호가 확인',
     ...(ev.fib?.ok && ev.fib.fib ? [
       `📐 FIB 0.5~0.618 · ${f(ev.fib.fib.lo)}~${f(ev.fib.fib.hi)}`,
