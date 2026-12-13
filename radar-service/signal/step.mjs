@@ -13,7 +13,7 @@ import { collect15, collect5 } from './collect.mjs';
 import { evaluateMomentum5m, momentumMessage, momentumMode, allocateLongSlots, MOM5 } from './momentum5m.mjs';
 import { ema as emaSeries } from '../opportunity/indicators.mjs';
 import { evaluateSignal, M15, SIG } from './evaluate.mjs';
-import {structureMode} from './structure-targets.mjs';
+import {structureMode,structureCohort} from './structure-targets.mjs';
 import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary, isResearchRoute, researchMode, researchGate, researchSummary } from './independent-entry.mjs';
 import { btcContext, btcContextLines } from './btc-context.mjs';
 import { briefingSymbols } from './top5-briefing.mjs';
@@ -345,7 +345,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     const picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?
       chooseIndependent(oldRoutes.length?oldRoutes:liveRoutes):null;
     const ev=independentLive&&conflict?{status:'WAIT',why:'전략 방향 충돌'}:picked??original;
-    if(picked){base.independent.selected++;if(isResearchRoute(picked.strategy)){base.independent.research.selected++;picked.researchStats=researchGate(paper?.independent,picked.strategy,picked.dir).all;}}
+    if(picked){base.independent.selected++;if(isResearchRoute(picked.strategy)){base.independent.research.selected++;picked.researchStats=structure?structureCohort(paper?.independent?.closed,picked.strategy):researchGate(paper?.independent,picked.strategy,picked.dir).all;}}
     Object.assign(audit.rows[r.symbol], { stage: '15m-evaluated', decision: ev.status, decisionReason: ev.why ?? ev.reason ?? null, signalDirection: ev.dir ?? r.a.dir ?? null });
     lines.push(summaryLine(r.symbol, ev));
     evaluations.push({ symbol: r.symbol, ev:original, a: r.a, c15: c.c15 }); barsMap[r.symbol] = c.c15;
@@ -555,7 +555,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   // 모의매매 추적: 실제 신호 경로와 완전히 격리한다(예외는 삼키고, 전송하지 않으며, state.signal.paper에만 쓴다).
   let paperChanged = false;
   if (paperOn) {
-    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); paperChanged = true;
+    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); if(structure)base.structurePerformance=structureCohort([...(paper.closed??[]),...(paper.independent?.closed??[])]); paperChanged = true;
       if(compareTf) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
     catch (error) { base.paperError = String(error.message).slice(0, 80); }
   }
