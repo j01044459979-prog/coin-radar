@@ -47,7 +47,7 @@ const result = (m, dir) => {
 
 // 새 모의 거래(진입 후보 이벤트). ev는 evaluateSignal의 CANDIDATE 결과.
 export function openTrade(symbol, ev, now) {
-  return { id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
+  return { id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(ev.targetModel?{targetModel:ev.targetModel}:{}), symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
     m: { wick: newModel(ev.stop, ev.t1.price, 'wick'), close: newModel(ev.stop, ev.t1.price, 'close'), wickT2: newModel(ev.stop, ev.t2?.price ?? ev.t1.price, 'wick') } };
 }
 
@@ -63,7 +63,7 @@ export function advanceTrade(trade, bars) {
   }
   return MODELS.every(k => trade.m[k].done) ? 'closed' : 'open';
 }
-export const closedRecord = trade => ({ id: trade.id, strategy: trade.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', symbol: trade.symbol, dir: trade.dir, triggerT: trade.triggerT, t: trade.startT, entry: trade.m.wick.entry === null ? null : p8(trade.m.wick.entry), riskPct: trade.m.wick.risk > 0 ? r4(trade.m.wick.risk / trade.m.wick.entry * 100) : null, rr1: r4(trade.rr1), net1: r4(trade.net1), volRel: r4(trade.volRel), score: trade.score, btcAlign: trade.btcAlign, stop: p8(trade.stop), t1: p8(trade.t1), t2: trade.t2 === null ? null : p8(trade.t2), res: Object.fromEntries(MODELS.map(k => [k, result(trade.m[k], trade.dir)])) });
+export const closedRecord = trade => ({ id: trade.id, strategy: trade.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(trade.targetModel?{targetModel:trade.targetModel}:{}), symbol: trade.symbol, dir: trade.dir, triggerT: trade.triggerT, t: trade.startT, entry: trade.m.wick.entry === null ? null : p8(trade.m.wick.entry), riskPct: trade.m.wick.risk > 0 ? r4(trade.m.wick.risk / trade.m.wick.entry * 100) : null, rr1: r4(trade.rr1), net1: r4(trade.net1), volRel: r4(trade.volRel), score: trade.score, btcAlign: trade.btcAlign, stop: p8(trade.stop), t1: p8(trade.t1), t2: trade.t2 === null ? null : p8(trade.t2), res: Object.fromEntries(MODELS.map(k => [k, result(trade.m[k], trade.dir)])) });
 
 // 한 번의 실행에서 호출: 새 후보 기록 + 열린 거래 진행. candidates: [{ symbol, ev, a, c15 }] (모든 점검 코인의 평가 결과), bars: { SYMBOL: 확정 15분봉[] }
 export function paperStep(paper, { evaluations, bars, now }) {
