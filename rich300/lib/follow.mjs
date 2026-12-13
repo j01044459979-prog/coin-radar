@@ -460,7 +460,7 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const favorable=sign>0?resistance:support;
   const direction=sign>0?'상향':'하향';
   const adverseDirection=sign>0?'하향':'상향';
-  const keep=favorable?'1H 종가 '+fmt(favorable.price)+' '+direction+' 돌파 시 유지 근거 재평가':'유지 근거: 새 확정 구조 확인 필요';
+  const keep=favorable?'1H 종가 '+fmt(favorable.price)+' '+direction+' 돌파 시 유지 근거 재평가':'새 확정 구조 확인 필요';
   const invalid=anchor?'1H 종가 '+fmt(anchor.price)+' '+adverseDirection+' 이탈 시 유지 재검토':'방어 구간 미확인 · 최초 손절 기준 우선';
   const plan=followDetailedPlan({signal,market,now});
   const adjustments=danger||protect?['최초 손절·익절 주문 및 잔량 확인 우선 · 가격 조정 보류']:plan.filter(s=>/^(TP[12] 최초|손절 최초)/.test(s));
@@ -471,8 +471,13 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
     extend?'익절 연장 '+fmt(volume.candidate):tpProposal?tpProposal[1]+' 후보 '+tpProposal[2]:'TP 유지'
   ].join(' / ');
   const trendShort=t=>t.state==='up'?'상승':t.state==='down'?'하락':t.state==='flat'?'보합':'판단 보류';
+  const btcLine=evidence.find(s=>s.startsWith('BTC'));
+  const emaLines=evidence.filter(s=>/^[14]H( 종가|: 확정 EMA)/.test(s));
+  const hold=action==='판단 보류' && a.status==='추세 유지'
+    ? !btcLine||btcLine.startsWith('BTC:')?'BTC 미확인':btcLine.includes('역행')?'BTC 역행':!anchor?'지지 저항 미확인':'확정봉 미확인'
+    : '';
   const footer=[
-    '판단 근거: '+(a.urgent?reason.replace(/ · /g,' / '):'1H '+trendShort(a.t1)+' / 4H '+trendShort(a.t4)+' / '+flow),
+    '판단 근거: '+(a.urgent?reason.replace(/ · /g,' / '):'1H '+trendShort(a.t1)+' / 4H '+trendShort(a.t4)+' / '+(hold==='BTC 역행'?(sign>0?'BTC 하락':'BTC 상승'):hold||flow)),
     '유지 조건: '+(favorable?'1H '+fmt(favorable.price)+(sign>0?' 위':' 아래')+' 돌파':'확정봉 확인'),
     '유지 재검토: '+(anchor?'1H '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 이탈':'최초 손절 '+fmt(a.stop)),
     '계획: '+planShort,
@@ -481,6 +486,7 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const caption=[
     (danger?'🔴':protect?'🟠':extend?'🔵':action==='조건부 유지'?'🟢':'🟡')+' '+signal.symbolId+' '+signal.dir+' · '+action,
     '판단 근거: '+a.why+' '+flow,
+    ...(hold?['보류 사유: '+hold+(btcLine&&hold==='BTC 역행'?' · '+btcLine:'')]:[]),
     a.trendText+' · '+a.m15Text,
     '유지 강화: '+keep,
     '유지 무효 점검: '+invalid,
@@ -489,7 +495,8 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
     '대응: '+(action==='판단 보류'?'확정봉 근거 재확인, 최초 손절 확대 금지.':a.next),
     '다음 점검: '+a.trigger,
     ...adjustments,
-    ...(extend?['잔량 연장 후보 '+fmt(volume.candidate)+' · 실제 익절 체결 후만 검토']:[])
+    ...(extend?['잔량 연장 후보 '+fmt(volume.candidate)+' · 실제 익절 체결 후만 검토']:[]),
+    ...emaLines
   ].join('\n');
   // Keep the main risk/conditions above optional detail, inside Telegram photo limit.
   const safeCaption=Array.from(caption).slice(0,960).join('');

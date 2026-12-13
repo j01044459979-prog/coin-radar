@@ -310,6 +310,11 @@ test('mobile review: decision footer, explicit risk conditions, closed candles a
  assert.equal(img.chart.footer.length,5);
  for(const label of ['판단 근거','유지 강화','유지 무효 점검','손절 기준','추가 진입','다음 점검'])assert.ok(img.caption.includes(label),label);
  assert.match(img.caption,/추가 진입: 보류/);
+ assert.match(img.caption,/보류 사유: BTC 미확인/);
+ assert.match(img.chart.footer[0],/BTC 미확인/);
+ assert.match(img.caption,/1H 종가 .*EMA20 .*EMA50 /);
+ assert.match(img.caption,/4H 종가 .*EMA20 .*EMA50 /);
+ assert.equal(followImageData({signal:SIG,market:m,btcMarket:m,now:NOW}).chart.action,'조건부 유지');
  assert.match(img.chart.footer[2],/유지 재검토/);
  assert.equal(img.chart.avg,null);
  assert.equal(draw({...m,price:1.12}).chart.action,'정리 검토');
