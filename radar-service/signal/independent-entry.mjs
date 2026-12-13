@@ -96,6 +96,7 @@ export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=4
   const t1=t(dist,barrier<=modelR*risk?'확정 스윙':modelR+'R 모형 목표');
   const second=Math.min(2*risk,barrier),t2=second>dist+.1*risk?t(second,'2R 모형 또는 확정 스윙'):null;
   if(!ok(t1.price)||(t2&&!ok(t2.price)))continue;
+  if(isResearchRoute(p.strategy)&&Math.ceil(now/M15)*M15>=Math.min(closeT+validMin*60000,p.asOf+45*60000))continue;
   const dir=s>0?'LONG':'SHORT';
   out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,volRel:v,
    zone:{lo:Math.min(p.level,entry),hi:Math.max(p.level,entry),level:p.level},level:p.level,triggerT:x.t,triggerCloseT:closeT,validUntil:Math.min(closeT+validMin*60000,p.asOf+45*60000),
@@ -114,7 +115,7 @@ export function independentPaper(previous,rows,bars,now){
  const book=previous&&Array.isArray(previous.open)&&Array.isArray(previous.closed)?structuredClone(previous):{open:[],closed:[],seen:{},gaps:0,skipped:0};
  book.seen??={};
  const next=[];
- for(const p of book.open){const r=bars[p.symbol]?advanceTrade(p,bars[p.symbol]):'open';if(r==='open')next.push(p);else if(r==='closed')book.closed.push({...closedRecord(p),strategy:p.strategy});else book.gaps++;}
+ for(const p of book.open){const r=bars[p.symbol]?advanceTrade(p,bars[p.symbol]):'open';if(r==='open')next.push(p);else if(r==='closed')book.closed.push({...closedRecord(p),strategy:p.strategy,...(isResearchRoute(p.strategy)?{pilotExitAt:p.startT+(p.m.wick.n??0)*M15}: {})});else book.gaps++;}
  book.open=next;
  for(const {symbol,ev} of rows){
   const key=symbol+':'+ev.strategy+':'+ev.dir;
@@ -137,7 +138,7 @@ export function independentSummary(book){
 // The new execution model is NOT the delayed 4H research model. Only its own
 // forward, fee-adjusted closes can pause/re-enable its alert route.
 function researchRows(book,key,dir=null){
- return (book?.closed??[]).filter(p=>p.strategy===key&&(!dir||p.dir===dir)&&Number.isFinite(p.res?.wick?.net));
+ return (book?.closed??[]).filter(p=>p.strategy===key&&(!dir||p.dir===dir)&&Number.isFinite(p.res?.wick?.net)).sort((a,b)=>(a.pilotExitAt??0)-(b.pilotExitAt??0));
 }
 function researchStats(rows){
  const a=rows.map(p=>p.res.wick);
