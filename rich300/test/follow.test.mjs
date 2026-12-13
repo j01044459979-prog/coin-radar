@@ -299,17 +299,31 @@ test('거래량 연장은 확정 방향 돌파와 상위 추세가 동반된 잔
   assert.equal(followVolumeDecision({signal:long,market:lm,now:NOW}).extend,true);
 });
 
-test('mobile review: three lines, closed candles, volume context and stop priority',()=>{
+test('mobile review: decision footer, explicit risk conditions, closed candles and stop priority',()=>{
  const m=market(NOW), draw=market=>followImageData({signal:SIG,market,now:NOW});
  const img=draw(m);
  assert.deepEqual(img.chart.ratios,[1,1,1]);
  assert.equal(img.chart.bars.length,32);
  assert.equal(img.chart.ema50.length,32);
  assert.equal(img.chart.ma.at(-1),100);
- assert.equal(img.caption.split('\n').length,3);
- assert.ok(img.caption.length<150);
+ assert.ok(img.caption.length<=1000);
+ assert.equal(img.chart.footer.length,5);
+ for(const label of ['판단 근거','유지 강화','유지 무효 점검','손절 기준','추가 진입','다음 점검'])assert.ok(img.caption.includes(label),label);
+ assert.match(img.caption,/추가 진입: 보류/);
+ assert.match(img.caption,/보류 사유: BTC 미확인/);
+ assert.match(img.chart.footer[0],/BTC 미확인/);
+ assert.match(img.caption,/1H 종가 .*EMA20 .*EMA50 /);
+ assert.match(img.caption,/4H 종가 .*EMA20 .*EMA50 /);
+ assert.equal(followImageData({signal:SIG,market:m,btcMarket:m,now:NOW}).chart.action,'조건부 유지');
+ assert.match(img.chart.footer[2],/유지 재검토/);
  assert.equal(img.chart.avg,null);
  assert.equal(draw({...m,price:1.12}).chart.action,'정리 검토');
+ assert.doesNotMatch(draw({...m,price:1.12}).chart.footer[1],/유지 조건/);
+ for(const [signal,price] of [[SIG,1.099],[{...SIG,dir:'LONG',stop:'0.9',tp1:'1.1',tp2:'1.2'},.901]]){
+   const near=followImageData({signal,market:{...m,price},now:NOW});
+   assert.match(near.chart.footer[2],/최초 손절/);
+   assert.match(near.caption,/최초 손절 .*우선 · 확정봉을 기다리지 않음/);
+ }
  assert.equal(draw({...m,bars4h:m.bars4h.slice(0,-1)}),null);
  assert.equal(draw({...m,bars4h:m.bars4h.map(b=>({...b,v:0}))}).chart.ratios[2],null);
  const flat=draw({...m,bars15m:m.bars15m.map(b=>({...b,v:0}))});
@@ -321,16 +335,16 @@ test('mobile review: three lines, closed candles, volume context and stop priori
  assert.equal(flow.up,1);assert.equal(flow.divergence,false);
 });
 
-test('GAS mobile chart renders a valid 1080x1380 indexed PNG without network calls',async()=>{
+test('GAS mobile chart renders a valid 1080x1680 indexed PNG without network calls',async()=>{
  const {readFileSync}=await import('node:fs'),vm=await import('node:vm'),{inflateSync}=await import('node:zlib');
  const source=readFileSync(new URL('../apps-script/Code.gs',import.meta.url),'utf8');
  const render=vm.runInNewContext(source+'\nrich300ChartPng_',{}, {timeout:5000});
  const img=followImageData({signal:SIG,market:market(NOW),now:NOW});
  const bytes=Buffer.from(render(img));
  assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
- assert.equal(bytes.readUInt32BE(16),1080);assert.equal(bytes.readUInt32BE(20),1380);
+ assert.equal(bytes.readUInt32BE(16),1080);assert.equal(bytes.readUInt32BE(20),1680);
  const id=bytes.indexOf('IDAT'), raw=inflateSync(bytes.subarray(id+4,id+4+bytes.readUInt32BE(id-4)));
- assert.equal(raw.length,1081*1380);
- for(let i=0;i<1380;i++)assert.equal(raw[i*1081],0);
+ assert.equal(raw.length,1081*1680);
+ for(let i=0;i<1680;i++)assert.equal(raw[i*1081],0);
  assert.ok(raw.includes(4)&&raw.includes(5)&&raw.includes(7));
 });
