@@ -101,7 +101,7 @@ export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=4
   if(!ok(t1.price)||(t2&&!ok(t2.price)))continue;
   if(isResearchRoute(p.strategy)&&Math.ceil(now/M15)*M15>=Math.min(closeT+validMin*60000,p.asOf+45*60000))continue;
   const dir=s>0?'LONG':'SHORT';
-  out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,...(structure?{targetModel:'structure-v1',stopReason:p.stopReason??({ 'ind-box':'1H 돌파 봉 및 박스 경계 무효','ind-squeeze':'1H 압축 돌파 봉 및 경계 무효','ind-level':'1H 반전 봉 극값 이탈','ind-failed':'4H 가짜 돌파 봉 극값 이탈','ind-donchian':'채널 돌파 무효선','ind-accum':'매집 재지지 무효선'}[p.strategy]??'기존 전략 무효선')}:{}),volRel:v,
+  out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,...(structure?{targetModel:'structure-v1',conditionalExtension:plan?.conditionalExtension??null,stopReason:p.stopReason??({ 'ind-box':'1H 돌파 봉 및 박스 경계 무효','ind-squeeze':'1H 압축 돌파 봉 및 경계 무효','ind-level':'1H 반전 봉 극값 이탈','ind-failed':'4H 가짜 돌파 봉 극값 이탈','ind-donchian':'채널 돌파 무효선','ind-accum':'매집 재지지 무효선'}[p.strategy]??'기존 전략 무효선')}:{}),volRel:v,
    zone:{lo:Math.min(p.level,entry),hi:Math.max(p.level,entry),level:p.level},level:p.level,triggerT:x.t,triggerCloseT:closeT,validUntil:Math.min(closeT+validMin*60000,p.asOf+45*60000),
    zoneKey:'IND:'+p.strategy+':'+dir+':'+Number(p.level).toPrecision(8),score:60,stageLabel:'개별 전략 실험',blockers:[],tags:[],
    evidence:[...p.evidence,'15m 확정 · 비용 후 '+t1.net.toFixed(2)+'R · '+t1.source]});
