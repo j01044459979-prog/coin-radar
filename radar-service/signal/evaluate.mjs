@@ -70,7 +70,7 @@ export function evaluateSignal({ a, c15, c1h, c4h, now }, { minRR = 1.2, validMi
   const mk = o => (o ? { price: o.price, pct: pctOf(o.price, entry), rr: o.rr, net: o.rr - costR, source: o.source } : null);
   const plan=structure?structureTargets({entry,stop,dir:a.dir,c15,c1h,c4h,now,atr1:a1,obstacles:a.obstacles,costPct:P.costPct}):null;
   const T1 = structure?(plan?.t1??null):mk(t1), T2 = structure?(plan?.t2??null):mk(t2);
-  if (!T1) block('target', structure?'근거 있는 1차 목표 없음 또는 너무 가까운 장애물':'1차 목표 산정 불가(1R 이상 거리의 반대편 확정 구간 없음)'); else if ((structure?T1.netPayoff:T1.net) < minRR) block('target', `가까운 1차 목표 비용 반영 손익비 ${f2(structure?T1.netPayoff:T1.net)}로 부족(기준 ${minRR})`);
+  if (!T1) block('target', structure?'근거 있는 1차 목표 없음 또는 너무 가까운 장애물':'1차 목표 산정 불가(1R 이상 거리의 반대편 확정 구간 없음)'); else if ((structure?T1.netPayoff:T1.net) < minRR) block('target', structure?`가까운 1차 목표 비용 반영 손익비 ${f2(T1.netPayoff)}로 부족(기준 ${minRR})`:`1차 목표 비용 반영 손익비 ${f2(T1.net)}R로 부족(기준 ${minRR}R)`);
 
   const base0 = { dir: a.dir, entry, stop, riskAbs: risk, riskPct: risk / entry * 100, riskAtr, costR, costPct: P.costPct, t1: T1, t2: T2, ...(structure?{targetModel:'structure-v1',stopReason:'1H 눌림 극값·지지저항 구조 무효화'}:{}), volRel, zone: z, level, triggerT: last.t, triggerCloseT: closeT, validUntil: closeT + validMin * 60000, zoneKey: `${a.dir}:${Number(z.level).toPrecision(8)}`, score: a.score?.total ?? null, btcAlign: a.metrics.btcAlign, stageLabel: a.stageLabel };
   if (blockers.length) return { status: 'OBSERVE', ...base0, blockers, tags };
