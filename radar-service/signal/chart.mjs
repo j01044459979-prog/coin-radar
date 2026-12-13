@@ -4,6 +4,7 @@
 import { C, esc, renderPng, textW } from '../chart.mjs';
 import { fmtPrice, priceDecimals } from '../format.mjs';
 import { baseName, signalDeadline, strategyLabel, researchPerformanceLines } from './message.mjs';
+import {structureTargetLines} from './structure-targets.mjs';
 import { btcContextLines } from './btc-context.mjs';
 import { buildReferenceSvg,renderReferenceChart } from './price-chart.mjs';
 
@@ -69,7 +70,8 @@ export function signalCaption(symbol, ev, opts = {}) {
     `💰 진입 관심가 ${f(ev.entry)}`,
     `🛑 손절 기준 ${f(ev.stop)} · 가격 ${signPct((ev.stop - ev.entry) / ev.entry * 100)}`,
     `🎯 1차 ${f(ev.t1.price)} (${signPct(ev.t1.pct)})${ev.t2 ? ` · 2차 ${f(ev.t2.price)} (${signPct(ev.t2.pct)})` : ''}`,
-    `⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
+    ev.t1.structure?`⚖️ 1차 가격 손익비 1:${ev.t1.rr.toFixed(2)}`:`⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
+    ...structureTargetLines(ev),
     ...btcContextLines(opts.btc, symbol, ev.dir),
     timing.deadlineLine,
     ...(timing.remainingLine ? [timing.remainingLine] : []),
@@ -142,7 +144,7 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   add(`<text x="${W - X0}" y="98" font-size="22" text-anchor="end" fill="${C.muted}">15분봉 확정 · OKX 선물</text>`);
   add(`<text x="${X0}" y="140" font-size="26" fill="${C.text}">생성 ${esc(kstDate(ev.triggerCloseT))} KST   유효 ~${esc(kst(ev.validUntil))} KST (${Math.round((ev.validUntil - ev.triggerCloseT) / 60000)}분)</text>`);
   // 핵심 수치 카드 3개: 손익비·손절폭·거래량
-  const cards = [['손익비 (비용 반영)', `${ev.t1.net.toFixed(2)}R`, accent], ['손절폭', `${ev.riskPct.toFixed(2)}%`, C.text], ['거래량', `×${ev.volRel.toFixed(1)}`, C.text]];
+  const cards = [['손익비 (비용 반영)', ev.t1.structure?`1:${ev.t1.netPayoff.toFixed(2)}`:`${ev.t1.net.toFixed(2)}R`, accent], ['손절폭', `${ev.riskPct.toFixed(2)}%`, C.text], ['거래량', `×${ev.volRel.toFixed(1)}`, C.text]];
   cards.forEach(([k, v, col], i) => {
     const cx = X0 + i * 349, cwid = 333;
     add(`<rect x="${cx}" y="168" width="${cwid}" height="118" rx="16" fill="${C.panel}" stroke="${C.grid}"/>`);

@@ -7,6 +7,7 @@ import {accumulationRetest} from './accumulation.mjs';
 import {reversal} from './multi-study.mjs';
 import {openTrade,advanceTrade,closedRecord} from './paper.mjs';
 import {rules as tenRules} from './ten-rules.mjs';
+import {structureTargets} from './structure-targets.mjs';
 
 export const INDEPENDENT_LABELS=Object.freeze({
  'ind-box':'박스권 돌파','ind-squeeze':'변동성 압축 돌파','ind-level':'지지·저항 반전',
@@ -26,7 +27,7 @@ function closed(raw,tf,now,n){
 }
 function vol(a){const q=a.slice(-21,-1).map(b=>b.q);return q.length===20&&q.every(v=>Number.isFinite(v)&&v>=0)&&mean(q)>0&&Number.isFinite(a.at(-1).q)?a.at(-1).q/mean(q):null;}
 function width(a){const c=a.map(b=>b.c),m=mean(c);return Math.sqrt(mean(c.map(x=>(x-m)**2)))/m;}
-export function independentSetups(c1,c4,now,anchor=null,{research=false}={}){
+export function independentSetups(c1,c4,now,anchor=null,{research=false,structure=false}={}){
  const h=closed(c1,H1,now,60),f=closed(c4,H4,now,24);
  if(!h.length)return [];
  const x=h.at(-1),asOf=x.t+H1,a=atr(h,14).at(-1),v=vol(h),out=[];
@@ -62,15 +63,16 @@ export function independentSetups(c1,c4,now,anchor=null,{research=false}={}){
    for(const [strategy,name] of Object.entries(RESEARCH_ROUTES)){
     const side=source.signals[name];
     if(side!==1&&side!==-1)continue;
-    const stop=last.c-side*1.5*source.atr;
-    if(ok(stop))out.push({strategy,side,level:last.c,stop,close:last.c,asOf:source.at,atr:source.atr,
+    const previous=f.at(-2);
+    const stop=structure?(side>0?Math.min(last.l,previous.l):Math.max(last.h,previous.h))-side*.2*a:last.c-side*1.5*source.atr;
+    if(ok(stop))out.push({strategy,side,level:last.c,stop,close:last.c,asOf:source.at,atr:structure?a:source.atr,stopReason:structure?'4H 반전 봉과 직전 봉 극값 이탈':undefined,
       evidence:['4H '+name+' 확정 반전 · 기존 연구 규칙','실험 진입 모형 · 기존 연구 승률과 별개']});
    }
   }
  }
  return out;
 }
-export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=45}={}){
+export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=45,structure=false}={}){
  const b=closed(c15,M15,now,60);if(!b.length)return [];
  const x=b.at(-1),v=vol(b),closeT=x.t+M15;
  if(!Number.isFinite(v)||now-closeT>20*60000)return [];
@@ -91,14 +93,15 @@ export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=4
   const distances=levels.map(y=>(y-entry)*s).sort((a,b)=>a-b),barrier=distances[0]??Infinity;
   const modelR=isResearchRoute(p.strategy)?2:1.5;
   const costR=entry*SIG.costPct/100/risk,dist=Math.min(modelR*risk,barrier);
-  if(dist/risk-costR<minRR)continue;
+  const plan=structure?structureTargets({entry,stop,dir:s>0?'LONG':'SHORT',c15,c1h:c1,c4h:c4,now,atr1:p.atr,strategy:p.strategy,costPct:SIG.costPct}):null;
+  if(structure?(!plan?.t1||plan.t1.netPayoff<minRR):dist/risk-costR<minRR)continue;
   const t=(d,source)=>({price:entry+s*d,pct:s*d/entry*100,rr:d/risk,net:d/risk-costR,source});
-  const t1=t(dist,barrier<=modelR*risk?'확정 스윙':modelR+'R 모형 목표');
-  const second=Math.min(2*risk,barrier),t2=second>dist+.1*risk?t(second,'2R 모형 또는 확정 스윙'):null;
+  const t1=structure?plan.t1:t(dist,barrier<=modelR*risk?'확정 스윙':modelR+'R 모형 목표');
+  const second=Math.min(2*risk,barrier),t2=structure?plan.t2:second>dist+.1*risk?t(second,'2R 모형 또는 확정 스윙'):null;
   if(!ok(t1.price)||(t2&&!ok(t2.price)))continue;
   if(isResearchRoute(p.strategy)&&Math.ceil(now/M15)*M15>=Math.min(closeT+validMin*60000,p.asOf+45*60000))continue;
   const dir=s>0?'LONG':'SHORT';
-  out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,volRel:v,
+  out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,...(structure?{targetModel:'structure-v1',conditionalExtension:plan?.conditionalExtension??null,stopReason:p.stopReason??({ 'ind-box':'1H 돌파 봉 및 박스 경계 무효','ind-squeeze':'1H 압축 돌파 봉 및 경계 무효','ind-level':'1H 반전 봉 극값 이탈','ind-failed':'4H 가짜 돌파 봉 극값 이탈','ind-donchian':'채널 돌파 무효선','ind-accum':'매집 재지지 무효선'}[p.strategy]??'기존 전략 무효선')}:{}),volRel:v,
    zone:{lo:Math.min(p.level,entry),hi:Math.max(p.level,entry),level:p.level},level:p.level,triggerT:x.t,triggerCloseT:closeT,validUntil:Math.min(closeT+validMin*60000,p.asOf+45*60000),
    zoneKey:'IND:'+p.strategy+':'+dir+':'+Number(p.level).toPrecision(8),score:60,stageLabel:'개별 전략 실험',blockers:[],tags:[],
    evidence:[...p.evidence,'15m 확정 · 비용 후 '+t1.net.toFixed(2)+'R · '+t1.source]});
@@ -137,8 +140,8 @@ export function independentSummary(book){
 
 // The new execution model is NOT the delayed 4H research model. Only its own
 // forward, fee-adjusted closes can pause/re-enable its alert route.
-function researchRows(book,key,dir=null){
- return (book?.closed??[]).filter(p=>p.strategy===key&&(!dir||p.dir===dir)&&Number.isFinite(p.res?.wick?.net)).sort((a,b)=>(a.pilotExitAt??0)-(b.pilotExitAt??0));
+function researchRows(book,key,dir=null,model=null){
+ return (book?.closed??[]).filter(p=>p.strategy===key&&(!dir||p.dir===dir)&&(!model||p.targetModel===model)&&Number.isFinite(p.res?.wick?.net)).sort((a,b)=>(a.pilotExitAt??0)-(b.pilotExitAt??0));
 }
 function researchStats(rows){
  const a=rows.map(p=>p.res.wick);
@@ -149,18 +152,18 @@ function researchStats(rows){
  return {n,wins,winRate:n?wins/n:null,meanNetR:n?mean(a.map(x=>x.net)):null,
   meanStressR:n&&stress.length===n?mean(stress.map(x=>x.netStress)):null,consecutiveStops,maxStops};
 }
-export function researchGate(book,key,dir){
+export function researchGate(book,key,dir,model=null){
  if(!isResearchRoute(key))return {ok:true,reason:'legacy'};
- const all=researchStats(researchRows(book,key).slice(-30));
- const side=researchStats(researchRows(book,key,dir).slice(-30));
+ const all=researchStats(researchRows(book,key,null,model).slice(-30));
+ const side=researchStats(researchRows(book,key,dir,model).slice(-30));
  const bad=s=>s.consecutiveStops>=5||(s.n>=30&&(s.meanNetR<=0||s.meanStressR===null||s.meanStressR<=0));
  return {ok:!bad(all)&&!bad(side),reason:bad(all)?'recent-all-deterioration':bad(side)?'recent-direction-deterioration':'experimental',
    all,side};
 }
-export function researchSummary(book){
+export function researchSummary(book,model=null){
  return Object.fromEntries(Object.keys(RESEARCH_ROUTES).map(k=>{
-  const a=researchRows(book,k),windows=rows=>Object.fromEntries([30,50,100].map(n=>[n,researchStats(rows.slice(-n))]));
-  return [k,{all:windows(a),long:windows(researchRows(book,k,'LONG')),short:windows(researchRows(book,k,'SHORT')),
-   gateLong:researchGate(book,k,'LONG'),gateShort:researchGate(book,k,'SHORT')}];
+  const a=researchRows(book,k,null,model),windows=rows=>Object.fromEntries([30,50,100].map(n=>[n,researchStats(rows.slice(-n))]));
+  return [k,{all:windows(a),long:windows(researchRows(book,k,'LONG',model)),short:windows(researchRows(book,k,'SHORT',model)),
+   gateLong:researchGate(book,k,'LONG',model),gateShort:researchGate(book,k,'SHORT',model)}];
  }));
 }

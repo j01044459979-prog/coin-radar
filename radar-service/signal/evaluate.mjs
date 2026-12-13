@@ -11,6 +11,7 @@
 //  · 목표 1·2차 = 기존 분석이 찾은 반대편 확정 구간(4H 스윙·최근 72시간 고저점). 계산 근거가 없으면 만들지 않고 진입 후보로도 올리지 않는다
 //  · 손익비 = 목표까지 거리 ÷ 손절까지 거리. 비용(수수료·슬리피지 왕복 COST_PCT%)을 R로 환산해 뺀 순손익비로 최소 기준을 판단한다
 import { fmtPrice } from '../format.mjs';
+import {structureTargets} from './structure-targets.mjs';
 
 export const M15 = 15 * 60000;
 export const SIG = Object.freeze({
@@ -28,7 +29,7 @@ const f2 = x => Number(x).toFixed(2);
 const pctOf = (v, base) => (v - base) / base * 100;
 
 // ignore: 백테스트 대조군 전용(예: ['trigger','volume']으로 '맥락만' 판정). 운영 경로는 쓰지 않는다. 막힘 이유마다 tags에 분류가 들어간다.
-export function evaluateSignal({ a, c15, now }, { minRR = 1.2, validMin = 45, P = SIG, ignore = [] } = {}) {
+export function evaluateSignal({ a, c15, c1h, c4h, now }, { minRR = 1.2, validMin = 45, P = SIG, ignore = [], structure = false } = {}) {
   const wait = why => ({ status: 'WAIT', why, blockers: [why] });
   if (!a || a.status !== 'ok') return wait(`4H·1H 분석 불가(${a?.reason ?? '데이터 없음'})`);
   if (a.stage < 2 || !a.dir || !a.zone || !a.plan) return wait(a.stage === 1 ? '1H 눌림 구조 미충족(구간 접근 단계)' : '4H 추세·1H 눌림 조건 미충족');
@@ -67,10 +68,11 @@ export function evaluateSignal({ a, c15, now }, { minRR = 1.2, validMin = 45, P 
   const t1 = cand.find(o => o.rr >= P.firstTargetMinR) ?? null, t2 = t1 ? cand.find(o => o.rr >= t1.rr + P.t2ExtraR) ?? null : null;
   const costR = entry * P.costPct / 100 / risk;
   const mk = o => (o ? { price: o.price, pct: pctOf(o.price, entry), rr: o.rr, net: o.rr - costR, source: o.source } : null);
-  const T1 = mk(t1), T2 = mk(t2);
-  if (!T1) block('target', '1차 목표 산정 불가(1R 이상 거리의 반대편 확정 구간 없음)'); else if (T1.net < minRR) block('target', `1차 목표 비용 반영 손익비 ${f2(T1.net)}R로 부족(기준 ${minRR}R)`);
+  const plan=structure?structureTargets({entry,stop,dir:a.dir,c15,c1h,c4h,now,atr1:a1,obstacles:a.obstacles,costPct:P.costPct}):null;
+  const T1 = structure?(plan?.t1??null):mk(t1), T2 = structure?(plan?.t2??null):mk(t2);
+  if (!T1) block('target', structure?'근거 있는 1차 목표 없음 또는 너무 가까운 장애물':'1차 목표 산정 불가(1R 이상 거리의 반대편 확정 구간 없음)'); else if ((structure?T1.netPayoff:T1.net) < minRR) block('target', structure?`가까운 1차 목표 비용 반영 손익비 ${f2(T1.netPayoff)}로 부족(기준 ${minRR})`:`1차 목표 비용 반영 손익비 ${f2(T1.net)}R로 부족(기준 ${minRR}R)`);
 
-  const base0 = { dir: a.dir, entry, stop, riskAbs: risk, riskPct: risk / entry * 100, riskAtr, costR, costPct: P.costPct, t1: T1, t2: T2, volRel, zone: z, level, triggerT: last.t, triggerCloseT: closeT, validUntil: closeT + validMin * 60000, zoneKey: `${a.dir}:${Number(z.level).toPrecision(8)}`, score: a.score?.total ?? null, btcAlign: a.metrics.btcAlign, stageLabel: a.stageLabel };
+  const base0 = { dir: a.dir, entry, stop, riskAbs: risk, riskPct: risk / entry * 100, riskAtr, costR, costPct: P.costPct, t1: T1, t2: T2, ...(structure?{targetModel:'structure-v1',conditionalExtension:plan?.conditionalExtension??null,stopReason:'1H 눌림 극값·지지저항 구조 무효화'}:{}), volRel, zone: z, level, triggerT: last.t, triggerCloseT: closeT, validUntil: closeT + validMin * 60000, zoneKey: `${a.dir}:${Number(z.level).toPrecision(8)}`, score: a.score?.total ?? null, btcAlign: a.metrics.btcAlign, stageLabel: a.stageLabel };
   if (blockers.length) return { status: 'OBSERVE', ...base0, blockers, tags };
   const L2 = L ? '상승' : '하락';
   return {

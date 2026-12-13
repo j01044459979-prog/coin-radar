@@ -3,6 +3,7 @@
 import { bold, escHtml, fmtPrice, htmlToPlain } from '../format.mjs';
 import { btcContextLines } from './btc-context.mjs';
 import { INDEPENDENT_LABELS, isResearchRoute } from './independent-entry.mjs';
+import {structureTargetLines} from './structure-targets.mjs';
 
 export const SIGNAL_DISCLAIMER = '※ 판단 보조용 · 주문 권고 아님\n※ 미검증 규칙 · 비용 왕복 {cost}% 가정';
 // 화면 폭 근사(한글·전각·이모지 2, 그 밖 1). 모바일 말풍선은 대략 폭 40~44에서 줄이 꺾인다.
@@ -54,11 +55,13 @@ export function candidateMessage(symbol, ev, { now, btc } = {}) {
   lines.push(`🎯 1차 ${fmtPrice(ev.t1.price)} (${pct(ev.t1.pct)})`);
   lines.push(ev.t2 ? `🎯 2차 ${fmtPrice(ev.t2.price)} (${pct(ev.t2.pct)})` : '🎯 2차 산정 불가');
   const r = x => x.toFixed(2);
-  lines.push(`⚖️ 손익비 1차 ${r(ev.t1.rr)}R${ev.t2 ? ` · 2차 ${r(ev.t2.rr)}R` : ''}`, `   비용 반영 1차 ${r(ev.t1.net)}R${ev.t2 ? ` · 2차 ${r(ev.t2.net)}R` : ''}`);
+  lines.push(`⚖️ 손익비 1차 ${r(ev.t1.rr)}R${ev.t2 ? ` · 2차 ${r(ev.t2.rr)}R` : ''}`);
+  if(!ev.t1.structure)lines.push(`   비용 반영 1차 ${r(ev.t1.net)}R${ev.t2 ? ` · 2차 ${r(ev.t2.net)}R` : ''}`);
   if (ev.strategy === 'ema-pullback') lines.push(
     `📊 EMA 조건점수 ${Number.isFinite(ev.score) ? Math.round(ev.score) + '/100' : '미산정'}`,
     '   기존 돌파 점수와 별개 · 승률 아님'
   );
+  if(ev.t1.structure)lines.push(...structureTargetLines(ev).map(escHtml));
   lines.push('', '📈 근거', ...ev.evidence.slice(0, 3).map(e => `• ${escHtml(e)}`));
   lines.push('', `⚠️ 가격 손절폭 ${ev.riskPct.toFixed(2)}%`, '   실제 체결가에 따라 달라짐');
   lines.push('', ...btcContextLines(btc, symbol, ev.dir));

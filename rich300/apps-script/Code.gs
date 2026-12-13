@@ -2942,8 +2942,10 @@ const followLevelBars = (bars, count, step, now) => {
 function followLevels({ market, now }) {
   const price = followPrice(market && market.price);
   if (!Number.isFinite(price) || !Number.isFinite(now)) return { ok: false, reason: '시세 확인 불가' };
-  const h = followLevelBars(market.bars1h, 36, FOLLOW_HOUR_MS, now);
-  const f = followLevelBars(market.bars4h, 18, 4 * FOLLOW_HOUR_MS, now);
+  const h = followLevelBars(market.bars1h, Math.min(150, Math.max(36, (market.bars1h || []).length)), FOLLOW_HOUR_MS, now)
+    || followLevelBars(market.bars1h, 36, FOLLOW_HOUR_MS, now);
+  const f = followLevelBars(market.bars4h, Math.min(180, Math.max(18, (market.bars4h || []).length)), 4 * FOLLOW_HOUR_MS, now)
+    || followLevelBars(market.bars4h, 18, 4 * FOLLOW_HOUR_MS, now);
   if (!h || !f) return { ok: false, reason: '확정 1H/4H 봉 누락·지연 또는 가격 오류' };
   const raw = [];
   const put = (priceValue, kind, source) => { if (followLevelNumber(priceValue)) raw.push({ price: priceValue, kind, source }); };
@@ -2960,10 +2962,30 @@ function followLevels({ market, now }) {
     put(Math.max(...bars.map(b => b.h)), '저항', source + ' 고점');
     put(Math.min(...bars.map(b => b.l)), '지지', source + ' 저점');
   }
+  for (const days of [7,14,30]) {
+    const n=days*6;if(f.length<n)continue;
+    const b=f.slice(-n);
+    put(Math.max(...b.map(x=>x.h)), '저항', days+'일 고점');
+    put(Math.min(...b.map(x=>x.l)), '지지', days+'일 저점');
+  }
+  // Candle-volume concentration is only a proxy; do not call it actual trade-level volume profile.
+  const profileBars=h.slice(-120), profile=new Map(), width=price*.002;
+  const volumeKnown=profileBars.length>=48&&profileBars.every(b=>Number.isFinite(b.v)&&b.v>=0)&&profileBars.some(b=>b.v>0);
+  if(volumeKnown)for(const b of profileBars){
+    const k=Math.floor((b.h+b.l+b.c)/3/width);
+    profile.set(k,(profile.get(k)||0)+b.v);
+  }
+  const avg=profile.size?[...profile.values()].reduce((a,b)=>a+b,0)/profile.size:null;
   const unique = (arr, desc) => {
     const sorted = arr.sort((a, b) => desc ? b.price - a.price : a.price - b.price);
     const out = [];
-    for (const item of sorted) if (!out.some(x => Math.abs(x.price - item.price) / price < 0.0015)) out.push(item);
+    for (const item of sorted) {
+      const prior=out.find(x=>Math.abs(x.price-item.price)/price<.0015);
+      if(prior){if(!prior.source.includes(item.source))prior.source+=' + '+item.source;continue;}
+      const k=Math.floor(item.price/width);
+      const volumeProxy=avg>0?Math.max(...[-1,0,1].map(d=>profile.get(k+d)||0))/avg:null;
+      out.push({...item,volumeProxy});
+    }
     return out.slice(0, 2);
   };
   const tolerance = 0.0005;
@@ -3003,7 +3025,9 @@ function followVolumeDecision({ signal, market, now }) {
   if (!strong || !reached.length) return { extend:false, lines:[...lines, strong?'강한 방향 돌파 · 기존 TP 체결 유지, 1H 목표 돌파 확정 후 잔량 재평가':'목표 연장 근거 미충족 · 기존 익절 계획 유지'] };
   const levels = followLevels({market,now}), last = reached.reduce((a,b)=>(a-b)*sign>0?a:b);
   const remaining = levels.ok ? (sign>0?levels.resistance:levels.support) : [];
-  const candidate = remaining.map(x=>x.price*(1-sign*FOLLOW_LEVEL_BUFFER)).find(x=>(x-last)*sign>0 && (x-price)*sign/price>=0.0025 && (x-entry)*sign/Math.abs(entry-stop)>=1);
+  const nearest=remaining[0];
+  const proposed=nearest?nearest.price*(1-sign*FOLLOW_LEVEL_BUFFER):null;
+  const candidate=Number.isFinite(proposed)&&(proposed-last)*sign>0&&(proposed-price)*sign/price>=0.0025&&(proposed-entry)*sign/entry>.0015?proposed:null;
   return { extend:true, candidate: candidate != null ? candidate : null, lines:[...lines,'강한 방향 돌파: 15m·1H 종가/거래량 확인 · 최초 TP 체결 먼저 확인',
     candidate ? '잔량 연장 목표 후보 '+fmt(candidate)+' · 돌파 기준 '+fmt(h.edge)+' · 1H 종가 재이탈 시 연장 취소 검토' : '다음 확정 목표 없음 · 임의 목표 생성 없이 잔량 추적손절 검토',
     '기존 익절 취소·손절 확대 금지 · 실제 체결 및 잔량은 직접 확인'] };
@@ -3030,7 +3054,6 @@ function followDetailedPlan({ signal, market, now }) {
     ? items.map(x => fmt(x.price) + ' (' + x.source + ')').join(' / ')
     : '확인 불가 (현재가 ' + (name === '지지' ? '아래' : '위') + ' 확정 구간 부족)';
   const risk = Math.abs(entry - stop);
-  const rNow = (price - entry) * sign / risk;
   const favorable = dir === 'LONG' ? levels.resistance : levels.support;
   const defensive = dir === 'LONG' ? levels.support : levels.resistance;
   const failed = (price - stop) * sign <= 0;
@@ -3042,10 +3065,10 @@ function followDetailedPlan({ signal, market, now }) {
     if (!level) return base + '조정 보류 (다음 ' + (dir === 'LONG' ? '저항' : '지지') + ' 확인 불가)';
     const candidate = level.price * (1 - sign * FOLLOW_LEVEL_BUFFER);
     const ahead = (candidate - price) * sign / price;
-    const reward = (candidate - entry) * sign / risk;
     const hit = Number.isFinite(original) && (price - original) * sign >= 0;
-    const reason = '(' + level.source + ' 앞 0.1%, 최초 위험폭 대비 ' + reward.toFixed(2) + 'R)';
-    const state = reward < 1 || ahead < 0.0025
+    const fee=entry*.0015, netPayoff=((candidate-entry)*sign-fee)/(risk+fee);
+    const reason = '(' + level.source.slice(0,60) + ' 앞 0.1%, 비용 포함 1:' + netPayoff.toFixed(2) + (Number.isFinite(level.volumeProxy)?', 봉 거래량 집중 '+level.volumeProxy.toFixed(1)+'배':'') + ')';
+    const state = netPayoff <= 0 || ahead < 0.0025
       ? '변경 보류 · 보상/거리 부족'
       : (hit || (Number.isFinite(original) && (candidate - original) * sign > 0))
         ? (volume.extend ? '연장 후보 · 체결 확인 후 잔량만, 거래량 돌파 충족' : '연장 보류 · 기존 TP 유지, 거래량 돌파 조건 미충족')
@@ -3053,13 +3076,13 @@ function followDetailedPlan({ signal, market, now }) {
     return base + fmt(candidate) + ' ' + reason + ' · ' + state;
   });
   let stopLine = '손절 최초 ' + fmt(stop) + ' → 변경 보류 (원래 위험 한도 유지)';
-  if (!failed && rNow >= 1 && defensive.length) {
+  if (!failed && (price-entry)*sign/entry>.0015 && defensive.length) {
     const anchor = defensive[0], candidate = anchor.price * (1 - sign * FOLLOW_LEVEL_BUFFER);
     // Never widen stop; price must be beyond proposal by at least 0.3% to
     // avoid treating an already-crossed level as an actionable stop.
     if ((candidate - stop) * sign >= 0.25 * risk && (price - candidate) * sign / price >= 0.003) {
       stopLine = '손절 최초 ' + fmt(stop) + ' → 당기기 검토 ' + fmt(candidate) +
-        ' (' + anchor.source + ' 뒤 0.1%, 1R 이상 유리한 움직임, 기존선보다 방어적)';
+        ' (' + anchor.source + ' 뒤 0.1%, 비용 초과 유리한 움직임, 기존선보다 방어적)';
     }
   }
   const bearish = dir === 'LONG' ? levels.support[0] : levels.resistance[0];
@@ -4820,7 +4843,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = '924226ab61b2';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = 'e6f7ef686613';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
