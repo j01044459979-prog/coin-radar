@@ -318,6 +318,12 @@ test('mobile review: decision footer, explicit risk conditions, closed candles a
  assert.match(img.chart.footer[2],/유지 재검토/);
  assert.equal(img.chart.avg,null);
  assert.equal(draw({...m,price:1.12}).chart.action,'정리 검토');
+ assert.doesNotMatch(draw({...m,price:1.12}).chart.footer[1],/유지 조건/);
+ for(const [signal,price] of [[SIG,1.099],[{...SIG,dir:'LONG',stop:'0.9',tp1:'1.1',tp2:'1.2'},.901]]){
+   const near=followImageData({signal,market:{...m,price},now:NOW});
+   assert.match(near.chart.footer[2],/최초 손절/);
+   assert.match(near.caption,/최초 손절 .*우선 · 확정봉을 기다리지 않음/);
+ }
  assert.equal(draw({...m,bars4h:m.bars4h.slice(0,-1)}),null);
  assert.equal(draw({...m,bars4h:m.bars4h.map(b=>({...b,v:0}))}).chart.ratios[2],null);
  const flat=draw({...m,bars15m:m.bars15m.map(b=>({...b,v:0}))});

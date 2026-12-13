@@ -3189,7 +3189,9 @@ function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const support=levels.ok && levels.support[0], resistance=levels.ok && levels.resistance[0];
   if(support)add('지지',support.price,'#6EE7B7');
   if(resistance)add('저항',resistance.price,'#FB923C');
-  const anchor=sign>0?support:resistance;
+  const defensive=sign>0?support:resistance;
+  // A structural level beyond the original stop must never imply waiting past it.
+  const anchor=defensive && (defensive.price-a.stop)*sign>0 ? defensive : null;
   const evidence=followDecisionEvidence({signal,market,btcMarket,now,assessment:a});
   const verdict=evidence[evidence.length-1].replace('종합 판단: ','');
   const pct=(n,base)=>followLevelNumber(n)&&followLevelNumber(base)?followSigned((n-base)*sign/base*100)+'%':'미설정';
@@ -3233,8 +3235,8 @@ function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const favorable=sign>0?resistance:support;
   const direction=sign>0?'상향':'하향';
   const adverseDirection=sign>0?'하향':'상향';
-  const keep=favorable?'1H 종가 '+fmt(favorable.price)+' '+direction+' 돌파 시 유지 근거 재평가':'새 확정 구조 확인 필요';
-  const invalid=anchor?'1H 종가 '+fmt(anchor.price)+' '+adverseDirection+' 이탈 시 유지 재검토':'방어 구간 미확인 · 최초 손절 기준 우선';
+  const keep=danger?'손절 기준 이탈 · 체결과 잔량 확인 우선':favorable?'1H 종가 '+fmt(favorable.price)+' '+direction+' 돌파 시 유지 근거 재평가':'새 확정 구조 확인 필요';
+  const invalid=anchor?'1H 종가 '+fmt(anchor.price)+' '+adverseDirection+' 이탈 시 유지 재검토':'최초 손절 '+fmt(a.stop)+' 우선 · 확정봉을 기다리지 않음';
   const plan=followDetailedPlan({signal,market,now});
   const adjustments=danger||protect?['최초 손절·익절 주문 및 잔량 확인 우선 · 가격 조정 보류']:plan.filter(s=>/^(TP[12] 최초|손절 최초)/.test(s));
   const stopProposal=adjustments.map(s=>s.match(/당기기 검토 ([0-9.]+)/)).find(Boolean);
@@ -3247,11 +3249,11 @@ function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const btcLine=evidence.find(s=>s.startsWith('BTC'));
   const emaLines=evidence.filter(s=>/^[14]H( 종가|: 확정 EMA)/.test(s));
   const hold=action==='판단 보류' && a.status==='추세 유지'
-    ? !btcLine||btcLine.startsWith('BTC:')?'BTC 미확인':btcLine.includes('역행')?'BTC 역행':!anchor?'지지 저항 미확인':'확정봉 미확인'
+    ? !btcLine||btcLine.startsWith('BTC:')?'BTC 미확인':btcLine.includes('역행')?'BTC 역행':!defensive?'지지 저항 미확인':'확정봉 미확인'
     : '';
   const footer=[
     '판단 근거: '+(a.urgent?reason.replace(/ · /g,' / '):'1H '+trendShort(a.t1)+' / 4H '+trendShort(a.t4)+' / '+(hold==='BTC 역행'?(sign>0?'BTC 하락':'BTC 상승'):hold||flow)),
-    '유지 조건: '+(favorable?'1H '+fmt(favorable.price)+(sign>0?' 위':' 아래')+' 돌파':'확정봉 확인'),
+    danger?'손절 이탈 / 체결 확인':'유지 조건: '+(favorable?'1H '+fmt(favorable.price)+(sign>0?' 위':' 아래')+' 돌파':'확정봉 확인'),
     '유지 재검토: '+(anchor?'1H '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 이탈':'최초 손절 '+fmt(a.stop)),
     '계획: '+planShort,
     '추가 보류 / '+(hasAvg?'기록 평균가':'실제 평균가 미확인')
@@ -4818,7 +4820,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = '192ab9dc660b';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = '7ae9b58823b4';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
