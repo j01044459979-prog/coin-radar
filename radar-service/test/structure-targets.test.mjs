@@ -56,3 +56,11 @@ test('new model performance does not mix prior model outcomes',()=>{
  const s=structureCohort([row(-1),row(2,'structure-v1')],'ind-rsi');
  assert.equal(s.n,1);assert.equal(s.winRate,1);assert.equal(s.meanNetR,2);
 });
+
+test('evidence score stays bounded and missing turnover is not invented',()=>{
+ const a=input({obstacles:[{price:101.6,source:'1H 저항'}]});
+ const p=structureTargets(a);assert.ok(p.t1.basisScore>=0&&p.t1.basisScore<=100);
+ const q=structureTargets({...a,c1h:a.c1h.map(b=>({...b,q:null}))});
+ assert.equal(q.t1.volumeProxy,null);assert.equal(q.t1.evidenceScore.volume,0);
+ assert.equal(q.t1.price,p.t1.price);
+});
