@@ -70,7 +70,7 @@ export function signalCaption(symbol, ev, opts = {}) {
     `💰 진입 관심가 ${f(ev.entry)}`,
     `🛑 손절 기준 ${f(ev.stop)} · 가격 ${signPct((ev.stop - ev.entry) / ev.entry * 100)}`,
     `🎯 1차 ${f(ev.t1.price)} (${signPct(ev.t1.pct)})${ev.t2 ? ` · 2차 ${f(ev.t2.price)} (${signPct(ev.t2.pct)})` : ''}`,
-    `⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
+    ev.t1.structure?`⚖️ 1차 가격 손익비 1:${ev.t1.rr.toFixed(2)}`:`⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
     ...structureTargetLines(ev),
     ...btcContextLines(opts.btc, symbol, ev.dir),
     timing.deadlineLine,
