@@ -140,8 +140,8 @@ export function independentSummary(book){
 
 // The new execution model is NOT the delayed 4H research model. Only its own
 // forward, fee-adjusted closes can pause/re-enable its alert route.
-function researchRows(book,key,dir=null){
- return (book?.closed??[]).filter(p=>p.strategy===key&&(!dir||p.dir===dir)&&Number.isFinite(p.res?.wick?.net)).sort((a,b)=>(a.pilotExitAt??0)-(b.pilotExitAt??0));
+function researchRows(book,key,dir=null,model=null){
+ return (book?.closed??[]).filter(p=>p.strategy===key&&(!dir||p.dir===dir)&&(!model||p.targetModel===model)&&Number.isFinite(p.res?.wick?.net)).sort((a,b)=>(a.pilotExitAt??0)-(b.pilotExitAt??0));
 }
 function researchStats(rows){
  const a=rows.map(p=>p.res.wick);
@@ -152,18 +152,18 @@ function researchStats(rows){
  return {n,wins,winRate:n?wins/n:null,meanNetR:n?mean(a.map(x=>x.net)):null,
   meanStressR:n&&stress.length===n?mean(stress.map(x=>x.netStress)):null,consecutiveStops,maxStops};
 }
-export function researchGate(book,key,dir){
+export function researchGate(book,key,dir,model=null){
  if(!isResearchRoute(key))return {ok:true,reason:'legacy'};
- const all=researchStats(researchRows(book,key).slice(-30));
- const side=researchStats(researchRows(book,key,dir).slice(-30));
+ const all=researchStats(researchRows(book,key,null,model).slice(-30));
+ const side=researchStats(researchRows(book,key,dir,model).slice(-30));
  const bad=s=>s.consecutiveStops>=5||(s.n>=30&&(s.meanNetR<=0||s.meanStressR===null||s.meanStressR<=0));
  return {ok:!bad(all)&&!bad(side),reason:bad(all)?'recent-all-deterioration':bad(side)?'recent-direction-deterioration':'experimental',
    all,side};
 }
-export function researchSummary(book){
+export function researchSummary(book,model=null){
  return Object.fromEntries(Object.keys(RESEARCH_ROUTES).map(k=>{
-  const a=researchRows(book,k),windows=rows=>Object.fromEntries([30,50,100].map(n=>[n,researchStats(rows.slice(-n))]));
-  return [k,{all:windows(a),long:windows(researchRows(book,k,'LONG')),short:windows(researchRows(book,k,'SHORT')),
-   gateLong:researchGate(book,k,'LONG'),gateShort:researchGate(book,k,'SHORT')}];
+  const a=researchRows(book,k,null,model),windows=rows=>Object.fromEntries([30,50,100].map(n=>[n,researchStats(rows.slice(-n))]));
+  return [k,{all:windows(a),long:windows(researchRows(book,k,'LONG',model)),short:windows(researchRows(book,k,'SHORT',model)),
+   gateLong:researchGate(book,k,'LONG',model),gateShort:researchGate(book,k,'SHORT',model)}];
  }));
 }
