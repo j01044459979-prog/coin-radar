@@ -344,7 +344,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     const picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?
       chooseIndependent(oldRoutes.length?oldRoutes:liveRoutes):null;
     const ev=independentLive&&conflict?{status:'WAIT',why:'전략 방향 충돌'}:picked??original;
-    if(picked){base.independent.selected++;if(isResearchRoute(picked.strategy))base.independent.research.selected++;}
+    if(picked){base.independent.selected++;if(isResearchRoute(picked.strategy)){base.independent.research.selected++;picked.researchStats=researchGate(paper?.independent,picked.strategy,picked.dir).all;}}
     Object.assign(audit.rows[r.symbol], { stage: '15m-evaluated', decision: ev.status, decisionReason: ev.why ?? ev.reason ?? null, signalDirection: ev.dir ?? r.a.dir ?? null });
     lines.push(summaryLine(r.symbol, ev));
     evaluations.push({ symbol: r.symbol, ev:original, a: r.a, c15: c.c15 }); barsMap[r.symbol] = c.c15;
