@@ -91,3 +91,11 @@ export function structureTargetLines(ev){
  if(ev.t2?.structure)lines.push('2차 근거: '+short(ev.t2.source)+' (1차 돌파 확인 후)');
  return lines;
 }
+
+export function structureCohort(closed=[],strategy=null){
+ const a=(closed??[]).filter(x=>x.targetModel==='structure-v1'&&(!strategy||x.strategy===strategy)&&Number.isFinite(x.res?.wick?.net));
+ const n=a.length,wins=a.filter(x=>x.res.wick.net>0).length;
+ const targets=a.filter(x=>x.res.wick.kind==='target').length;
+ return {n,wins,winRate:n?wins/n:null,targetRate:n?targets/n:null,meanNetR:n?mean(a.map(x=>x.res.wick.net)):null,
+   meanStressR:n&&a.every(x=>Number.isFinite(x.res.wick.netStress))?mean(a.map(x=>x.res.wick.netStress)):null};
+}
