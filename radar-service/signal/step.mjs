@@ -13,6 +13,7 @@ import { collect15, collect5 } from './collect.mjs';
 import { evaluateMomentum5m, momentumMessage, momentumMode, allocateLongSlots, MOM5 } from './momentum5m.mjs';
 import { ema as emaSeries } from '../opportunity/indicators.mjs';
 import { evaluateSignal, M15, SIG } from './evaluate.mjs';
+import {structureMode} from './structure-targets.mjs';
 import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary, isResearchRoute, researchMode, researchGate, researchSummary } from './independent-entry.mjs';
 import { btcContext, btcContextLines } from './btc-context.mjs';
 import { briefingSymbols } from './top5-briefing.mjs';
@@ -209,7 +210,7 @@ export function expandedWatchlist(state, sg, now, paper = null, marketPool = nul
 }
 
 export async function signalStep({ now, state, observeFrames = null, env = process.env, fetcher = fetch, send = null, save = async () => {}, log = () => {}, collectHour = collectOpportunity, collectM15 = collect15, collectM5 = collect5, collectDerivatives = collectBtcDerivatives, sendPhoto = null, renderChart = renderSignalChart, analyze = analyzeCoin, paperRunner = paperStep, marketScan = scanSignalMarket, force = false, gapMs = 260, budgetMs = 60000, deadline = Infinity, clock = Date.now, scanAll = false, topN = 20, checkpoint = null } = {}) {
-  const cfg = signalSettings(env), mode = cfg.mode, fibSetting = fibMode(env), emaEnabled = String(env.RADAR_EMA_PULLBACK ?? '').toLowerCase() === 'on';
+  const cfg = signalSettings(env), structure=structureMode(env), mode = cfg.mode, fibSetting = fibMode(env), emaEnabled = String(env.RADAR_EMA_PULLBACK ?? '').toLowerCase() === 'on';
   // Independent opt-in for *new live* EMA alerts. Paper tracking and prior alert invalidations stay active.
   const shortPaperOnly = String(env.RADAR_SHORT_TF_PAPER_ONLY ?? 'off').toLowerCase() === 'on';
   const compareTf = shortPaperOnly || String(env.RADAR_TF_COMPARISON ?? '').toLowerCase() === 'on';
@@ -245,7 +246,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const watch = scanAll ? null : expandedWatchlist(state, sg, now, watchPaper, market?.symbols, coverageLimit, emaEnabled, env, market);
   if (!scanAll && !watch.length) return { mode, skipped: 'no-watchlist' };
 
-  const base = { mode, watching: watch?.length ?? 0, analyzed: 0, candidates: 0, observing: 0, invalidated: 0, pending: 0, excluded: 0,
+  const base = { mode, targetModel:structure?'structure-v1':'legacy', watching: watch?.length ?? 0, analyzed: 0, candidates: 0, observing: 0, invalidated: 0, pending: 0, excluded: 0,
     calls: market?.calls ?? 0, marketPool: market?.symbols?.length ?? 0, marketEligible: market?.eligible ?? null, marketError, coverageLimit, expandedCoverage: expandedCoverage(env),
     sendError: null, saveError: null, sentMessages: 0, held: 0, timedOut: false };
   const hourData = await collectHour({ fetcher, now, ids: watch ? watch.map(instOf) : null, topN, budgetMs, gapMs, shouldStop: () => clock() > deadline });
@@ -271,7 +272,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     if (entry.status !== 'fresh') { rows.push({ symbol, instId, why: entry.reason ?? entry.status, pending: entry.status === 'pending' }); continue; }
     rows.push({ symbol, instId, a: analyze(entry.c1h, entry.c4h, hourData.btc4h), c1h: entry.c1h,
       ...(emaEnabled ? { ema: emaSetup(entry.c1h, entry.c4h, now, track('ema')) } : {}),
-      c4h: entry.c4h, independent: indMode==='off'?[]:independentSetups(entry.c1h,entry.c4h,now,sg.accumulation?.breakouts?.[symbol],{research:pilotMode!=='off'&&paperOn}) });
+      c4h: entry.c4h, independent: indMode==='off'?[]:independentSetups(entry.c1h,entry.c4h,now,sg.accumulation?.breakouts?.[symbol],{research:pilotMode!=='off'&&paperOn,structure}) });
   }
   if (observeFrames) {
     try { observeFrames(Object.fromEntries(rows.filter(r=>r.c4h).map(r=>[r.symbol,r.c4h]))); }
@@ -310,7 +311,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       }
       continue;
     }
-    const legacy = evaluateSignal({ a: r.a, c15: c.c15, now }, { minRR: cfg.minRR, validMin: cfg.validMin });
+    const legacy = evaluateSignal({ a: r.a, c15: c.c15, c1h:r.c1h,c4h:r.c4h,now }, { minRR: cfg.minRR, validMin: cfg.validMin,structure });
     let fib = null;
     if (fibSetting !== 'off' && ['CANDIDATE', 'OBSERVE'].includes(legacy.status)) {
       try { fib = evaluateFibPullback({ a: r.a, c1h: r.c1h, c4h: r.c4h, c15: c.c15 }); }
@@ -321,10 +322,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     // Add a distinct pullback alert only when the original breakout has not already qualified.
     // FIB on remains a hard gate; FIB preview is diagnostics only. No orders are placed.
     const pullback = baseSignal.status !== 'CANDIDATE' && fibSetting !== 'on'
-      ? evaluatePullback({ a: r.a, c1h: r.c1h, c15: c.c15, now }, { minRR: cfg.minRR, validMin: cfg.validMin })
+      ? evaluatePullback({ a: r.a, c1h: r.c1h,c4h:r.c4h,c15: c.c15, now }, { minRR: cfg.minRR, validMin: cfg.validMin,structure })
       : null;
     const original = pullback ?? baseSignal;
-    const alternatives=indMode==='off'?[]:independentCandidates(r.independent??[],c.c15,r.c1h,r.c4h,now,{minRR:cfg.minRR,validMin:cfg.validMin});
+    const alternatives=indMode==='off'?[]:independentCandidates(r.independent??[],c.c15,r.c1h,r.c4h,now,{minRR:cfg.minRR,validMin:cfg.validMin,structure});
     for(const ev of alternatives)independentRows.push({symbol:r.symbol,ev});
     base.independent.candidates+=alternatives.length;
     // Preview/paused research routes never block the existing live strategies.
