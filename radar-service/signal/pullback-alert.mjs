@@ -3,11 +3,12 @@
 // It reads confirmed 4H/1H/15m OHLCV only and never places an order.
 import { ema } from '../opportunity/indicators.mjs';
 import { M15, SIG } from './evaluate.mjs';
+import {structureTargets} from './structure-targets.mjs';
 
 const PULLBACK_VOL_MULT = 1.0;
 const finite = x => Number.isFinite(x) && x > 0;
 
-export function evaluatePullback({ a, c1h, c15, now }, { minRR = 1.2, validMin = 45 } = {}) {
+export function evaluatePullback({ a, c1h, c4h, c15, now }, { minRR = 1.2, validMin = 45, structure = false } = {}) {
   if (a?.status !== 'ok' || a.stage < 2 || !['LONG', 'SHORT'].includes(a.dir) ||
       !a.zone || !finite(a.metrics?.atr1) || !finite(a.invalidation) ||
       !Array.isArray(c1h) || c1h.length < 60 || !Array.isArray(c15) || c15.length < SIG.minBars15) return null;
@@ -42,15 +43,17 @@ export function evaluatePullback({ a, c1h, c15, now }, { minRR = 1.2, validMin =
   const targets = (a.obstacles ?? []).map(o => ({ ...o, dist: (o.price - last.c) * s }))
     .filter(o => o.dist > 0).map(o => ({ ...o, rr: o.dist / risk })).sort((x, y) => x.dist - y.dist);
   const t1 = targets.find(o => o.rr >= SIG.firstTargetMinR);
-  if (!t1) return null;
+  if (!structure&&!t1) return null;
   const costR = last.c * SIG.costPct / 100 / risk;
-  if (t1.rr - costR < minRR) return null;
-  const t2 = targets.find(o => o.rr >= t1.rr + SIG.t2ExtraR);
+  if (!structure&&t1.rr - costR < minRR) return null;
+  const t2 = t1?targets.find(o => o.rr >= t1.rr + SIG.t2ExtraR):null;
   const format = o => o ? { price: o.price, pct: (o.price - last.c) / last.c * 100, rr: o.rr, net: o.rr - costR, source: o.source } : null;
+  const plan=structure?structureTargets({entry:last.c,stop:a.invalidation,dir:a.dir,c15,c1h,c4h,now,atr1:a1,obstacles:a.obstacles,costPct:SIG.costPct}):null;
+  if(structure&&(!plan?.t1||plan.t1.netPayoff<minRR))return null;
   return {
     status: 'CANDIDATE', strategy: 'pullback', dir: a.dir, entry: last.c, stop: a.invalidation,
     riskAbs: risk, riskPct: risk / last.c * 100, riskAtr, costR, costPct: SIG.costPct,
-    t1: format(t1), t2: format(t2), volRel, zone: z,
+    t1: structure?plan.t1:format(t1), t2: structure?plan.t2:format(t2), ...(structure?{targetModel:'structure-v1',stopReason:'1H 눌림 극값·지지저항 구조 무효화'}:{}), volRel, zone: z,
     level: L ? prev.h : prev.l, triggerT: last.t, triggerCloseT: closeT,
     validUntil: closeT + validMin * 60000,
     zoneKey: `PULLBACK:${a.dir}:${Number(z.level).toPrecision(8)}`,
