@@ -1,4 +1,4 @@
-// 1시간 포지션 분석 스위치(?p=ops · rich300OpsFollowSet): 소유자만, 미리보기 → 켜기 순서, 트리거 정확히 1개, 새 트리거·전송·체결 없음.
+// 2시간 포지션 분석 스위치(?p=ops · rich300OpsFollowSet): 소유자만, 미리보기 → 켜기 순서, 트리거 정확히 1개, 새 트리거·전송·체결 없음.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadProd } from './helpers/gasprod.mjs';
@@ -30,6 +30,6 @@ test('미리보기 먼저: 바로 켜기는 거부, 미리보기 후 켜기 가�
 test('운영 전송 승인이 없으면(전송 불가) 미리보기까지만 되고 켜지 않는다', () => {
   const g = world(); assert.equal(j(g.ctx.rich300OpsFollowSet('preview')).ok, true); g.P.deleteProperty('RICH300_PROD_APPROVED'); const r = j(g.ctx.rich300OpsFollowSet('on')); assert.deepEqual([r.ok, r.code], [false, 'tg-not-ready']); assert.equal(g.P.getProperty('RICH300_HOURLY_FOLLOW'), 'preview');
 });
-test('관리 화면에 1시간 분석 구역과 세 버튼, 현재 상태가 보인다', () => {
-  const g = world(); const h = g.ctx.doGet({ parameter: { p: 'ops' } }).html; for (const w of ['1시간 포지션 분석', 'id="fpv"', 'id="fon"', 'id="foff"', 'rich300OpsFollowSet']) assert.ok(h.includes(w), w);
+test('관리 화면에 2시간 분석 구역과 세 버튼, 현재 상태가 보인다', () => {
+  const g = world(); const h = g.ctx.doGet({ parameter: { p: 'ops' } }).html; for (const w of ['2시간 포지션 분석', 'id="fpv"', 'id="fon"', 'id="foff"', 'rich300OpsFollowSet']) assert.ok(h.includes(w), w);
 });

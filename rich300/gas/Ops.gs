@@ -174,7 +174,7 @@ function rich300OpsStratDisable() {
   } finally { if (held) lock.releaseLock(); }
 }
 
-/** ── 1시간 포지션 분석 스위치(?p=ops): 소유자만. 켜기는 미리보기가 정상이고 5분 감시 트리거가 정확히 1개일 때만. 새 트리거를 만들지 않는다. ── */
+/** ── 2시간 포지션 분석 스위치(?p=ops): 소유자만. 켜기는 미리보기가 정상이고 5분 감시 트리거가 정확히 1개일 때만. 새 트리거를 만들지 않는다. ── */
 function rich300OpsFollowSet(mode) {
   if (!rich300IsOwner_()) return { ok: false, code: 'forbidden' };
   if (mode !== 'preview' && mode !== 'on' && mode !== 'off') return { ok: false, code: 'bad-mode' };
