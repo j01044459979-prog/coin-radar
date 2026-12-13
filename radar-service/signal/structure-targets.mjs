@@ -41,7 +41,7 @@ export function structureTargets({entry,stop,dir,c15,c1h,c4h,now,atr1,obstacles=
  }
  // Previous completed UTC day/week, with full contiguous 4H data only.
  const day=24*H,week=7*day;
- for(const [period,label,offset] of [[day,'전일',0],[week,'전주',4*day]]){
+ for(const [period,label,offset] of [[day,'전일',0],[week,'전주',3*day]]){
   const end=Math.floor((now+offset)/period)*period-offset;
   const a=f.filter(x=>x.t>=end-period&&x.t<end);
   if(a.length===period/(4*H))add(s>0?Math.max(...a.map(x=>x.h)):Math.min(...a.map(x=>x.l)),label+' 고저점(UTC)');
