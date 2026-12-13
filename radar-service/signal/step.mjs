@@ -13,7 +13,7 @@ import { collect15, collect5 } from './collect.mjs';
 import { evaluateMomentum5m, momentumMessage, momentumMode, allocateLongSlots, MOM5 } from './momentum5m.mjs';
 import { ema as emaSeries } from '../opportunity/indicators.mjs';
 import { evaluateSignal, M15, SIG } from './evaluate.mjs';
-import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary } from './independent-entry.mjs';
+import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary, isResearchRoute, researchMode, researchGate, researchSummary } from './independent-entry.mjs';
 import { btcContext, btcContextLines } from './btc-context.mjs';
 import { briefingSymbols } from './top5-briefing.mjs';
 import { btcGate, btcGateMode, btcGateLines } from './btc-gate.mjs';
@@ -225,7 +225,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   if (emaEnabled) sg.emaCoins ??= {};
   if (now < sg.retryAt) return { mode, skipped: 'backoff', until: sg.retryAt };
   const paperOn = cfg.paper || shortPaperOnly, paper = paperOn ? normalizePaper(sg.paper) : null;
-  const indMode=independentMode(env), indOpen=Array.isArray(paper?.independent?.open)?paper.independent.open:[];
+  const indMode=independentMode(env), pilotMode=researchMode(env), indOpen=Array.isArray(paper?.independent?.open)?paper.independent.open:[];
   const comparison = compareTf ? comparisonOpen(paper?.comparison) : [];
   const watchPaper = comparison.length || indOpen.length ? {...paper,open:[...(paper?.open??[]),...comparison,...indOpen]} : paper;                    // 모의매매 추적(기본 off)
   let saveError = null;
@@ -271,7 +271,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     if (entry.status !== 'fresh') { rows.push({ symbol, instId, why: entry.reason ?? entry.status, pending: entry.status === 'pending' }); continue; }
     rows.push({ symbol, instId, a: analyze(entry.c1h, entry.c4h, hourData.btc4h), c1h: entry.c1h,
       ...(emaEnabled ? { ema: emaSetup(entry.c1h, entry.c4h, now, track('ema')) } : {}),
-      c4h: entry.c4h, independent: indMode==='off'?[]:independentSetups(entry.c1h,entry.c4h,now,sg.accumulation?.breakouts?.[symbol]) });
+      c4h: entry.c4h, independent: indMode==='off'?[]:independentSetups(entry.c1h,entry.c4h,now,sg.accumulation?.breakouts?.[symbol],{research:pilotMode!=='off'&&paperOn}) });
   }
   if (observeFrames) {
     try { observeFrames(Object.fromEntries(rows.filter(r=>r.c4h).map(r=>[r.symbol,r.c4h]))); }
@@ -285,7 +285,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
 
   // 판정·전이 (동기 계산)
   const items = [], commitNow = {}, emaCommitNow = {}, lines = [], evaluations = [], barsMap = {}, higherEvaluations = {'15m':[],'1H':[],'4H':[]};
-  const independentRows=[]; base.independent={mode:indMode,setups:rows.reduce((n,r)=>n+(r.independent?.length??0),0),candidates:0,selected:0,conflicts:0};
+  const independentRows=[]; base.independent={mode:indMode,setups:rows.reduce((n,r)=>n+(r.independent?.length??0),0),candidates:0,selected:0,conflicts:0,research:{mode:pilotMode,eligible:0,paused:0,selected:0}};
   base.emaObserved = 0; base.emaCandidates = 0; base.emaSetups = rows.filter(r => r.ema).length;
   for (const r of rows) {
     audit.rows[r.symbol] = { stage: !r.a ? 'hour-unavailable' : r.a.status !== 'ok' ? 'hour-analysis-unavailable' : 'hour-analyzed', reason: r.why ?? null, structure: r.a?.stage ?? null, direction: r.a?.dir ?? null, unmet: (r.a?.checks ?? []).filter(c => !c.ok).map(c => c.key) };
@@ -327,11 +327,24 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     const alternatives=indMode==='off'?[]:independentCandidates(r.independent??[],c.c15,r.c1h,r.c4h,now,{minRR:cfg.minRR,validMin:cfg.validMin});
     for(const ev of alternatives)independentRows.push({symbol:r.symbol,ev});
     base.independent.candidates+=alternatives.length;
-    const directions=new Set([...alternatives.map(e=>e.dir),...(original.status==='CANDIDATE'?[original.dir]:[])]);
+    // Preview/paused research routes never block the existing live strategies.
+    const oldRoutes=alternatives.filter(e=>!isResearchRoute(e.strategy));
+    const pilotRoutes=alternatives.filter(e=>isResearchRoute(e.strategy));
+    const allowedPilot=pilotRoutes.filter(e=>{
+      const gate=researchGate(paper?.independent,e.strategy,e.dir);
+      if(!gate.ok){base.independent.research.paused++;return false;}
+      base.independent.research.eligible++;
+      return pilotMode==='on'&&paperOn;
+    });
+    const liveRoutes=[...oldRoutes,...allowedPilot];
+    const directions=new Set([...oldRoutes.map(e=>e.dir),...(original.status==='CANDIDATE'?[original.dir]:[])]);
     const conflict=directions.size>1; if(conflict)base.independent.conflicts++;
     const independentLive=indMode==='on'&&fibSetting!=='on';
-    const picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?chooseIndependent(alternatives):null;
-    const ev=independentLive&&conflict?{status:'WAIT',why:'전략 방향 충돌'}:picked??original; if(picked)base.independent.selected++;
+    // Prioritize existing routes; new pilot never vetoes an existing signal.
+    const picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?
+      chooseIndependent(oldRoutes.length?oldRoutes:liveRoutes):null;
+    const ev=independentLive&&conflict?{status:'WAIT',why:'전략 방향 충돌'}:picked??original;
+    if(picked){base.independent.selected++;if(isResearchRoute(picked.strategy))base.independent.research.selected++;}
     Object.assign(audit.rows[r.symbol], { stage: '15m-evaluated', decision: ev.status, decisionReason: ev.why ?? ev.reason ?? null, signalDirection: ev.dir ?? r.a.dir ?? null });
     lines.push(summaryLine(r.symbol, ev));
     evaluations.push({ symbol: r.symbol, ev:original, a: r.a, c15: c.c15 }); barsMap[r.symbol] = c.c15;
@@ -541,7 +554,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   // 모의매매 추적: 실제 신호 경로와 완전히 격리한다(예외는 삼키고, 전송하지 않으며, state.signal.paper에만 쓴다).
   let paperChanged = false;
   if (paperOn) {
-    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); paperChanged = true;
+    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); paperChanged = true;
       if(compareTf) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
     catch (error) { base.paperError = String(error.message).slice(0, 80); }
   }
