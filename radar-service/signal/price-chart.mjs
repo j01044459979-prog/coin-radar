@@ -50,7 +50,7 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
   brief.forEach((r,i)=>{
    t(36,1129+i*49,r.label,26,i===1?C.stop:i===2?C.tp:C.entry);
    const value=String(r.text??'미확인');
-   const units=[...value].reduce((n,c)=>n+(/[^\x00-\x7F]/.test(c)?1:.56),0);
+   const units=[...value].reduce((n,c)=>n+(c.codePointAt(0)>127?1:.56),0);
    t(232,1129+i*49,value,Math.min(26,Math.max(17,Math.floor(805/Math.max(1,units)))),C.text);
   });
   t(24,1294,'가격 기준 · 비용 제외 · 2·3차 구조 재확인 · 실제 체결 아님',23,C.muted);
