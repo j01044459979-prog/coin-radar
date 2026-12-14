@@ -55,6 +55,9 @@ export function entryExplanation(ev) {
       case 'ind-failed': lines.push('왜 이 종목: 4H 기존 박스 '+p(r.lower)+'~'+p(r.upper), '왜 '+ev.dir+': 돌파 실패 후 기존 범위 종가 '+p(r.setupClose)+' 재진입');break;
       case 'ind-donchian': lines.push('왜 이 종목: 4H Donchian 20봉 채널 '+p(r.lower)+'~'+p(r.upper), '왜 '+ev.dir+': 확정 채널 돌파 및 EMA200 방향 일치');break;
       case 'ind-accum': lines.push('왜 이 종목: 거래량 돌파 후 1H 재지지 '+p(r.testedLevel), '왜 '+ev.dir+': 재지지 확인 · 실제 매집 여부는 미확인');break;
+      case 'ind-rsi': lines.push('왜 이 종목: 4H RSI14 '+n(r.indicatorFacts?.previous)+' → '+n(r.indicatorFacts?.current), '왜 '+ev.dir+': RSI '+(L?'30 상향 회복':'70 하향 이탈'));break;
+      case 'ind-bollinger': lines.push('왜 이 종목: 4H 직전 종가 '+p(r.indicatorFacts?.previousClose)+' · 직전 밴드 '+p(r.indicatorFacts?.previousLower)+'~'+p(r.indicatorFacts?.previousUpper), '왜 '+ev.dir+': '+(L?'하단':'상단')+' 밖에서 현재 밴드 '+p(r.indicatorFacts?.lower)+'~'+p(r.indicatorFacts?.upper)+' 내부 종가 '+p(r.setupClose)+'로 복귀');break;
+      case 'ind-wavetrend': lines.push('왜 이 종목: 4H WaveTrend '+n(r.indicatorFacts?.previous)+' → '+n(r.indicatorFacts?.current), '왜 '+ev.dir+': '+(L?'-53 미만 후 상향 교차':'53 초과 후 하향 교차')+' · 시그널 차이 '+n(r.indicatorFacts?.previousDelta)+' → '+n(r.indicatorFacts?.currentDelta));break;
       default: lines.push('왜 이 종목: 4H '+(r.indicator??'전략')+' 확정 반전', '왜 '+ev.dir+': 직전 종가 '+p(r.previousClose)+' → 확정 종가 '+p(r.setupClose));
     }
     if(Number.isFinite(r.setupVol))lines.push('설정 봉 거래대금 '+n(r.setupVol)+'배 (직전 20봉 평균)');
