@@ -75,7 +75,8 @@ export function summarize(results){
  const eligible=all.filter(r=>r.maxTurnover>=1000000);
  const rank=a=>[...a].sort((x,y)=>y.maxTurnover-x.maxTurnover||x.symbol.localeCompare(y.symbol));
  const extra=eligible.filter(r=>!r.venues.includes('okx'));
- return {counts,errors,uniqueSymbols:all.length,commonSymbols:common.length,withoutOkx:counts.okx==null?null:all.filter(r=>!r.venues.includes('okx')).length,top:rank(eligible).slice(0,20),outsideOkx:counts.okx==null?[]:rank(extra).slice(0,20),identity:'exact symbol only; not verified asset identity; no entry signals'};
+ const complete=Object.values(counts).every(Number.isFinite), otherAvailable=Number.isFinite(counts.binance)||Number.isFinite(counts.bybit);
+ return {counts,errors,complete,uniqueSymbols:all.length,commonSymbols:Object.values(counts).filter(Number.isFinite).length>=2?common.length:null,withoutOkx:counts.okx==null||!otherAvailable?null:all.filter(r=>!r.venues.includes('okx')).length,top:rank(eligible).slice(0,20),outsideOkx:counts.okx==null?[]:rank(extra).slice(0,20),identity:'exact symbol only; not verified asset identity; no entry signals'};
 }
 export async function scanExchanges(fetcher=fetch,clock=Date.now){
  const pairs=await Promise.all(Object.keys(bases).map(async venue=>{
