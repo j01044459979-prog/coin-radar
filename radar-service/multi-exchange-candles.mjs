@@ -35,7 +35,9 @@ export function sampleSymbols(report){
  // Broad market counts include all listings; bounded candle preview prioritizes liquid common and OKX-absent names.
  const common=report.top.filter(x=>x.venues.length>=2).slice(0,4);
  const extra=report.outsideOkx.slice(0,4);
- return [...new Map([...common,...extra].map(x=>[x.symbol,x])).values()];
+ const selected=new Map([...common,...extra].map(x=>[x.symbol,x]));
+ for(const x of report.top){if(selected.size>=8)break;if(!selected.has(x.symbol))selected.set(x.symbol,x);}
+ return [...selected.values()];
 }
 export async function sampleCandles(report,now,fetcher=fetch){
  const picked=sampleSymbols(report),out=[];
