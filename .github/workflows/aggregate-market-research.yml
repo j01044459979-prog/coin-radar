@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'radar-service/aggregate-market.mjs'
+      - 'radar-service/binance-universe.mjs'
+      - 'radar-service/test/binance-universe.test.mjs'
       - 'radar-service/test/aggregate-market.test.mjs'
       - 'radar-service/research/**'
       - '.github/workflows/aggregate-market-research.yml'
@@ -25,10 +27,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test radar-service/test/aggregate-market.test.mjs
-      - name: Personal-use provider connectivity and aggregate counts
+      - run: node --test radar-service/test/aggregate-market.test.mjs radar-service/test/binance-universe.test.mjs
+      - name: Binance futures-only discovery (no unrestricted fallback)
+        env:
+          CG_DEMO_KEY: ${{ github.ref == 'refs/heads/main' && secrets.COINGECKO_DEMO_API_KEY || '' }}
         run: |
-          node --input-type=module -e "import {discoverMarket} from './radar-service/aggregate-market.mjs'; const r=await discoverMarket(); const {gainers,losers,turnover,...safe}=r; console.log(JSON.stringify(safe)); if(!r.source)process.exitCode=1"
+          node --input-type=module -e "import {discoverBinance} from './radar-service/binance-universe.mjs'; const r=await discoverBinance({key:process.env.CG_DEMO_KEY}); const {gainers,losers,contracts,...safe}=r; console.log(JSON.stringify(safe)); if(!r.source)process.exitCode=1"
   archive:
     if: github.repository == 'j01044459979-prog/coin-radar' && (github.event_name != 'schedule' || github.event.schedule == '41 3 * * *')
     runs-on: ubuntu-latest
