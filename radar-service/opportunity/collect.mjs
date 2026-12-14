@@ -3,6 +3,7 @@
 //  · 시각 정렬·OHLC 정합성·연속성(누락 봉)을 검사하고, 누락이 있으면 가장 최근의 연속 구간만 쓴다.
 //  · 마지막 확정 봉이 기대한 봉(직전에 마감한 1H/4H)이 아니면 fresh가 아니다: 방금 마감해 아직 확정 전이면 pending, 그 밖에는 stale(분석 제외).
 import { jsonRequest, RESTRICTED } from '../service.mjs';
+import {restrictMarket,scopeInst} from '../binance-scope.mjs';
 import { scanMarket } from '../universe.mjs';
 import { parseCandleVolume } from '../volume.mjs';
 import { H1, H4 } from './indicators.mjs';
@@ -53,13 +54,14 @@ export function freshness(c1h, c4h, now, graceMs = LIMITS.graceMs) {
 
 // 수집. ids가 있으면 그 종목만(확정 대기 재시도), 없으면 시세 상위 topN. 반환:
 //  { universe, coins: { [instId]: { symbol, status: 'fresh'|'pending'|'stale'|'error', c1h, c4h, reason, notes } }, btc4h, stopped, calls, fatal }
-export async function collectOpportunity({ fetcher = fetch, now, ids = null, topN = LIMITS.defaultTop, budgetMs = 60000, gapMs = 260, shouldStop = () => false } = {}) {
+export async function collectOpportunity({ fetcher = fetch, now, ids = null, topN = LIMITS.defaultTop, budgetMs = 60000, gapMs = 260, shouldStop = () => false, scope = null, tracking = null } = {}) {
+  if(Array.isArray(ids)&&scope!=null)ids=ids.filter(id=>scopeInst(scope,id)||tracking?.has(id.replace('-USDT-SWAP','USDT')));
   const started = Date.now(), out = { universe: ids, coins: {}, btc4h: null, stopped: null, calls: 0, fatal: null };
   const get = async path => { out.calls++; const body = await jsonRequest(BASE + path, {}, fetcher); if (gapMs) await pause(gapMs); return body; };
   try {
     if (!ids) {
       const instruments = data(await get('/public/instruments?instType=SWAP'), '계약 목록'), tickers = data(await get('/market/tickers?instType=SWAP'), '티커');
-      const market = scanMarket({ instruments, tickers });
+      const market = restrictMarket(scanMarket({ instruments, tickers }),scope);
       const liquid = market.eligible.filter(e => e.turnover >= LIMITS.minTurnover).sort((a, b) => b.turnover - a.turnover || (a.instId < b.instId ? -1 : 1));
       const n = Math.max(1, Math.min(LIMITS.maxTop, Number.isInteger(topN) ? topN : LIMITS.defaultTop));
       out.universe = [...new Set(['BTC-USDT-SWAP', ...liquid.map(e => e.instId)])].slice(0, n);
