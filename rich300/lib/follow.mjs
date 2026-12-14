@@ -376,6 +376,16 @@ export function followDecisionEvidence({ signal, market, btcMarket, now, assessm
   return lines;
 }
 
+function followOriginal(signal,a,close) {
+  const summary=String(signal.summary||'');
+  const match=/^경계 ([0-9.]+)/.exec(summary);
+  const zone=/([0-9.]+) ~ ([0-9.]+)/.exec(summary);
+  const level=match?Number(match[1]):zone?Number(zone[signal.dir==='LONG'?1:2]):null;
+  const sign=signal.dir==='LONG'?1:-1;
+  const state=a.urgent==='stop'?'손절 기준 이탈':!level||!Number.isFinite(close)?'최초 경계 비교 미확인':
+    (close-level)*sign>0?'15분 종가가 최초 경계 유지':'15분 종가가 경계 복귀 · 재검토';
+  return '최초 근거: '+(summary||'미저장')+'\n현재: '+state+' · 가격 도달과 실제 체결 별도';
+}
 export function followReport({ signal, market, btcMarket = null, now, enteredAt, urgent = false }) {
   const a = followAssess({ signal, market, now });
   const time = new Date(now + 9 * FOLLOW_HOUR_MS).toISOString().slice(5, 16).replace('T', ' ');
@@ -411,6 +421,8 @@ export function followReport({ signal, market, btcMarket = null, now, enteredAt,
     '대응: ' + (!urgent && a.status === '추세 유지' && !evidence[evidence.length - 1].includes('조건부 유지') ? '방어 구간·BTC 및 확정봉을 재확인하고 최초 손절 기준을 넓히지 마세요.' : a.next),
     '다음 점검: ' + a.trigger,
     '',
+    ...(!urgent?[followOriginal(signal,a,((market.bars15m||[]).filter(b=>b.t+900000<=now).slice(-1)[0]||{}).c),
+      '추가 진입은 방어선 유지·추세 재확인·거래량 동반 돌파 후에만 검토']:[]),
     '최초 추천 기준: ' + original,
     '※ 전략 기준 가상 추적 · 실제 Binance 체결 아님 · 자동 주문·청산 없음.',
     '※ 손익/수수료/증거금/레버리지는 거래소 체결 내역으로 별도 확인하세요.',
@@ -513,10 +525,13 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
     '판단 근거: '+a.why+' '+flow,
     ...(hold?['보류 사유: '+hold+(btcLine&&hold==='BTC 역행'?' · '+btcLine:'')]:[]),
     a.trendText+' · '+a.m15Text,
+    followOriginal(signal,a,last.c),
+    ...(btcLine&&hold!=='BTC 역행'?[btcLine]:[]),
     '유지 강화: '+keep,
     '유지 무효 점검: '+invalid,
     '손절 기준: '+fmt(a.stop)+' · 최초 계획, 실제 주문 확인',
     '추가 진입: 보류 · '+(hasAvg?'기록 평균가 기준 '+pct(a.price,avg)+' (비용·배율 전)':'실제 평균가 미확인'),
+    ...(!protect&&!danger&&!a.urgent&&action==='조건부 유지'&&favorable?['추가 검토 조건: 위 돌파 후 재시험·거래량 증가·손절 유효 확인']:[]),
     '대응: '+(action==='판단 보류'?'확정봉 근거 재확인, 최초 손절 확대 금지.':a.next),
     '다음 점검: '+a.trigger,
     ...adjustments,

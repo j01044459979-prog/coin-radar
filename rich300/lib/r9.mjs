@@ -13,6 +13,13 @@ export const r9StripLine = text => String((text != null ? text : '')).replace(R9
 /** 추천 알림 본문 '📈 근거'의 bullet만 보존한다. 없으면 null, 임의 추정은 하지 않는다. */
 export function r9ReasonSummary(text) {
   const lines = String(text == null ? '' : text).split(/\r?\n/);
+  const strategy = lines.find(line => line.includes('📌 전략:'));
+  const level = lines.find(line => line.includes('판단선 '));
+  const match = level && /판단선 ([0-9.]+)/.exec(level);
+  if(strategy && match){
+    const why=lines.find(line=>/왜 (LONG|SHORT)/.test(line));
+    return ('경계 '+match[1]+' · '+strategy.split('전략:')[1].trim()+' · '+(why||'')).slice(0,120);
+  }
   const start = lines.findIndex(line => /📈\s*근거/.test(line));
   if (start < 0) return null;
   const evidence = [];

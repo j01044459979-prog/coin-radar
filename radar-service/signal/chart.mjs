@@ -3,7 +3,7 @@
 // 가격·거래량은 입력(확정 15분봉과 evaluateSignal 결과)만 쓴다. 값이 없으면 그리지 않으며 임의 값을 만들지 않는다. 렌더링 실패는 호출자가 텍스트 알림으로 대체한다.
 import { C, esc, renderPng, textW } from '../chart.mjs';
 import { fmtPrice, priceDecimals } from '../format.mjs';
-import { baseName, signalDeadline, entryExplanation, strategyLabel, researchPerformanceLines } from './message.mjs';
+import { baseName, wrapEntry, signalDeadline, entryExplanation, strategyLabel, researchPerformanceLines } from './message.mjs';
 import {structureTargetLines} from './structure-targets.mjs';
 import { btcContextLines } from './btc-context.mjs';
 
@@ -58,9 +58,10 @@ export function signalCaption(symbol, ev, opts = {}) {
   const timing = signalDeadline(ev, opts.now);
   const score = Number.isFinite(ev.score) ? ` · 점수 ${Math.round(ev.score)}` : '';
   const caption=entryCaption(symbol,ev,strategyLabel(ev),f,[
-    ev.t1.structure?`⚖️ 1차 가격 손익비 1:${ev.t1.rr.toFixed(2)}`:`⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
     ...structureTargetLines(ev),
-    ...(ev.entryReason?entryExplanation(ev):[]),
+    ev.t1.structure?`⚖️ 1차 가격 손익비 1:${ev.t1.rr.toFixed(2)}`:`⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
+
+    ...(opts.detailed||ev.entryReason||ev.emaFacts?entryExplanation(ev).flatMap(wrapEntry):[]),
     ...btcContextLines(opts.btc, symbol, ev.dir),
     timing.deadlineLine,
     ...(timing.remainingLine ? [timing.remainingLine] : []),
@@ -147,6 +148,11 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   // 가격 패널
   add(`<rect x="${X0}" y="${PY0}" width="${X1 - X0}" height="${PY1 - PY0}" fill="${C.panel}"/>`);
   for (let i = 1; i <= 5; i++) { const v = lo + (hi - lo) * i / 6, yy = y(v); add(`<line x1="${X0}" x2="${X1}" y1="${yy}" y2="${yy}" stroke="${C.grid}"/>`); add(`<text x="${X0 + 4}" y="${yy - 5}" font-size="16" fill="${C.muted}" fill-opacity="0.85">${esc(f(v))}</text>`); }
+  const boundary=ev.entryReason?.level??ev.level;
+  if(boundary>=lo&&boundary<=hi){
+    add(`<line x1="${X0}" x2="${X1}" y1="${y(boundary)}" y2="${y(boundary)}" stroke="#fbbf24" stroke-dasharray="8 5" stroke-width="2"/>`);
+    add(`<text x="${X0}" y="317" fill="#fbbf24" font-size="21">판단 기준선 ${esc(f(boundary))}</text>`);
+  }
   // 손실·이익 구간 음영(진입~손절, 진입~목표) — 트리거 봉 이후 영역
   const xT = xi(n - 1) - cw / 2, tpEnd = ev.t2 ? ev.t2.price : ev.t1.price;
   const box = (a, b, col) => { const y1 = Math.min(y(a), y(b)), y2 = Math.max(y(a), y(b)); add(`<rect x="${xT}" y="${y1}" width="${X1 - xT}" height="${y2 - y1}" fill="${col}" fill-opacity="0.13"/>`); };
@@ -164,8 +170,8 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   const lines = pv
     ? [...(ev.t2 ? [{ key: '목표2', v: ev.t2.price, col: C.tp, dash: '10 6' }] : []), { key: '목표1', v: ev.t1.price, col: C.tp, dash: '10 6' },
       ...pv.prices.map((p, i) => ({ key: `${i + 1}차`, v: p, col: stageCol, dash: i ? '8 5' : '0' })), { key: '손절', v: ev.stop, col: C.stop, dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }))
-    : [...(ev.t2 ? [{ key: '2차 목표', v: ev.t2.price, col: C.tp, sub: `${entryReturn(ev,ev.t2.price)} · ${ev.t2.net.toFixed(2)}R`, dash: '10 6' }] : []),
-      { key: '1차 목표', v: ev.t1.price, col: C.tp, sub: `${entryReturn(ev,ev.t1.price)} · ${ev.t1.net.toFixed(2)}R`, dash: '10 6' },
+    : [...(ev.t2 ? [{ key: '2차 목표', v: ev.t2.price, col: C.tp, sub: `${entryReturn(ev,ev.t2.price)} · ${(ev.t2.structure?ev.t2.netPayoff:ev.t2.net).toFixed(2)}R`, dash: '10 6' }] : []),
+      { key: '1차 목표', v: ev.t1.price, col: C.tp, sub: `${entryReturn(ev,ev.t1.price)} · ${(ev.t1.structure?ev.t1.netPayoff:ev.t1.net).toFixed(2)}R`, dash: '10 6' },
       { key: '진입 관심가', v: ev.entry, col: C.entry, sub: '확정 종가', dash: '0' },
       { key: '손절 기준', v: ev.stop, col: C.stop, sub: entryReturn(ev,ev.stop), dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }));
   lines.sort((a, b) => a.y - b.y);

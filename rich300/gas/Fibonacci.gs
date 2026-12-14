@@ -121,7 +121,7 @@ function fibHistory_(ticks,now) {
       const json=rich300WatchJson_(r);
       if(!json||json.code!=='0')return;
       for(const b of json.data)if(b[8]==='1'&&+b[0]<end&&+b[0]>=end-672*FIB_MS){
-        result[batch[k].id].push({t:+b[0],o:+b[1],h:+b[2],l:+b[3],c:+b[4],v:b[5]==null||b[5]===''?null:+b[5]});
+        result[batch[k].id].push({t:+b[0],o:+b[1],h:+b[2],l:+b[3],c:+b[4],q:b[7]==null||b[7]===''?null:+b[7],v:b[5]==null||b[5]===''?null:+b[5]});
       }
     });
   }
@@ -160,7 +160,9 @@ function fibConfirm_(p,bars) {
   if(fast){
     if(side*(p.entry-(side===1?Math.min(b.o,b.c):Math.max(b.o,b.c)))<=0)return null;
   }else if(side*(b.c-b.o)<=0||side*(b.c-a[19].c)<=0)return null;
-  return {...p,volume:b.v/mean,threshold,reason:fast?'구간 가격 회복':side===1?'15분 확정 반등':'15분 확정 반락'};
+  const base=a.slice(0,20).reduce((s,x)=>s+x.q,0)/20;
+  const amount=a.every(x=>Number.isFinite(x.q)&&x.q>=0)&&base>0?b.q/base:null;
+  return {...p,amount,confirmed:b.c,prior:a[19].c,bodyEdge:side===1?Math.min(b.o,b.c):Math.max(b.o,b.c),volume:b.v/mean,threshold,reason:fast?'구간 가격 회복':side===1?'15분 확정 반등':'15분 확정 반락'};
 }
 function fibImage_(symbol,plans,raw,now) {
   const bars=raw.slice(-32),p=plans[0];
@@ -180,16 +182,21 @@ function fibEntryView_(p) {
     zone:'피보 중첩 '+fibDisplay_(p.lo)+' ~ '+fibDisplay_(p.hi)};
 }
 function fibCaption_(symbol,plans) {
-  return plans.map(p=>{
+  return plans.map((p,index)=>{
     const ev=fibEntryView_(p),target=p.dir==='LONG'?'저항':'지지';
-    return entryCaption(symbol,ev,FIB_NAMES[p.strategy],fibDisplay_,[
-      '⚖️ 양쪽 비용 포함 손익비 1:'+p.rr.toFixed(2),
-      '손절 근거: '+p.support.tf+' 구조 이탈 · 손절가 도달 시 무효',
+    const caption=entryCaption(symbol,ev,FIB_NAMES[p.strategy],fibDisplay_,[
+      '⚖️ 양쪽 비용 포함 손익비 1:'+p.rr.toFixed(2)+' · 가격 '+(Math.abs(p.tp1-p.entry)/Math.abs(p.stop-p.entry)).toFixed(2)+'R',
+      '15m 중첩 접촉 · '+(p.strategy==='F3'?'몸통 경계 '+(p.bodyEdge?fibDisplay_(p.bodyEdge):'미확인')+' 회복(호가)':(p.prior?fibDisplay_(p.prior):'미확인')+' → 종가 '+(p.confirmed?fibDisplay_(p.confirmed):'미확인')),
+      '직전 20봉 평균 대비 거래대금 '+(Number.isFinite(p.amount)?((p.amount-1)*100).toFixed(1)+'%':'미확인')+' · BTC '+(p.btc||'미확인'),
+      '중첩 유지 시 '+(p.dir==='LONG'?'상승':'하락')+' · 1차 돌파 후 2차 검토',
+      '손절 근거: '+p.support.tf+' '+(p.dir==='LONG'?'지지 ':'저항 ')+fibDisplay_(p.support.value)+' 이탈 · 손절가 도달 시 무효',
       '1차 근거: '+p.first.tf+' '+target+' '+fibDisplay_(p.first.value)+' 직전',
       '2차 근거: '+p.second.tf+' '+target+' '+fibDisplay_(p.second.value)+' 직전',
       '📈 '+p.reason+' · 거래량 ×'+p.volume.toFixed(2)+' (기준 ×'+p.threshold+')',
       '⚠️ 구간 내에서만 검토 · 추격 금지 · 주문 권고 아님'
     ],[],['📐 '+ev.ratios,ev.zone]);
+    // Cost assumption and timing are identical for a combined notification.
+    return index===0?caption:caption.split('\n').filter(line=>!/^🧭|^※|^⚠/.test(line)).join('\n');
   }).join('\n\n');
 }
 // A render failure is safe to retry. An uncertain network delivery is not.
@@ -198,7 +205,7 @@ function fibNotify_(env,chat,caption,keyboard,makeImage){
   const photo=(text,keys)=>env.http.call('sendPhoto',{chat_id:chat,photo:makeImage(),caption:text,reply_markup:keys});
   let blob;
   try{blob=makeImage();}catch(err){blob=null;}
-  if(blob){
+  if(blob&&caption.length<=1024){
     const r=env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption,reply_markup:keyboard});
     if(ok(r))return {ok:true,photo:true,result:r.body.result};
     if(![400,413,415].includes(r.status)||!r.body||r.body.ok!==false)return {ok:false};
@@ -206,7 +213,8 @@ function fibNotify_(env,chat,caption,keyboard,makeImage){
   const text=env.http.call('sendMessage',{chat_id:chat,text:caption,reply_markup:keyboard});
   if(!ok(text))return {ok:false};
   try{
-    const retry=photo('차트 보완 · '+caption.split('\n')[0],{inline_keyboard:[]});
+    const label='차트 보완 · '+caption.split('\n')[0];
+    const retry=blob&&caption.length>1024?env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption:label,reply_markup:{inline_keyboard:[]}}):photo(label,{inline_keyboard:[]});
     return {ok:true,photo:!!ok(retry),fallback:true};
   }catch(err){return {ok:true,photo:false,fallback:true};}
 }
@@ -240,7 +248,14 @@ function fibScan_(live){
       if(!fibFrames_(bars,now,days))continue;
       report['F'+days]++;
       const p=fibConfirm_(fibPlan_(bars,now,days,+x.last),bars);
-      if(p)plans.push(p);
+      if(p){
+        const btc=data['BTC-USDT-SWAP'];
+        if(btc&&btc.length>=5&&btc[btc.length-1].t===Math.floor(now/FIB_MS)*FIB_MS-FIB_MS&&btc[btc.length-5].t===btc[btc.length-1].t-4*FIB_MS){
+          const diff=btc[btc.length-1].c/btc[btc.length-5].c-1;
+          if(Number.isFinite(diff))p.btc='1H '+(diff*100).toFixed(2)+'% '+(!diff?'보합':(diff>0)===(p.dir==='LONG')?'동행':'역행 주의');
+        }
+        plans.push(p);
+      }
     }
     report.matched+=plans.length;
     if(live&&plans.length){

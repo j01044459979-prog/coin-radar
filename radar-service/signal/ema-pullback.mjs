@@ -93,7 +93,7 @@ export function evaluateEmaPullback({ setup, c15, now }, { minRR = 1.2, validMin
   return {
     status: 'CANDIDATE', strategy: 'ema-pullback', dir, entry, stop, riskAbs: risk,
     riskPct: risk / entry * 100, riskAtr, costR, costPct: SIG.costPct, t1: target(first), t2: target(next),
-    volRel, zone: { lo: e20 - EMA_RULES.touchAtr * a1, hi: e20 + EMA_RULES.touchAtr * a1, level: e20, type: '1H EMA20' },
+    emaFacts:{e20,e50,chase,previous:prev.c}, volRel, zone: { lo: e20 - EMA_RULES.touchAtr * a1, hi: e20 + EMA_RULES.touchAtr * a1, level: e20, type: '1H EMA20' },
     level: e20, triggerT: last.t, triggerCloseT: closeT, validUntil: closeT + validMin * 60000,
     zoneKey: 'EMA20:' + dir, score, stageLabel: 'EMA 추세 눌림목', blockers: [], tags: [],
     evidence: ['4H·1H EMA20/50 같은 방향', '1H EMA20 터치 후 15분 확정 반등/반락', '15분 거래대금 평균 x' + volRel.toFixed(2)],

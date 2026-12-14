@@ -53,7 +53,7 @@ export function independentSetups(c1,c4,now,anchor=null,{research=false,structur
  }
  // Use existing proven-by-unit-test observation rules, not their profitability claims.
  const d=evaluateDonchian(c1,c4,now);
- if(d?.stage==='BREAKOUT')add('ind-donchian',d.dir==='LONG'?1:-1,d.dir==='LONG'?d.upper:d.lower,d.stop,d.entry,d.asOf,['4H Donchian 20봉 확정 돌파','EMA200 방향 일치'],{upper:d.upper,lower:d.lower});
+ if(d?.stage==='BREAKOUT')add('ind-donchian',d.dir==='LONG'?1:-1,d.dir==='LONG'?d.upper:d.lower,d.stop,d.entry,d.asOf,['4H Donchian 20봉 확정 돌파','EMA200 방향 일치'],{upper:d.upper,lower:d.lower,ema200:d.ema200});
  const acc=anchor?accumulationRetest(c1,anchor,now):null;
  if(acc?.stage==='RETEST')add('ind-accum',1,acc.upper,acc.stop,acc.entry,acc.asOf,['거래량 돌파 이후 1H 재지지','매집 여부는 확인 불가'],{testedLevel:acc.upper});
  if(research && now%H4<45*60000){
@@ -104,8 +104,8 @@ export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=4
   out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,...(structure?{targetModel:'structure-v1',conditionalExtension:plan?.conditionalExtension??null,stopReason:p.stopReason??({ 'ind-box':'1H 돌파 봉 및 박스 경계 무효','ind-squeeze':'1H 압축 돌파 봉 및 경계 무효','ind-level':'1H 반전 봉 극값 이탈','ind-failed':'4H 가짜 돌파 봉 극값 이탈','ind-donchian':'채널 돌파 무효선','ind-accum':'매집 재지지 무효선'}[p.strategy]??'기존 전략 무효선')}:{}),volRel:v,
    zone:{lo:Math.min(p.level,entry),hi:Math.max(p.level,entry),level:p.level},level:p.level,triggerT:x.t,triggerCloseT:closeT,validUntil:Math.min(closeT+validMin*60000,p.asOf+45*60000),
    zoneKey:'IND:'+p.strategy+':'+dir+':'+Number(p.level).toPrecision(8),score:60,stageLabel:'개별 전략 실험',blockers:[],tags:[],
-   entryReason:{...p.facts,level:p.level,setupClose:p.close,setupAt:p.asOf,confirmationClose:entry,confirmationVol:v,levelDistancePct:(entry-p.level)*s/p.level*100,setupDistancePct:(p.close-p.level)*s/p.level*100,afterCount:after.length,afterTouched:after.some(z=>z.l<=p.level&&z.h>=p.level),atr:p.atr},
-   evidence:[...p.evidence,'15m 확정 · 목표 비용 차감 '+t1.net.toFixed(2)+'R · '+t1.source]});
+   entryReason:{support:lo(b.slice(-24)),resistance:hi(b.slice(-24)),...p.facts,level:p.level,setupClose:p.close,setupAt:p.asOf,confirmationClose:entry,confirmationVol:v,levelDistancePct:(entry-p.level)*s/p.level*100,setupDistancePct:(p.close-p.level)*s/p.level*100,afterCount:after.length,afterTouched:after.some(z=>z.l<=p.level&&z.h>=p.level),atr:p.atr},
+   evidence:[...p.evidence,'15m 확정 · '+t1.source]});
  }
  return out;
 }
