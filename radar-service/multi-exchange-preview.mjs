@@ -1,10 +1,12 @@
 import {writeFile} from 'node:fs/promises';
 import {scanExchanges} from './multi-exchange.mjs';
 import {sampleCandles} from './multi-exchange-candles.mjs';
+import {extraOkx} from './multi-exchange-extra.mjs';
 const now=Date.now(),report=await scanExchanges();
 const samples=await sampleCandles(report,now);
+const okxExtra=await extraOkx(report);
 const facts=samples.map(({bars,...rest})=>rest);
-const summary={at:new Date(now).toISOString(),...report,candleCoverage:{ok:samples.filter(x=>x.bars).length,failed:samples.filter(x=>x.error).length},candleFacts:facts};
+const summary={at:new Date(now).toISOString(),...report,candleCoverage:{ok:samples.filter(x=>x.bars).length,failed:samples.filter(x=>x.error).length},candleFacts:facts,okxExtra};
 console.log(JSON.stringify(summary,null,2));
 await writeFile(process.argv[2]||'multi-exchange-preview.json',JSON.stringify({...summary,samples}));
 if(Object.values(report.counts).every(x=>x===null))process.exitCode=1;
