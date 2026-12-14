@@ -1,0 +1,206 @@
+// F3/F7: separate from legacy ranking, feed and watch state. Klines are UTC start times.
+const FIB_MS = 900000, FIB_NAMES = {F3:'3일 피보 공격형', F7:'7일 피보 스윙형'};
+function fibFrames_(raw, now, days) {
+  const end = Math.floor(now/FIB_MS)*FIB_MS;
+  const bars = raw.filter(b=>b.t<end && b.t>=end-days*86400000).sort((a,b)=>a.t-b.t);
+  if (bars.length!==96*days || !bars.every((b,i)=>b.t===end-(bars.length-i)*FIB_MS &&
+    [b.o,b.h,b.l,b.c].every(v=>Number.isFinite(v)&&v>0) && b.h>=Math.max(b.o,b.c) && b.l<=Math.min(b.o,b.c))) return null;
+  const hours=[];
+  for(let i=0;i+3<bars.length;i++) if(bars[i].t%3600000===0){
+    const a=bars.slice(i,i+4);
+    hours.push({t:a[0].t,o:a[0].o,h:Math.max(...a.map(b=>b.h)),l:Math.min(...a.map(b=>b.l)),c:a[3].c});
+  }
+  return [bars,hours];
+}
+function fibAtr_(bars) {
+  return bars.slice(-14).reduce((sum,b,i)=>{
+    const prev=bars[bars.length-15+i].c;
+    return sum+Math.max(b.h,prev)-Math.min(b.l,prev);
+  },0)/14;
+}
+// Strict unique extrema with 2 (F3) or 4 (F7) completed bars each side. Reject ambiguous outside bars.
+// Retain only unbroken levels and alternating legs >= 1.5 ATR, no extrapolated last leg.
+function fibStructure_(bars, tf, radius=2) {
+  const atr=fibAtr_(bars), pivots=[], levels=[], legs=[];
+  for(let i=radius;i<bars.length-radius;i++){
+    const b=bars[i], ns=bars.slice(i-radius,i).concat(bars.slice(i+1,i+radius+1));
+    const high=ns.every(x=>x.h<b.h), low=ns.every(x=>x.l>b.l);
+    if(high===low)continue;
+    const p={i,tf,t:b.t,side:high?1:-1,value:high?b.h:b.l};
+    if(!bars.slice(i+1).some(x=>high?x.h>b.h:x.l<b.l))levels.push(p);
+    const last=pivots[pivots.length-1];
+    if(last&&last.side===p.side){
+      if((p.value-last.value)*p.side>=0)pivots[pivots.length-1]=p;
+    }else pivots.push(p);
+  }
+  for(let i=1;i<pivots.length;i++){
+    const a=pivots[i-1], b=pivots[i], s=b.side;
+    if((b.value-a.value)*s<1.5*atr || !levels.includes(b))continue;
+    if(bars.slice(a.i+1).some(x=>s===1?x.l<=a.value:x.h>=a.value))continue;
+    legs.push({a,b,s,tf});
+  }
+  return {legs,levels,atr};
+}
+function fibPlan_(raw,now,days,entry,minRR=1.2) {
+  const frames=fibFrames_(raw,now,days);
+  if(!frames||!(entry>0&&Number.isFinite(entry)))return null;
+  const radius=days===7?4:2;
+  const m=fibStructure_(frames[0],'15m',radius), h=fibStructure_(frames[1],'1H',radius);
+  // Closed 15m bars since the last full hour can already invalidate an hourly leg.
+  const tail=frames[0].filter(b=>b.t>=Math.floor(now/3600000)*3600000);
+  h.levels=h.levels.filter(p=>!tail.some(x=>p.side===1?x.h>p.value:x.l<p.value));
+  h.legs=h.legs.filter(l=>h.levels.includes(l.b)&&!tail.some(x=>l.s===1?x.l<=l.a.value:x.h>=l.a.value));
+  const tol=Math.min(entry*0.004,m.atr*0.3,h.atr*0.16);
+  if(!(tol>0))return null;
+  const plans=[];
+  for(const s of [1,-1]){
+    const matches=[];
+    for(const leg of m.legs.concat(h.legs)){
+      if(leg.s!==s||(entry-leg.a.value)*s<=0||(leg.b.value-entry)*s<=0)continue;
+      // One vote per swing. Only intervals containing the live quote can contribute.
+      const ratios=[0.382,0.5,0.618,0.786].map(r=>({r,v:leg.b.value+(leg.a.value-leg.b.value)*r}));
+      const nearest=ratios.sort((a,b)=>Math.abs(entry-a.v)-Math.abs(entry-b.v))[0];
+      if(Math.abs(entry-nearest.v)<=tol)matches.push({...leg,...nearest});
+    }
+    if(!matches.some(x=>x.tf==='1H')||!matches.some(x=>x.tf==='15m'))continue;
+    const density=new Set(matches.map(x=>[x.a.value,x.b.value].join('/'))).size;
+    if(density<2)continue;
+    const lo=Math.max(...matches.map(x=>x.v-tol)),hi=Math.min(...matches.map(x=>x.v+tol));
+    const levels=m.levels.concat(h.levels);
+    const targets=levels.filter(p=>p.side===s&&(p.value-entry)*s>0).sort((a,b)=>(a.value-b.value)*s);
+    const support=levels.filter(p=>p.side===-s&&(p.value-(s===1?lo:hi))*s<0).sort((a,b)=>(b.value-a.value)*s)[0];
+    if(!support||!targets.length)continue;
+    const first=targets[0],second=targets.find(p=>(p.value-first.value)*s>tol);
+    if(!second)continue;
+    const stop=support.value-s*0.2*m.atr, buffer=0.1*m.atr;
+    const tp1=first.value-s*buffer,tp2=second.value-s*buffer;
+    const cost=entry*0.0015, rr=((tp1-entry)*s-cost)/(Math.abs(entry-stop)+cost);
+    if(!(stop>0&&tp1>0&&tp2>0&&rr>=minRR))continue;
+    plans.push({strategy:'F'+days,dir:s===1?'LONG':'SHORT',lo,hi,density,entry,stop,tp1,tp2,rr,support,first,second,matches});
+  }
+  return plans.sort((a,b)=>b.density-a.density||b.rr-a.rr)[0]||null;
+}
+function fibPrice_(v){return v.toFixed(12).replace(/\.?0+$/,'');}
+function fibMessage_(symbol,p,other) {
+  const fmt=fibPrice_, side=p.dir==='LONG', target=side?'저항':'지지';
+  const evidence=p.matches.map(x=>x.tf+' '+fmt(x.a.value)+'→'+fmt(x.b.value)+' '+(x.r*100).toFixed(1)+'%');
+  return [
+    '['+FIB_NAMES[p.strategy]+'] '+symbol.replace(/USDT$/,'/USDT')+' '+p.dir,
+    '중첩 '+fmt(p.lo)+' ~ '+fmt(p.hi)+' · 독립 스윙 '+p.density+'개',
+    '현재가 '+fmt(p.entry)+' · 추천 진입 '+fmt(p.entry)+' (구간 내에서만)',
+    '📈 근거',...evidence.map(x=>'• '+x),
+    '손절 '+fmt(p.stop)+' · '+p.support.tf+' '+(side?'저점 하단 도달':'고점 상단 도달')+' 시 무효',
+    'TP1 '+fmt(p.tp1)+' · '+p.first.tf+' '+target+' '+fmt(p.first.value)+' 직전',
+    'TP2 '+fmt(p.tp2)+' · '+p.second.tf+' 다음 '+target+' '+fmt(p.second.value)+' 직전',
+    'TP1 순손익비 1:'+p.rr.toFixed(2)+' (왕복 수수료 0.10% + 슬리피지 0.05%)',
+    '동일 종목 중첩 '+(other?FIB_NAMES[other.strategy]+' '+other.dir:'없음')
+  ].join('\n');
+}
+
+function fibHoursOpen_(now){return new Date(now+9*3600000).getUTCHours()>=6;}
+function fibUniverse_(now) {
+  const cache=CacheService.getScriptCache(),key='fib:crypto';
+  let ids=JSON.parse(cache.get(key)||'null');
+  if(!ids){
+    const list=rich300WatchJson_(UrlFetchApp.fetch('https://www.okx.com/api/v5/public/instruments?instType=SWAP',{muteHttpExceptions:true}));
+    if(!list||list.code!=='0')throw Error('instruments');
+    ids=list.data.filter(x=>x.state==='live'&&String(x.instCategory)==='1'&&x.ctType==='linear'&&x.settleCcy==='USDT').map(x=>x.instId);
+    if(ids.length)cache.put(key,JSON.stringify(ids),900);
+  }
+  const res=rich300WatchJson_(UrlFetchApp.fetch('https://www.okx.com/api/v5/market/tickers?instType=SWAP',{muteHttpExceptions:true}));
+  if(!res||res.code!=='0')throw Error('tickers');
+  return res.data.filter(x=>ids.includes(x.instId)&&/^[A-Z0-9]{2,20}-USDT-SWAP$/.test(x.instId)&&Number(x.last)>0&&Number(x.volCcy24h)>0&&
+    now-Number(x.ts)<90000&&Number(x.ts)<=Date.now()+2000)
+    .sort((a,b)=>b.last*b.volCcy24h-a.last*a.volCcy24h).slice(0,40);
+}
+// Three pages for a cold start. Reuse closed history and refresh the tail once per 15m slot.
+function fibHistory_(ticks,now) {
+  const cache=CacheService.getScriptCache(),end=Math.floor(now/FIB_MS)*FIB_MS;
+  const key=x=>'fib15:'+x.instId, saved=cache.getAll(ticks.map(key)), result={};
+  const jobs=[];
+  for(const x of ticks){
+    const a=saved[key(x)]?JSON.parse(saved[key(x)]):[];
+    result[x.instId]=a;
+    if(a.length===672&&a[a.length-1].t===end-FIB_MS)continue;
+    const warm=a.length===672&&a[a.length-1].t>=end-96*FIB_MS;
+    for(const n of warm?[0]:[0,299,599]){
+      jobs.push({id:x.instId,url:'https://www.okx.com/api/v5/market/candles?instId='+x.instId+'&bar=15m&limit='+(warm?100:300)+(n?'&after='+(end-n*FIB_MS):'')});
+    }
+  }
+  const start=Date.now();
+  for(let i=0;i<jobs.length&&Date.now()-start<35000;i+=16){
+    if(i)Utilities.sleep(1050);
+    const batch=jobs.slice(i,i+16);
+    const pages=UrlFetchApp.fetchAll(batch.map(j=>({url:j.url,muteHttpExceptions:true})));
+    if(pages.some(r=>[403,429].includes(r.getResponseCode())))break;
+    pages.forEach((r,k)=>{
+      const json=rich300WatchJson_(r);
+      if(!json||json.code!=='0')return;
+      for(const b of json.data)if(b[8]==='1'&&+b[0]<end&&+b[0]>=end-672*FIB_MS){
+        result[batch[k].id].push({t:+b[0],o:+b[1],h:+b[2],l:+b[3],c:+b[4]});
+      }
+    });
+  }
+  const updates={};
+  for(const x of ticks){
+    const a=Array.from(new Map(result[x.instId].map(b=>[b.t,b])).values()).sort((a,b)=>a.t-b.t).slice(-672);
+    result[x.instId]=a;
+    if(fibFrames_(a,now,7)&&jobs.some(j=>j.id===x.instId))updates[key(x)]=JSON.stringify(a);
+  }
+  if(Object.keys(updates).length)cache.putAll(updates,21600);
+  return result;
+}
+// Reserve before Telegram, including ambiguous timeouts. Separate namespaces for both routes.
+function fibReserve_(props,symbol,p,now){
+  const key='fibZone:'+p.strategy+':'+symbol+':'+p.dir;
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(1000))return false;
+  try {
+    const zones=JSON.parse(props.getProperty(key)||'[]').filter(z=>z[2]>now);
+    if(zones.some(z=>z[0]<=p.hi&&z[1]>=p.lo))return false;
+    const expiry=Math.max(...p.matches.map(x=>x.a.t))+(p.strategy==='F3'?3:7)*86400000;
+    props.setProperty(key,JSON.stringify(zones.concat([[p.lo,p.hi,expiry]])));
+    return true;
+  }finally{lock.releaseLock();}
+}
+function fibDeliver_(env,chat,symbol,p,other,now){
+  const sid=p.strategy+'-'+symbol+'-'+now.toString(36);
+  const text=fibMessage_(symbol,p,other)+'\n'+['R9','v1',sid,symbol,p.dir,...[p.entry,p.stop,p.tp1,p.tp2].map(fibPrice_),p.strategy,'-',now].join(' ');
+  const signal=r9ParseSignal(text);
+  if(!signal||Number(signal.stop)<=0||Number(signal.tp2)<=0||!fibHoursOpen_(Date.now())||!fibReserve_(PropertiesService.getScriptProperties(),symbol,p,now))return 'held';
+  const r=env.http.call('sendMessage',{chat_id:chat,text,reply_markup:tgResponseKeyboard(sid)});
+  if(r.status!==200||!r.body||!r.body.ok||!r.body.result.message_id)return 'failed';
+  signal.summary=FIB_NAMES[p.strategy]+' · '+fibPrice_(p.lo)+' ~ '+fibPrice_(p.hi)+' · '+p.density+'개 스윙';
+  storeCreate(env.storeEnv(),'signal',signal,{actor:'fib'});
+  return 'sent';
+}
+function fibScan_(live){
+  const now=Date.now(),env=rich300TgEnv_(),pair=RICH300_ENGINE.tgPairedUser(env);
+  const report={build:RICH300_BUILD,at:now,F3:0,F7:0,matched:0,sent:0,held:0,failed:0};
+  if(live&&(!fibHoursOpen_(now)||!pair||!rich300WatchCanSend_()))return {...report,blocked:true};
+  const ticks=fibUniverse_(now),data=fibHistory_(ticks,now);
+  report.tickers=ticks.length;
+  for(const x of ticks){
+    if(Date.now()-Number(x.ts)>90000||Math.floor(Date.now()/FIB_MS)!==Math.floor(now/FIB_MS))continue;
+    const symbol=x.instId.replace('-USDT-SWAP','USDT'),bars=data[x.instId],plans=[];
+    for(const days of [3,7]){
+      if(!fibFrames_(bars,now,days))continue;
+      report['F'+days]++;
+      const p=fibPlan_(bars,now,days,+x.last);
+      if(p)plans.push(p);
+    }
+    report.matched+=plans.length;
+    if(live)for(const p of plans){
+      try{report[fibDeliver_(env,pair.chatId,symbol,p,plans.find(q=>p!==q),Date.now())]++;}
+      catch(err){report.failed++;}
+    }
+  }
+  return report;
+}
+function fibTick_(){
+  if(rich300WatchMode_()!=='on'||rich300StrategyMode_()!=='on'||!fibHoursOpen_(Date.now()))return;
+  let report;
+  try{report=fibScan_(true);}catch(err){report={at:Date.now(),build:RICH300_BUILD,error:err.message==='tickers'?'tickers':'scan'};}
+  PropertiesService.getScriptProperties().setProperty('fib:last',JSON.stringify(report));
+  console.log(JSON.stringify(report));
+}

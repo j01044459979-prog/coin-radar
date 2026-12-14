@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {makeBundle} from '../deploy/make-bundle.mjs';
+import {fibResults} from '../lib/siglog.mjs';
+import {pnlComputeAll} from '../lib/pnl.mjs';
+const f={LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})}};
+vm.runInNewContext(makeBundle().files['Code.gs'],f);
+const now=Date.UTC(2026,11,14,3);
+function path(seed){
+  let price=100;
+  const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
+  return Array.from({length:672},(_,i)=>{
+    const o=price,c=price+=rand()*2-1;
+    return {t:now-(672-i)*900000,o,c,l:Math.min(o,c)-rand()/2,h:Math.max(o,c)+rand()/2};
+  });
+}
+const plan=(seed,d,a=path(seed))=>f.fibPlan_(a,now,d,path(seed).at(-1).c);
+test('independent long, short, overlapping signals and net gate',()=>{
+  for(const [seed,d,dir] of [[53,3,'LONG'],[54,3,'SHORT'],[35,7,'LONG'],[95,7,'SHORT']]){
+    const p=plan(seed,d);
+    assert.equal(p.dir,dir);
+    assert.equal(plan(seed,10-d),null);
+    assert.ok(p.lo<=p.entry&&p.hi>=p.entry&&p.density>=2);
+    assert.equal(new Set(p.matches.map(x=>x.tf)).size,2);
+    const cost=p.entry*.0015;
+    assert.equal(p.rr,(Math.abs(p.tp1-p.entry)-cost)/(Math.abs(p.stop-p.entry)+cost));
+    assert.equal(f.fibPlan_(path(seed),now,d,p.entry,p.rr+.001),null);
+    assert.ok((p.tp2-p.tp1)*(p.tp1-p.entry)>0);
+  }
+  assert.match(f.fibMessage_('BTCUSDT',plan(284,3),plan(284,7)),/^\[3일 피보 공격형\] BTC\/USDT LONG.*동일 종목 중첩 7일 피보 스윙형 LONG/s);
+});
+test('no current/future bars, stale, incomplete, invalid and ambiguous data rejected',()=>{
+  const a=path(35);
+  assert.deepEqual(plan(35,7,[...a,{t:now,h:1e6,l:0},{t:now+900000}]),plan(35,7));
+  for(const b of [a.slice(1),a.slice(0,-1),[...a.slice(1),a[1]],a.map(x=>({...x,l:0}))])assert.equal(plan(35,7,b),null);
+  assert.equal(f.fibStructure_(a.map(x=>({...x,h:200,l:1})),'15m').legs.length,0);
+});
+test('same zone suppressed independently, expiration and quiet hours',()=>{
+  const m=new Map(),props={getProperty:k=>m.get(k),setProperty:(k,v)=>m.set(k,v)};
+  for(const d of [3,7]){
+    const p=plan(284,d);
+    assert.ok(f.fibReserve_(props,'BTCUSDT',p,now));
+    assert.ok(!f.fibReserve_(props,'BTCUSDT',p,now+300000));
+    assert.ok(f.fibReserve_(props,'BTCUSDT',p,now+8*86400000));
+  }
+  for(const hour of [0,5,6,23])assert.equal(f.fibHoursOpen_(Date.UTC(2026,11,14,hour-9)),hour>=6);
+});
+test('realized net from linked fills only, no fabricated stats for empty cohort',()=>{
+  const sid='F3-BTCUSDT-a',sig={sid,strategy:'F3',dir:'LONG',tp1:'103',stop:'98'};
+  const fills=['entry','close'].map((kind,i)=>({sid,kind,dir:'LONG',origin:'real',fillId:'fill'+i,at:now+i,qty:'1',price:i?'104':'100',fee:{state:'entered',amount:'0.1'}}));
+  const result=()=>fibResults([sig],pnlComputeAll(fills,{}),new Map([[sid,fills]]));
+  const [a,b]=result();
+  assert.equal(a.meanR,'1.90R');assert.equal(a.target,'100.0%');assert.equal(a.stop,'0.0%');assert.equal(b.win,'—');
+  delete fills[1].fee;assert.equal(result()[0].priced,0);
+});
+test('production scan pages, distinct callbacks, delivery records and replay isolation',()=>{
+ const rows=path(284),price=rows.at(-1).c,cache=new Map(),props=new Map(),sent=[],saved=[];
+ const ctx={...f,Date:class extends Date{static now(){return now;}}};
+ const kv={getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)};
+ const tick={instId:'BTC-USDT-SWAP',ts:now,last:price,volCcy24h:100};
+ const env={storeEnv:()=>({}),http:{call:(method,p)=>{sent.push(p);return {status:200,body:{ok:true,result:{message_id:1}}};}}};
+ Object.assign(f,{Date:ctx.Date,CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),getAll:()=>Object.fromEntries(cache),putAll:o=>Object.entries(o).forEach(([k,v])=>cache.set(k,v))})},
+  PropertiesService:{getScriptProperties:()=>kv},rich300TgEnv_:()=>env,rich300WatchCanSend_:()=>true,
+  rich300WatchJson_:r=>({code:'0',data:r}),storeCreate:(se,kind,s)=>saved.push(s),UrlFetchApp:{
+    fetch:url=>url.includes('instruments')?[{...tick,state:'live',instCategory:'1',ctType:'linear',settleCcy:'USDT'}]:[tick],
+    fetchAll:jobs=>jobs.map(j=>{
+      const u=new URL(j.url),after=Number(u.searchParams.get('after'))||now;
+      const page=rows.filter(b=>b.t<after).slice(-300).map(b=>[b.t,b.o,b.h,b.l,b.c,0,0,0,'1']);
+      return Object.assign(page,{getResponseCode:()=>200});
+    })}});
+ f.RICH300_ENGINE.tgPairedUser=()=>({chatId:1});
+ assert.equal(f.fibScan_(true).sent,2);
+ assert.equal(f.fibScan_(true).held,2);
+ assert.deepEqual(saved.map(s=>s.strategy),['F3','F7']);
+ assert.equal(sent.length,2);
+ sent.forEach((p,i)=>assert.equal(p.reply_markup.inline_keyboard[0][0].callback_data,'r1:'+saved[i].sid+':e'));
+});

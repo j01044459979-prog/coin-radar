@@ -1034,7 +1034,7 @@ const ENTITIES = {
   setting: { sheet: 'Settings', keyOf: d => `setting:${d.name}`, headers: ['name', 'value'],
     normalize: d => { needEnum(d.name, SETTING_DEFAULTS, 'setting name'); const v = String(d.value); if (d.name === 'backupKeep') { if (!/^\d+$/.test(v) || +v < 1 || +v > 30) bad('backupKeep은 1~30'); } else if (v !== 'on' && v !== 'off') bad(`${d.name}은 on/off`); return { name: d.name, value: v }; }, display: d => [d.name, d.value] },
   signal: { sheet: 'Signals', immutable: true, keyOf: d => d.sid, headers: ['sid', 'strategy', 'dir', 'symbol', 'signalAtKst'],
-    normalize: d => strip({ sid: needStr(d.sid, 'sid', 80), strategy: needEnum(d.strategy, ['A', 'B', 'S'], 'strategy'), symbolId: /^[A-Z0-9]{2,20}USDT$/.test((d.symbolId != null ? d.symbolId : '')) ? d.symbolId : bad('symbolId 형식 오류'), dir: needEnum(d.dir, ['LONG', 'SHORT'], 'dir'),
+    normalize: d => strip({ sid: needStr(d.sid, 'sid', 80), strategy: needEnum(d.strategy, ['A', 'B', 'S', 'F3', 'F7'], 'strategy'), symbolId: /^[A-Z0-9]{2,20}USDT$/.test((d.symbolId != null ? d.symbolId : '')) ? d.symbolId : bad('symbolId 형식 오류'), dir: needEnum(d.dir, ['LONG', 'SHORT'], 'dir'),
       signalAt: needMs(d.signalAt, 'signalAt'), entry: schemaDecString(d.entry, 'entry', { positive: true }), stop: schemaDecString(d.stop, 'stop', { positive: true }), tp1: schemaDecString(d.tp1, 'tp1', { positive: true }), tp2: optDec(d.tp2, 'tp2', { positive: true }), score: d.score === undefined ? undefined : (Number.isInteger(d.score) && d.score >= 0 && d.score <= 100 ? d.score : bad('score는 0~100 정수')), summary: d.summary === undefined ? undefined : needStr(d.summary, 'summary', 120) }),
     display: d => [d.sid, d.strategy, d.dir, d.symbolId, kst(d.signalAt)] },
   response: { sheet: 'Responses', keyOf: d => d.sid, headers: ['sid', 'choice', 'atKst'],
@@ -1497,7 +1497,7 @@ function ingestHandle(env, raw) {
 // R9: COIN RADAR 진입 후보 메시지의 'R9 v1 …' 한 줄을 읽어 신호(signal) 데이터로 바꾼다. 순수 함수(저장·네트워크 없음).
 //  · 줄 형식: R9 v1 <sid> <SYMBOLUSDT> <LONG|SHORT> <entry> <stop> <tp1> <tp2|-> <전략 A|B|S> <점수|-> <신호시각ms>
 //  · 이 줄은 radar가 보낸 메시지(버튼을 누른 메시지)에서만 읽는다. 값 검증은 저장소 스키마(signal)가 다시 한다.
-const R9_LINE_RE = /(?:^|\n)R9 v1 ([A-Za-z0-9_.-]{1,54}) ([A-Z0-9]{2,20}USDT) (LONG|SHORT) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?|-) ([ABS]) (\d{1,3}|-) (\d{10,14})(?=\n|$)/;
+const R9_LINE_RE = /(?:^|\n)R9 v1 ([A-Za-z0-9_.-]{1,54}) ([A-Z0-9]{2,20}USDT) (LONG|SHORT) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?|-) ([ABS]|F[37]) (\d{1,3}|-) (\d{10,14})(?=\n|$)/;
 function r9ParseSignal(text) {
   const m = R9_LINE_RE.exec(String((text != null ? text : ''))); if (!m) return null;
   const signalAt = Number(m[10]); if (!Number.isSafeInteger(signalAt)) return null;
@@ -4492,7 +4492,7 @@ function siglogBuild(env, { now = env.now(), filter = 'all' } = {}) {
       netLabel: net === null ? null : anUsd(net, { sign: true }), win: net !== null && net > BigInt(0), loss: net !== null && net < BigInt(0), avgEntry: sgAvg(nullishOr(fillsBy.get(s.sid), [])) };
   });
   const count = k => rows.filter(x => x.choice === k).length, shown = rows.filter(x => f === 'all' || x.choice === f);
-  return { generatedAt: now, filter: f, total: rows.length, counts: { entered: count('entered'), watched: count('watched'), missed: count('missed'), none: count('none') }, tradedCount: rows.filter(x => x.traded).length,
+  return { fib: fibResults(signals,trades,fillsBy), generatedAt: now, filter: f, total: rows.length, counts: { entered: count('entered'), watched: count('watched'), missed: count('missed'), none: count('none') }, tradedCount: rows.filter(x => x.traded).length,
     enteredNoFill: rows.filter(x => x.choice === 'entered' && !x.traded).length, rows: shown.slice(0, SIGLOG_LIMIT), shownTotal: shown.length };
 }
 
@@ -4507,11 +4507,44 @@ function siglogRenderHtml(m, { appUrl } = {}) {
 <style>.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}.chip{font-size:13px;padding:8px 12px;min-height:38px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink2);text-decoration:none}.chip[aria-current="true"]{border-color:var(--accent);color:var(--ink);font-weight:650}.sg{border-top:1px solid var(--line);padding:10px 0}.sg:first-child{border-top:0}.top{display:flex;justify-content:space-between;gap:8px;align-items:center}.px{font-size:13px;margin-top:2px}.pill{display:inline-block;font-size:11px;font-weight:650;border:1px solid currentColor;border-radius:6px;padding:0 6px;margin-right:6px;color:var(--ink2)}.ch{font-size:13px;font-weight:650;white-space:nowrap}.ch.entered{color:var(--good)}.ch.none{color:var(--mute)}</style>
 <section aria-label="요약"><div class="card"><div class="grid2"><div><div class="k">추천 신호</div><div class="v">${m.total}<small>건</small></div></div><div><div class="k">실제 진입(체결 있음)</div><div class="v">${m.tradedCount}<small>건</small></div></div></div>
 <div class="sub" style="margin-top:8px">진입 ${m.counts.entered} · 관망 ${m.counts.watched} · 놓침 ${m.counts.missed} · 미응답 ${m.counts.none}${m.enteredNoFill ? ` · 진입 눌렀지만 체결 기록 없음 ${m.enteredNoFill}` : ''}</div></div></section>
+<section aria-label="피보나치 성과"><div class="card">
+${(m.fib||[]).map(x=>`<p><b>${x.strategy==='F3'?'3일 피보 공격형':'7일 피보 스윙형'}</b> · 신호 ${x.signals} · 체결 ${x.entered} · 종료 ${x.closed}<br>승률 ${x.win} · 순손익 ${x.net} · 평균 ${x.meanR}<br>TP1 도달 ${x.target} · 손절 ${x.stop}</p>`).join('')}
+<div class="sub">전체 기간 · 승률과 손익은 수수료 입력을 마친 종료 건 기준(입력한 펀딩 포함). R은 진입별 최초 손절 위험 합계 기준. TP1과 손절은 종료 거래의 부분·전체 청산 체결가 기준으로 중복 가능.</div></div></section>
 <section aria-label="목록"><div class="chips" role="group" aria-label="응답별 보기">${chips}</div><div class="card">${m.rows.length ? m.rows.map(item).join('') : '<p class="sub">표시할 추천이 없습니다.</p>'}${m.shownTotal > m.rows.length ? `<div class="sub">최근 ${m.rows.length}건만 표시</div>` : ''}</div></section>
 <div class="sub">관망·놓침은 추천 기록에만 남고 실제 매매 손익에 포함되지 않습니다. 추천가는 참고 가격이며 실제 체결가와 따로 기록됩니다.</div>
 ${dashFooter(m)}</main></body></html>`;
 }
 const siglogRenderError = appUrl => `${dashHead('RICH300 추천 기록')}<body><main><header><h1>RICH 300 · 추천 기록</h1></header>${dashNav('signals', appUrl)}<section class="card"><p>추천 기록을 불러오지 못했습니다. 잠시 후 다시 열어 주세요.</p></section></main></body></html>`;
+
+// Compute from the complete immutable signal set and actual fills, before UI filtering.
+// A partial exit can hit TP1 and a later exit the stop. Missing fees never become zero.
+function fibResults(signals, trades, fillsBy) {
+  return ['F3','F7'].map(strategy=>{
+    const group=signals.filter(s=>s.strategy===strategy);
+    let closed=0, entered=0, wins=0, targets=0, stops=0, priced=0, sum=BigInt(0), sumR=0, nR=0;
+    for(const s of group){
+      const trade=trades.get(s.sid);
+      if(!trade)continue;
+      entered++;
+      if(trade.status!=='closed')continue;
+      closed++;
+      const side=s.dir==='LONG'?1:-1, fs=fillsBy.get(s.sid);
+      const exits=fs.filter(f=>f.kind==='reduce'||f.kind==='close');
+      if(exits.some(f=>side*(Number(f.price)-Number(s.tp1))>=0))targets++;
+      if(exits.some(f=>side*(Number(f.price)-Number(s.stop))<=0))stops++;
+      if(trade.events.some(e=>e.feeState!=='entered'))continue;
+      const net=trade.totals.netEnteredMicro;
+      priced++;
+      sum+=net;
+      if(net>BigInt(0))wins++;
+      const risk=fs.filter(f=>!exits.includes(f)).reduce((a,f)=>a+Math.abs(Number(f.price)-Number(s.stop))*Number(f.qty),0);
+      if(risk>0){sumR+=Number(net)/1000000/risk;nR++;}
+    }
+    const rate=(n,total)=>total?(100*n/total).toFixed(1)+'%':'—';
+    return {strategy,signals:group.length,entered,closed,priced,win:rate(wins,priced),net:priced?anUsd(sum,{sign:true}):'—',
+      meanR:nR?(sumR/nR).toFixed(2)+'R':'—',target:rate(targets,closed),stop:rate(stops,closed)};
+  });
+}
 
 // ── check.mjs ──
 // 설치·검증 결과 화면(?p=check, 소유자 전용). 순수 함수: GAS가 모은 상태(값 없음)를 PASS/FAIL 요약 HTML로 만든다.
@@ -4749,7 +4782,7 @@ function liveRunSection(name, env) { const f = LIVE_SECTIONS.find(([n]) => n ===
 function liveAutoAll(env) { return LIVE_SECTIONS.flatMap(([, f]) => f(env)); }
 
 // ── exports ──
-var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanBreakEven, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followVolumeDecision, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
+var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanBreakEven, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followVolumeDecision, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, fibResults, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
 
 // ── gas/Adapters.gs ──
 /**
@@ -4843,7 +4876,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = 'e6f7ef686613';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = 'bdb3a8ba4594';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
@@ -5444,6 +5477,7 @@ function rich300WatchTick() {
   var out = rich300WatchRun_(rich300WatchMode_());                                    // 실제 보유 포지션 감시(기존 동작 그대로)
   try { var sm = rich300StrategyMode_(); if (sm !== 'off') rich300StrategyRun_(sm); } catch (err) { /* 전략 추적 실패가 위치 감시를 막지 않는다 */ }      // 추천 전략 자동 추적(별도 설정·별도 상태)
   try { var fm = rich300FollowMode_(); if (fm !== 'off') rich300FollowRun_(fm); } catch (err) { /* 3시간 후속 보고 실패가 기존 감시/전략 추적에 영향을 주지 않음 */ }
+  try { if (typeof fibTick_ === "function") fibTick_(); } catch (err) { /* isolate feed and position tracking */ }
   return out;
 }
 /** 편집기에서 직접 실행하는 미리보기: 전송·상태 저장 없이 계산 결과 개수만 돌려준다(설정과 무관, 어떤 속성도 쓰지 않는다). */
@@ -6004,6 +6038,214 @@ function rich300BotCheck() {
   var items = RICH300_ENGINE.checkBotItems(info);
   Logger.log('RICH300 봇 점검(읽기 전용)\n' + items.map(function (i) { return '[' + i.status + '] ' + i.id + ' ' + i.text; }).join('\n'));
   return { ok: items.every(function (i) { return i.status !== 'FAIL'; }), items: items };
+}
+
+// ── gas/Fibonacci.gs ──
+// F3/F7: separate from legacy ranking, feed and watch state. Klines are UTC start times.
+const FIB_MS = 900000, FIB_NAMES = {F3:'3일 피보 공격형', F7:'7일 피보 스윙형'};
+function fibFrames_(raw, now, days) {
+  const end = Math.floor(now/FIB_MS)*FIB_MS;
+  const bars = raw.filter(b=>b.t<end && b.t>=end-days*86400000).sort((a,b)=>a.t-b.t);
+  if (bars.length!==96*days || !bars.every((b,i)=>b.t===end-(bars.length-i)*FIB_MS &&
+    [b.o,b.h,b.l,b.c].every(v=>Number.isFinite(v)&&v>0) && b.h>=Math.max(b.o,b.c) && b.l<=Math.min(b.o,b.c))) return null;
+  const hours=[];
+  for(let i=0;i+3<bars.length;i++) if(bars[i].t%3600000===0){
+    const a=bars.slice(i,i+4);
+    hours.push({t:a[0].t,o:a[0].o,h:Math.max(...a.map(b=>b.h)),l:Math.min(...a.map(b=>b.l)),c:a[3].c});
+  }
+  return [bars,hours];
+}
+function fibAtr_(bars) {
+  return bars.slice(-14).reduce((sum,b,i)=>{
+    const prev=bars[bars.length-15+i].c;
+    return sum+Math.max(b.h,prev)-Math.min(b.l,prev);
+  },0)/14;
+}
+// Strict unique extrema with 2 (F3) or 4 (F7) completed bars each side. Reject ambiguous outside bars.
+// Retain only unbroken levels and alternating legs >= 1.5 ATR, no extrapolated last leg.
+function fibStructure_(bars, tf, radius=2) {
+  const atr=fibAtr_(bars), pivots=[], levels=[], legs=[];
+  for(let i=radius;i<bars.length-radius;i++){
+    const b=bars[i], ns=bars.slice(i-radius,i).concat(bars.slice(i+1,i+radius+1));
+    const high=ns.every(x=>x.h<b.h), low=ns.every(x=>x.l>b.l);
+    if(high===low)continue;
+    const p={i,tf,t:b.t,side:high?1:-1,value:high?b.h:b.l};
+    if(!bars.slice(i+1).some(x=>high?x.h>b.h:x.l<b.l))levels.push(p);
+    const last=pivots[pivots.length-1];
+    if(last&&last.side===p.side){
+      if((p.value-last.value)*p.side>=0)pivots[pivots.length-1]=p;
+    }else pivots.push(p);
+  }
+  for(let i=1;i<pivots.length;i++){
+    const a=pivots[i-1], b=pivots[i], s=b.side;
+    if((b.value-a.value)*s<1.5*atr || !levels.includes(b))continue;
+    if(bars.slice(a.i+1).some(x=>s===1?x.l<=a.value:x.h>=a.value))continue;
+    legs.push({a,b,s,tf});
+  }
+  return {legs,levels,atr};
+}
+function fibPlan_(raw,now,days,entry,minRR=1.2) {
+  const frames=fibFrames_(raw,now,days);
+  if(!frames||!(entry>0&&Number.isFinite(entry)))return null;
+  const radius=days===7?4:2;
+  const m=fibStructure_(frames[0],'15m',radius), h=fibStructure_(frames[1],'1H',radius);
+  // Closed 15m bars since the last full hour can already invalidate an hourly leg.
+  const tail=frames[0].filter(b=>b.t>=Math.floor(now/3600000)*3600000);
+  h.levels=h.levels.filter(p=>!tail.some(x=>p.side===1?x.h>p.value:x.l<p.value));
+  h.legs=h.legs.filter(l=>h.levels.includes(l.b)&&!tail.some(x=>l.s===1?x.l<=l.a.value:x.h>=l.a.value));
+  const tol=Math.min(entry*0.004,m.atr*0.3,h.atr*0.16);
+  if(!(tol>0))return null;
+  const plans=[];
+  for(const s of [1,-1]){
+    const matches=[];
+    for(const leg of m.legs.concat(h.legs)){
+      if(leg.s!==s||(entry-leg.a.value)*s<=0||(leg.b.value-entry)*s<=0)continue;
+      // One vote per swing. Only intervals containing the live quote can contribute.
+      const ratios=[0.382,0.5,0.618,0.786].map(r=>({r,v:leg.b.value+(leg.a.value-leg.b.value)*r}));
+      const nearest=ratios.sort((a,b)=>Math.abs(entry-a.v)-Math.abs(entry-b.v))[0];
+      if(Math.abs(entry-nearest.v)<=tol)matches.push({...leg,...nearest});
+    }
+    if(!matches.some(x=>x.tf==='1H')||!matches.some(x=>x.tf==='15m'))continue;
+    const density=new Set(matches.map(x=>[x.a.value,x.b.value].join('/'))).size;
+    if(density<2)continue;
+    const lo=Math.max(...matches.map(x=>x.v-tol)),hi=Math.min(...matches.map(x=>x.v+tol));
+    const levels=m.levels.concat(h.levels);
+    const targets=levels.filter(p=>p.side===s&&(p.value-entry)*s>0).sort((a,b)=>(a.value-b.value)*s);
+    const support=levels.filter(p=>p.side===-s&&(p.value-(s===1?lo:hi))*s<0).sort((a,b)=>(b.value-a.value)*s)[0];
+    if(!support||!targets.length)continue;
+    const first=targets[0],second=targets.find(p=>(p.value-first.value)*s>tol);
+    if(!second)continue;
+    const stop=support.value-s*0.2*m.atr, buffer=0.1*m.atr;
+    const tp1=first.value-s*buffer,tp2=second.value-s*buffer;
+    const cost=entry*0.0015, rr=((tp1-entry)*s-cost)/(Math.abs(entry-stop)+cost);
+    if(!(stop>0&&tp1>0&&tp2>0&&rr>=minRR))continue;
+    plans.push({strategy:'F'+days,dir:s===1?'LONG':'SHORT',lo,hi,density,entry,stop,tp1,tp2,rr,support,first,second,matches});
+  }
+  return plans.sort((a,b)=>b.density-a.density||b.rr-a.rr)[0]||null;
+}
+function fibPrice_(v){return v.toFixed(12).replace(/\.?0+$/,'');}
+function fibMessage_(symbol,p,other) {
+  const fmt=fibPrice_, side=p.dir==='LONG', target=side?'저항':'지지';
+  const evidence=p.matches.map(x=>x.tf+' '+fmt(x.a.value)+'→'+fmt(x.b.value)+' '+(x.r*100).toFixed(1)+'%');
+  return [
+    '['+FIB_NAMES[p.strategy]+'] '+symbol.replace(/USDT$/,'/USDT')+' '+p.dir,
+    '중첩 '+fmt(p.lo)+' ~ '+fmt(p.hi)+' · 독립 스윙 '+p.density+'개',
+    '현재가 '+fmt(p.entry)+' · 추천 진입 '+fmt(p.entry)+' (구간 내에서만)',
+    '📈 근거',...evidence.map(x=>'• '+x),
+    '손절 '+fmt(p.stop)+' · '+p.support.tf+' '+(side?'저점 하단 도달':'고점 상단 도달')+' 시 무효',
+    'TP1 '+fmt(p.tp1)+' · '+p.first.tf+' '+target+' '+fmt(p.first.value)+' 직전',
+    'TP2 '+fmt(p.tp2)+' · '+p.second.tf+' 다음 '+target+' '+fmt(p.second.value)+' 직전',
+    'TP1 순손익비 1:'+p.rr.toFixed(2)+' (왕복 수수료 0.10% + 슬리피지 0.05%)',
+    '동일 종목 중첩 '+(other?FIB_NAMES[other.strategy]+' '+other.dir:'없음')
+  ].join('\n');
+}
+
+function fibHoursOpen_(now){return new Date(now+9*3600000).getUTCHours()>=6;}
+function fibUniverse_(now) {
+  const cache=CacheService.getScriptCache(),key='fib:crypto';
+  let ids=JSON.parse(cache.get(key)||'null');
+  if(!ids){
+    const list=rich300WatchJson_(UrlFetchApp.fetch('https://www.okx.com/api/v5/public/instruments?instType=SWAP',{muteHttpExceptions:true}));
+    if(!list||list.code!=='0')throw Error('instruments');
+    ids=list.data.filter(x=>x.state==='live'&&String(x.instCategory)==='1'&&x.ctType==='linear'&&x.settleCcy==='USDT').map(x=>x.instId);
+    if(ids.length)cache.put(key,JSON.stringify(ids),900);
+  }
+  const res=rich300WatchJson_(UrlFetchApp.fetch('https://www.okx.com/api/v5/market/tickers?instType=SWAP',{muteHttpExceptions:true}));
+  if(!res||res.code!=='0')throw Error('tickers');
+  return res.data.filter(x=>ids.includes(x.instId)&&/^[A-Z0-9]{2,20}-USDT-SWAP$/.test(x.instId)&&Number(x.last)>0&&Number(x.volCcy24h)>0&&
+    now-Number(x.ts)<90000&&Number(x.ts)<=Date.now()+2000)
+    .sort((a,b)=>b.last*b.volCcy24h-a.last*a.volCcy24h).slice(0,40);
+}
+// Three pages for a cold start. Reuse closed history and refresh the tail once per 15m slot.
+function fibHistory_(ticks,now) {
+  const cache=CacheService.getScriptCache(),end=Math.floor(now/FIB_MS)*FIB_MS;
+  const key=x=>'fib15:'+x.instId, saved=cache.getAll(ticks.map(key)), result={};
+  const jobs=[];
+  for(const x of ticks){
+    const a=saved[key(x)]?JSON.parse(saved[key(x)]):[];
+    result[x.instId]=a;
+    if(a.length===672&&a[a.length-1].t===end-FIB_MS)continue;
+    const warm=a.length===672&&a[a.length-1].t>=end-96*FIB_MS;
+    for(const n of warm?[0]:[0,299,599]){
+      jobs.push({id:x.instId,url:'https://www.okx.com/api/v5/market/candles?instId='+x.instId+'&bar=15m&limit='+(warm?100:300)+(n?'&after='+(end-n*FIB_MS):'')});
+    }
+  }
+  const start=Date.now();
+  for(let i=0;i<jobs.length&&Date.now()-start<35000;i+=16){
+    if(i)Utilities.sleep(1050);
+    const batch=jobs.slice(i,i+16);
+    const pages=UrlFetchApp.fetchAll(batch.map(j=>({url:j.url,muteHttpExceptions:true})));
+    if(pages.some(r=>[403,429].includes(r.getResponseCode())))break;
+    pages.forEach((r,k)=>{
+      const json=rich300WatchJson_(r);
+      if(!json||json.code!=='0')return;
+      for(const b of json.data)if(b[8]==='1'&&+b[0]<end&&+b[0]>=end-672*FIB_MS){
+        result[batch[k].id].push({t:+b[0],o:+b[1],h:+b[2],l:+b[3],c:+b[4]});
+      }
+    });
+  }
+  const updates={};
+  for(const x of ticks){
+    const a=Array.from(new Map(result[x.instId].map(b=>[b.t,b])).values()).sort((a,b)=>a.t-b.t).slice(-672);
+    result[x.instId]=a;
+    if(fibFrames_(a,now,7)&&jobs.some(j=>j.id===x.instId))updates[key(x)]=JSON.stringify(a);
+  }
+  if(Object.keys(updates).length)cache.putAll(updates,21600);
+  return result;
+}
+// Reserve before Telegram, including ambiguous timeouts. Separate namespaces for both routes.
+function fibReserve_(props,symbol,p,now){
+  const key='fibZone:'+p.strategy+':'+symbol+':'+p.dir;
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(1000))return false;
+  try {
+    const zones=JSON.parse(props.getProperty(key)||'[]').filter(z=>z[2]>now);
+    if(zones.some(z=>z[0]<=p.hi&&z[1]>=p.lo))return false;
+    const expiry=Math.max(...p.matches.map(x=>x.a.t))+(p.strategy==='F3'?3:7)*86400000;
+    props.setProperty(key,JSON.stringify(zones.concat([[p.lo,p.hi,expiry]])));
+    return true;
+  }finally{lock.releaseLock();}
+}
+function fibDeliver_(env,chat,symbol,p,other,now){
+  const sid=p.strategy+'-'+symbol+'-'+now.toString(36);
+  const text=fibMessage_(symbol,p,other)+'\n'+['R9','v1',sid,symbol,p.dir,...[p.entry,p.stop,p.tp1,p.tp2].map(fibPrice_),p.strategy,'-',now].join(' ');
+  const signal=r9ParseSignal(text);
+  if(!signal||Number(signal.stop)<=0||Number(signal.tp2)<=0||!fibHoursOpen_(Date.now())||!fibReserve_(PropertiesService.getScriptProperties(),symbol,p,now))return 'held';
+  const r=env.http.call('sendMessage',{chat_id:chat,text,reply_markup:tgResponseKeyboard(sid)});
+  if(r.status!==200||!r.body||!r.body.ok||!r.body.result.message_id)return 'failed';
+  signal.summary=FIB_NAMES[p.strategy]+' · '+fibPrice_(p.lo)+' ~ '+fibPrice_(p.hi)+' · '+p.density+'개 스윙';
+  storeCreate(env.storeEnv(),'signal',signal,{actor:'fib'});
+  return 'sent';
+}
+function fibScan_(live){
+  const now=Date.now(),env=rich300TgEnv_(),pair=RICH300_ENGINE.tgPairedUser(env);
+  const report={build:RICH300_BUILD,at:now,F3:0,F7:0,matched:0,sent:0,held:0,failed:0};
+  if(live&&(!fibHoursOpen_(now)||!pair||!rich300WatchCanSend_()))return {...report,blocked:true};
+  const ticks=fibUniverse_(now),data=fibHistory_(ticks,now);
+  report.tickers=ticks.length;
+  for(const x of ticks){
+    if(Date.now()-Number(x.ts)>90000||Math.floor(Date.now()/FIB_MS)!==Math.floor(now/FIB_MS))continue;
+    const symbol=x.instId.replace('-USDT-SWAP','USDT'),bars=data[x.instId],plans=[];
+    for(const days of [3,7]){
+      if(!fibFrames_(bars,now,days))continue;
+      report['F'+days]++;
+      const p=fibPlan_(bars,now,days,+x.last);
+      if(p)plans.push(p);
+    }
+    report.matched+=plans.length;
+    if(live)for(const p of plans){
+      try{report[fibDeliver_(env,pair.chatId,symbol,p,plans.find(q=>p!==q),Date.now())]++;}
+      catch(err){report.failed++;}
+    }
+  }
+  return report;
+}
+function fibTick_(){
+  if(rich300WatchMode_()!=='on'||rich300StrategyMode_()!=='on'||!fibHoursOpen_(Date.now()))return;
+  let report;
+  try{report=fibScan_(true);}catch(err){report={at:Date.now(),build:RICH300_BUILD,error:err.message==='tickers'?'tickers':'scan'};}
+  PropertiesService.getScriptProperties().setProperty('fib:last',JSON.stringify(report));
+  console.log(JSON.stringify(report));
 }
 
 // ── gas/Follow.gs ──
