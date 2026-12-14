@@ -38,6 +38,7 @@ import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
 import { studyStep } from './entry-study.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
+import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
 import { scaleDecorate, scaleCaption } from './scale-decorate.mjs';
 import { feedEnabled, feedEntryOf, feedInvalidatedOf, feedPush } from './feed.mjs';
 
@@ -79,7 +80,7 @@ export const COVERAGE_MAJORS = ['BTC','ETH','SOL','XRP','BNB','DOGE','ADA','AVAX
 const expandedCoverage = env => String(env?.RADAR_EXPANDED_COVERAGE ?? 'off').toLowerCase() === 'on';
 
 // 암호화폐 선형 USDT 무기한만 포함. 전체 시세를 우선 훑고(2회 API), 1H/4H는 여기서 받지 않는다.
-export async function scanSignalMarket({ fetcher = fetch, now, sg = {}, env = {} } = {}) {
+export async function scanSignalMarket({ fetcher = fetch, now, sg = {}, env = {}, scope = null } = {}) {
   const base = 'https://www.okx.com/api/v5';
   const read = async path => {
     const body = await jsonRequest(base + path, { timeoutMs: 6000 }, fetcher);
@@ -88,7 +89,7 @@ export async function scanSignalMarket({ fetcher = fetch, now, sg = {}, env = {}
   };
   const instruments = await read('/public/instruments?instType=SWAP');
   const tickers = await read('/market/tickers?instType=SWAP');
-  const market = scanMarket({ instruments, tickers }); // 자산 분류, 계약 상태, 거래대금 검증
+  const market = restrictMarket(scanMarket({ instruments, tickers }),scope); // 자산 분류, 계약 상태, 거래대금 검증
   if (expandedCoverage(env)) {
     const liquid = market.eligible.filter(e => e.turnover >= 1000000);
     const allowed = new Set(liquid.map(e=>e.instId.replace('-USDT-SWAP','USDT')));
@@ -209,7 +210,7 @@ export function expandedWatchlist(state, sg, now, paper = null, marketPool = nul
   return watch;
 }
 
-export async function signalStep({ now, state, observeFrames = null, env = process.env, fetcher = fetch, send = null, save = async () => {}, log = () => {}, collectHour = collectOpportunity, collectM15 = collect15, collectM5 = collect5, collectDerivatives = collectBtcDerivatives, sendPhoto = null, renderChart = renderSignalChart, analyze = analyzeCoin, paperRunner = paperStep, marketScan = scanSignalMarket, force = false, gapMs = 260, budgetMs = 60000, deadline = Infinity, clock = Date.now, scanAll = false, topN = 20, checkpoint = null } = {}) {
+export async function signalStep({ now, state, observeFrames = null, env = process.env, fetcher = fetch, send = null, save = async () => {}, log = () => {}, collectHour = collectOpportunity, collectM15 = collect15, collectM5 = collect5, collectDerivatives = collectBtcDerivatives, sendPhoto = null, renderChart = renderSignalChart, analyze = analyzeCoin, paperRunner = paperStep, marketScan = scanSignalMarket, getScope = async()=>null, force = false, gapMs = 260, budgetMs = 60000, deadline = Infinity, clock = Date.now, scanAll = false, topN = 20, checkpoint = null } = {}) {
   const cfg = signalSettings(env), structure=structureMode(env), mode = cfg.mode, fibSetting = fibMode(env), emaEnabled = String(env.RADAR_EMA_PULLBACK ?? '').toLowerCase() === 'on';
   // Independent opt-in for *new live* EMA alerts. Paper tracking and prior alert invalidations stay active.
   const shortPaperOnly = String(env.RADAR_SHORT_TF_PAPER_ONLY ?? 'off').toLowerCase() === 'on';
@@ -236,20 +237,22 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   if (!force && !(now - slot >= SETTLE_MS && !slotDone)) return { mode, skipped: 'not-due' };
   // 기본 레이더의 최근 성공을 확인한 경우에만 가벼운 전체시장 스캔 추가.
   // 시세 API가 실패/차단되거나 실행시간이 부족하면 기존 32종목 방식으로 안전하게 복귀한다.
+  const scope=await getScope(), tracking=trackedSymbols(sg,watchPaper);
+  const allowed=sym=>scopeAllows(scope,sym), monitored=sym=>allowed(sym)||tracking.has(sym);
   let market = null, marketError = null;
   if (!scanAll && Number.isFinite(state.lastSuccess) && now >= state.lastSuccess && now - state.lastSuccess <= 15 * 60000 && deadline - clock() >= 50000) {
-    try { market = await marketScan({ fetcher, now, sg, env }); }
+    try { market = await marketScan({ fetcher, now, sg, env, scope }); }
     catch (error) { marketError = String(error.message).slice(0, 100); }
   }
   if (expired('afterMarket')) return { mode, timedOut: true };
   const coverageLimit = expandedCoverage(env) && market?.symbols?.length && deadline-clock()>=50000 && budgetMs>=30000 ? EXPANDED_SIGNAL_LIMIT : SIGNAL_WATCH_LIMIT;
-  const watch = scanAll ? null : expandedWatchlist(state, sg, now, watchPaper, market?.symbols, coverageLimit, emaEnabled, env, market);
+  const watch = scanAll ? null : expandedWatchlist(state, sg, now, watchPaper, market?.symbols, coverageLimit, emaEnabled, env, market).filter(monitored);
   if (!scanAll && !watch.length) return { mode, skipped: 'no-watchlist' };
 
   const base = { mode, targetModel:structure?'structure-v1':'legacy', watching: watch?.length ?? 0, analyzed: 0, candidates: 0, observing: 0, invalidated: 0, pending: 0, excluded: 0,
     calls: market?.calls ?? 0, marketPool: market?.symbols?.length ?? 0, marketEligible: market?.eligible ?? null, marketError, coverageLimit, expandedCoverage: expandedCoverage(env),
     sendError: null, saveError: null, sentMessages: 0, held: 0, timedOut: false };
-  const hourData = await collectHour({ fetcher, now, ids: watch ? watch.map(instOf) : null, topN, budgetMs, gapMs, shouldStop: () => clock() > deadline });
+  const hourData = await collectHour({ fetcher, now, ids: watch ? watch.map(instOf) : null, scope, tracking, topN, budgetMs, gapMs, shouldStop: () => clock() > deadline });
   if (expired('afterCollect')) return { mode, timedOut: true };
   base.calls += hourData.calls ?? 0;
   if (hourData.fatal) {
@@ -269,6 +272,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const rows = [];
   for (const [instId, entry] of Object.entries(hourData.coins)) {
     const symbol = entry.symbol;
+    if(!monitored(symbol))continue;
     if (entry.status !== 'fresh') { rows.push({ symbol, instId, why: entry.reason ?? entry.status, pending: entry.status === 'pending' }); continue; }
     rows.push({ symbol, instId, a: analyze(entry.c1h, entry.c4h, hourData.btc4h), c1h: entry.c1h,
       ...(emaEnabled ? { ema: emaSetup(entry.c1h, entry.c4h, now, track('ema')) } : {}),
@@ -378,7 +382,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const btcRow = hourData.coins?.['BTC-USDT-SWAP'];
   const btcHourly = btcRow?.status === 'fresh' ? btcRow.c1h : null;
   const accAll = accMode === 'off' ? [] : rows.flatMap(r => {
-    if (!r.c1h) return [];
+    if (!allowed(r.symbol)||!r.c1h) return [];
     try {
       const entry = accumulationWatch(r.c1h, now, ACCUMULATION, track('acc'));
       if (!entry) return [];
@@ -401,7 +405,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   const accRetestAll = accMode === 'off' ? [] : rows.flatMap(r => {
     const anchor = accBreakouts[r.symbol];
-    if (!anchor || !r.c1h) return [];
+    if (!allowed(r.symbol)||!anchor || !r.c1h) return [];
     try {
       const entry = accumulationRetest(r.c1h, anchor, now);
       if (entry?.status === 'expired' || entry?.status === 'invalidated') {
@@ -439,7 +443,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     ? Object.fromEntries(Object.entries(sg.donchian.sent).filter(([k, t]) =>
       /^[A-Z0-9]+USDT:(WATCH|BREAKOUT)$/.test(k) && Number.isFinite(t) && now >= t && now - t <= 14 * 86400000)) : {};
   const dcAll = dcMode !== 'on' ? [] : rows.flatMap(r => {
-    if (!r.c1h || !r.c4h) return [];
+    if (!allowed(r.symbol)||!r.c1h || !r.c4h) return [];
     try {
       const entry = evaluateDonchian(r.c1h, r.c4h, now, DONCHIAN, track('dc'));
       return entry ? [{ symbol: r.symbol, entry, key: r.symbol + ':' + entry.stage }] : [];
@@ -460,7 +464,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   base.momentum = { mode: momMode, scanned: 0, signals: 0, selected: 0, promotion: 'blocked-until-validated' };
   if (momMode !== 'off' && !expired('beforeMomentum')) {
     try {
-      const up = rows.filter(r => r.c1h?.length >= 55 && r.c1h.at(-1).c > emaSeries(r.c1h.map(b => b.c), 50).at(-1) && now - (momSent[r.symbol] ?? -Infinity) >= MOM5.cooldownMs).slice(0, MOM_SCAN);
+      const up = rows.filter(r => allowed(r.symbol)&&r.c1h?.length >= 55 && r.c1h.at(-1).c > emaSeries(r.c1h.map(b => b.c), 50).at(-1) && now - (momSent[r.symbol] ?? -Infinity) >= MOM5.cooldownMs).slice(0, MOM_SCAN);
       if (up.length) {
         const got = await collectM5({ fetcher, now, ids: up.map(r => instOf(r.symbol)), shouldStop: () => clock() > deadline });
         base.momentum.scanned = got.calls;
@@ -476,7 +480,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     momAlerts = momAlerts.sort((a, b) => b.entry.net1 - a.entry.net1 || a.symbol.localeCompare(b.symbol)).slice(0, Math.max(0, Math.min(momSlots, momDaySlots - momToday)));
   }
   // 무효화 먼저, 그다음 진입 후보(점수·손익비 높은 순). 일일 상한은 진입 후보에만 적용하고 초과분은 보류(기록 없음 → 유효시간 안이면 다음 실행에서 다시 평가).
-  const inv = items.filter(i => i.event.type === 'invalidated'), cand = items.filter(i => i.event.type === 'candidate').sort((x, y) => y.score - x.score || y.rr - x.rr || (x.symbol < y.symbol ? -1 : 1));
+  const inv = items.filter(i => i.event.type === 'invalidated'), cand = items.filter(i => i.event.type === 'candidate' && allowed(i.symbol)).sort((x, y) => y.score - x.score || y.rr - x.rr || (x.symbol < y.symbol ? -1 : 1));
   const gateMode = btcGateMode(env), btcHour = hourData.coins?.['BTC-USDT-SWAP'];
   const btc1h = hourData.btc1h ?? (btcHour?.status === 'fresh' ? btcHour.c1h : null);
   const btcFor = i => btcContext({btc4h:hourData.btc4h,btc1h,coin1h:rows.find(r=>r.symbol===i.symbol)?.c1h,dir:i.event.ev.dir,at:i.event.ev.triggerCloseT});
