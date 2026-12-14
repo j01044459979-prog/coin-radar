@@ -133,11 +133,10 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
     return buildReferenceSvg(symbol,opts.reference,c15,{closeAt:ev.triggerCloseT,validUntil:ev.validUntil,strategy:strategyLabel(ev),reasons:compactEntryReasons(ev),test:opts.test});
   }
   const height=H;
-  const reference=null;
   const bars = validateInputs(symbol, ev, c15), n = bars.length;
   const L = ev.dir === 'LONG', accent = DIR_COLOR[ev.dir], dec = priceDecimals(ev.entry), f = v => fmtPrice(v, dec);
   const pv = opts.plan ? planView(opts.plan, ev) : null;                                       // 분할 계획이 없거나 검증 실패 → 기존 차트
-  const levels = [ev.entry, ev.stop, ev.t1.price, ...(ev.t2 ? [ev.t2.price] : []), ...(pv ? pv.prices : []), ...(reference ? reference.rows.map(r=>r.price) : [])];
+  const levels = [ev.entry, ev.stop, ev.t1.price, ...(ev.t2 ? [ev.t2.price] : []), ...(pv ? pv.prices : [])];
   const hi0 = Math.max(...bars.map(c => c.h), ...levels), lo0 = Math.min(...bars.map(c => c.l), ...levels), pad = (hi0 - lo0) * 0.06 || hi0 * 0.01;
   const hi = hi0 + pad, lo = lo0 - pad;
   const X0 = 24, X1 = pv ? 560 : 800, XT = pv ? 570 : 812, PY0 = 330, PY1 = 960, VY0 = 984, VY1 = 1090, TY = 1118, GUT = 64;
@@ -190,7 +189,7 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
       ...pv.prices.map((p, i) => ({ key: `${i + 1}차`, v: p, col: stageCol, dash: i ? '8 5' : '0' })), { key: '손절', v: ev.stop, col: C.stop, dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }))
     : [...(ev.t2 ? [{ key: '2차 목표', v: ev.t2.price, col: C.tp, sub: `${entryReturn(ev,ev.t2.price)} · ${(ev.t2.structure?ev.t2.netPayoff:ev.t2.net).toFixed(2)}R`, dash: '10 6' }] : []),
       { key: '1차 목표', v: ev.t1.price, col: C.tp, sub: `${entryReturn(ev,ev.t1.price)} · ${(ev.t1.structure?ev.t1.netPayoff:ev.t1.net).toFixed(2)}R`, dash: '10 6' },
-      ...(reference ? reference.rows.map((r,i)=>({key:(i+1)+'차 진입',v:r.price,col:C.entry,sub:i?'구조 재확인':'확정 종가',dash:i?'8 5':'0'})) : [{ key: '진입 관심가', v: ev.entry, col: C.entry, sub: '확정 종가', dash: '0' }]),
+      { key: '진입 관심가', v: ev.entry, col: C.entry, sub: '확정 종가', dash: '0' },
       { key: '손절 기준', v: ev.stop, col: C.stop, sub: entryReturn(ev,ev.stop), dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }));
   lines.sort((a, b) => a.y - b.y);
   const GAP = pv ? 42 : 76;                                                                               // 가격이 가까워 겹치면 라벨을 위아래로 자동 분산
