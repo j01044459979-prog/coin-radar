@@ -131,18 +131,26 @@ test('테스트 발송 CLI(--dry): LONG·SHORT 모두 3단계 계획 PNG 를 만
   }
 });
 
-// Price-only mode: all entry reference levels and full rationale stay in one image,
+// Price-only mode: reference levels and only three concise reasons stay in one image,
 // not in an overflowing caption; no assigned quantities or assumed average.
-test('price-only image contains all entry lines, split prices and detailed rationale',()=>{
+test('price-only image preserves the compact split-price chart and three reason rows',()=>{
  for(const {ev,c15} of [mkL(),mkS()]){
   const d=scaleDecorate({kind:'candidate',text:'t',plain:'t'},SYM,ev,{RADAR_PRICE_ONLY:'on'});
   const svg=buildSignalSvg(SYM,ev,c15,{reference:d.scale.reference});
-  for(const k of ['1차 진입','2차 진입','3차 진입','3단계 분할 진입 관심가','상세 진입 판단','왜 이 종목','왜 지금','정식 무효'])assert.ok(svg.includes(k),k);
-  assert.doesNotMatch(svg,/평가액|총 증거금|예상 평균 진입가/);
+  for(const k of ['E1','E2','E3','3단계 분할 진입 관심가','진입이유','손절설정이유','익절설정이유'])assert.ok(svg.includes(k),k);
+  assert.doesNotMatch(svg,/평가액|총 증거금|예상 평균 진입가|상세 진입 판단|왜 이 종목/);assert.match(svg,/height="1330"/);
  }
 });
 test('price-only candidate with lengthy rationale sends photo first and keeps buttons',async()=>{
  const photos=[],seen=[];
  const r=mkRun({RADAR_PRICE_ONLY:'on',RADAR_RICH300_BUTTONS:'on'},{renderChart:async(sym,ev,bars,o)=>{seen.push(o);return Buffer.from([...PNG,1,2]);},sendPhoto:async(png,caption,o)=>photos.push({caption,o})});
- const out=await signalStep(r.args);assert.equal(out.photoSent,1);assert.equal(photos.length,1);assert.equal(r.sd.sent.length,0);assert.equal(seen[0].reference.rows.length,3);assert.ok([...photos[0].caption].length<=1000);assert.match(photos[0].caption,/3차/);assert.ok(photos[0].o?.markup);
+ const out=await signalStep(r.args);assert.equal(out.photoSent,1);assert.equal(photos.length,1);assert.equal(r.sd.sent.length,0);assert.equal(seen[0].reference.rows.length,3);assert.ok([...photos[0].caption].length<=1000);assert.match(photos[0].caption,/3차/);assert.match(photos[0].caption,/R9 v1/);assert.match(photos[0].caption,/손절설정이유/);assert.ok(photos[0].o?.markup);
+});
+
+test('compact price-only PNG renders for both directions',needPng,async()=>{
+ for(const {ev,c15} of [mkL(),mkS()]){
+  const d=scaleDecorate({kind:'candidate',text:'t',plain:'t'},SYM,ev,{RADAR_PRICE_ONLY:'on'});
+  const png=await renderSignalChart(SYM,ev,c15,{reference:d.scale.reference});
+  assert.deepEqual([...png.subarray(0,4)],PNG);assert.equal(png.readUInt32BE(20),1330);
+ }
 });
