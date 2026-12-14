@@ -55,24 +55,53 @@ test('realized net from linked fills only, no fabricated stats for empty cohort'
   delete fills[1].fee;assert.equal(result()[0].priced,0);
 });
 test('production scan pages, distinct callbacks, delivery records and replay isolation',()=>{
- const rows=path(284),price=rows.at(-1).c,cache=new Map(),props=new Map(),sent=[],saved=[];
+ const rows=combined(),price=rows.at(-1).c,cache=new Map(),props=new Map(),sent=[],saved=[];
  const ctx={...f,Date:class extends Date{static now(){return now;}}};
  const kv={getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)};
  const tick={instId:'BTC-USDT-SWAP',ts:now,last:price,volCcy24h:100};
  const env={storeEnv:()=>({}),http:{call:(method,p)=>{sent.push(p);return {status:200,body:{ok:true,result:{message_id:1}}};}}};
- Object.assign(f,{Date:ctx.Date,CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),getAll:()=>Object.fromEntries(cache),putAll:o=>Object.entries(o).forEach(([k,v])=>cache.set(k,v))})},
+ Object.assign(f,{Utilities:{newBlob:b=>Buffer.from(b)},Date:ctx.Date,CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),getAll:()=>Object.fromEntries(cache),putAll:o=>Object.entries(o).forEach(([k,v])=>cache.set(k,v))})},
   PropertiesService:{getScriptProperties:()=>kv},rich300TgEnv_:()=>env,rich300WatchCanSend_:()=>true,
   rich300WatchJson_:r=>({code:'0',data:r}),storeCreate:(se,kind,s)=>saved.push(s),UrlFetchApp:{
     fetch:url=>url.includes('instruments')?[{...tick,state:'live',instCategory:'1',ctType:'linear',settleCcy:'USDT'}]:[tick],
     fetchAll:jobs=>jobs.map(j=>{
       const u=new URL(j.url),after=Number(u.searchParams.get('after'))||now;
-      const page=rows.filter(b=>b.t<after).slice(-300).map(b=>[b.t,b.o,b.h,b.l,b.c,0,0,0,'1']);
+      const page=rows.filter(b=>b.t<after).slice(-300).map(b=>[b.t,b.o,b.h,b.l,b.c,b.v,0,0,'1']);
       return Object.assign(page,{getResponseCode:()=>200});
     })}});
  f.RICH300_ENGINE.tgPairedUser=()=>({chatId:1});
- assert.equal(f.fibScan_(true).sent,2);
- assert.equal(f.fibScan_(true).held,2);
+ assert.equal(f.fibScan_(true).sent,1);
+ assert.equal(f.fibScan_(true).held,1);
  assert.deepEqual(saved.map(s=>s.strategy),['F3','F7']);
- assert.equal(sent.length,2);
- sent.forEach((p,i)=>assert.equal(p.reply_markup.inline_keyboard[0][0].callback_data,'r1:'+saved[i].sid+':e'));
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].photo.readUInt32BE(16),1080);assert.equal(sent[0].photo.readUInt32BE(20),1680);
+ assert.match(sent[0].caption,/3일 피보.*7일 피보/s);
+ saved.forEach((s,i)=>assert.equal(sent[0].reply_markup.inline_keyboard[i][0].callback_data,'r1:'+saved[i].sid+':e'));
+});
+function combined(){
+ const a=path(284).map(b=>({...b,v:100}));
+ const b=a.at(-1); b.o=b.c-.01;b.l=Math.min(b.l,b.o);a.at(-2).c=b.o;a.at(-2).l=Math.min(a.at(-2).l,b.o);b.v=150;
+ return a;
+}
+test('volume boundaries exclude trigger and require recovery at touched zone',()=>{
+ const bars=combined(),b=bars.at(-1);
+ for(const [d,min] of [[3,120],[7,150]]){
+  const p=plan(284,d,bars);
+  b.v=min;assert.equal(f.fibConfirm_(p,bars).volume,min/100);
+  b.v=min-.001;assert.equal(f.fibConfirm_(p,bars),null);
+  b.v=min;assert.equal(f.fibConfirm_({...p,lo:b.h+1},bars),null);
+  assert.equal(f.fibConfirm_({...p,dir:'SHORT'},bars),null);
+  const mirror=bars.map(x=>({...x,o:200-x.o,h:200-x.l,l:200-x.h,c:200-x.c}));
+  assert.ok(f.fibConfirm_({...p,dir:'SHORT',entry:200-p.entry,lo:200-p.hi,hi:200-p.lo},mirror));
+  b.v=null;assert.equal(f.fibConfirm_(p,bars),null);
+ }
+});
+test('generation failure sends text before one supplemental photo, unknown delivery never duplicates',()=>{
+ const calls=[],env={http:{call:(m,p)=>{calls.push(m);return {status:200,body:{ok:true,result:{message_id:42}}}}}};
+ let count=0;
+ const r=f.fibNotify_(env,1,'test',{},()=>{if(++count===1)throw Error();return 'png'});
+ assert.deepEqual(calls,['sendMessage','sendPhoto']);assert.ok(r.photo&&r.fallback);
+ calls.length=0;env.http.call=m=>{calls.push(m);return {status:500}};
+ assert.equal(f.fibNotify_(env,1,'test',{},()=>1).ok,false);
+ assert.deepEqual(calls,['sendPhoto']);
 });

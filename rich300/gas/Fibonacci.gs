@@ -116,7 +116,7 @@ function fibUniverse_(now) {
 // Three pages for a cold start. Reuse closed history and refresh the tail once per 15m slot.
 function fibHistory_(ticks,now) {
   const cache=CacheService.getScriptCache(),end=Math.floor(now/FIB_MS)*FIB_MS;
-  const key=x=>'fib15:'+x.instId, saved=cache.getAll(ticks.map(key)), result={};
+  const key=x=>'fib15v:'+x.instId, saved=cache.getAll(ticks.map(key)), result={};
   const jobs=[];
   for(const x of ticks){
     const a=saved[key(x)]?JSON.parse(saved[key(x)]):[];
@@ -137,7 +137,7 @@ function fibHistory_(ticks,now) {
       const json=rich300WatchJson_(r);
       if(!json||json.code!=='0')return;
       for(const b of json.data)if(b[8]==='1'&&+b[0]<end&&+b[0]>=end-672*FIB_MS){
-        result[batch[k].id].push({t:+b[0],o:+b[1],h:+b[2],l:+b[3],c:+b[4]});
+        result[batch[k].id].push({t:+b[0],o:+b[1],h:+b[2],l:+b[3],c:+b[4],v:b[5]==null||b[5]===''?null:+b[5]});
       }
     });
   }
@@ -163,20 +163,79 @@ function fibReserve_(props,symbol,p,now){
     return true;
   }finally{lock.releaseLock();}
 }
-function fibDeliver_(env,chat,symbol,p,other,now){
-  const sid=p.strategy+'-'+symbol+'-'+now.toString(36);
-  const text=fibMessage_(symbol,p,other)+'\n'+['R9','v1',sid,symbol,p.dir,...[p.entry,p.stop,p.tp1,p.tp2].map(fibPrice_),p.strategy,'-',now].join(' ');
-  const signal=r9ParseSignal(text);
-  if(!signal||Number(signal.stop)<=0||Number(signal.tp2)<=0||!fibHoursOpen_(Date.now())||!fibReserve_(PropertiesService.getScriptProperties(),symbol,p,now))return 'held';
-  const r=env.http.call('sendMessage',{chat_id:chat,text,reply_markup:tgResponseKeyboard(sid)});
-  if(r.status!==200||!r.body||!r.body.ok||!r.body.result.message_id)return 'failed';
-  signal.summary=FIB_NAMES[p.strategy]+' · '+fibPrice_(p.lo)+' ~ '+fibPrice_(p.hi)+' · '+p.density+'개 스윙';
-  storeCreate(env.storeEnv(),'signal',signal,{actor:'fib'});
-  return 'sent';
+// Last closed 15m volume vs 20 prior closes. The forming bar never enters the baseline.
+function fibConfirm_(p,bars) {
+  if(!p||bars.length<21)return null;
+  const a=bars.slice(-21), b=a[20], side=p.dir==='LONG'?1:-1;
+  if(!a.every(x=>Number.isFinite(x.v)&&x.v>=0)||b.h<p.lo||b.l>p.hi)return null;
+  const mean=a.slice(0,20).reduce((s,x)=>s+x.v,0)/20;
+  const fast=p.strategy==='F3', threshold=fast?1.2:1.5;
+  if(!(mean>0&&b.v>=threshold*mean))return null;
+  // F3 reclaims the lower (short: upper) body edge on a live quote.
+  // F7 requires a directional body and a close improving on the prior close.
+  if(fast){
+    if(side*(p.entry-(side===1?Math.min(b.o,b.c):Math.max(b.o,b.c)))<=0)return null;
+  }else if(side*(b.c-b.o)<=0||side*(b.c-a[19].c)<=0)return null;
+  return {...p,volume:b.v/mean,threshold,reason:fast?'구간 가격 회복':side===1?'15분 확정 반등':'15분 확정 반락'};
+}
+function fibImage_(symbol,plans,raw,now) {
+  const bars=raw.slice(-32),p=plans[0];
+  if(bars.length!==32||!bars.every(b=>Number.isFinite(b.v)&&b.v>=0))throw Error('volume');
+  const label=t=>new Date(t+32400000).toISOString().slice(11,16);
+  const ma=bars.map((b,i)=>raw.slice(raw.length-52+i,raw.length-32+i).reduce((s,x)=>s+x.v,0)/20);
+  return {labels:bars.map(b=>label(b.t)),chart:{fib:plans,bars,ma,symbol,dir:p.dir,time:label(now),
+    price:p.entry,entry:p.entry,stop:p.stop,tp1:p.tp1,tp2:p.tp2,ema20:[],ema50:[]}};
+}
+function fibCaption_(symbol,plans) {
+  const f=fibPrice_;
+  return plans.map(p=>[
+    '['+FIB_NAMES[p.strategy]+'] '+symbol.replace(/USDT$/,'/USDT')+' '+p.dir,
+    '중첩 '+f(p.lo)+' ~ '+f(p.hi)+' · 진입 '+f(p.entry),
+    p.reason+' · 거래량 '+p.volume.toFixed(2)+'배 / 기준 '+p.threshold+'배',
+    ['15m','1H'].map(tf=>{const x=p.matches.find(m=>m.tf===tf);return tf+' '+f(x.a.value)+'→'+f(x.b.value)+' '+(100*x.r).toFixed(1)+'%';}).join(' · '),
+    '손절 '+f(p.stop)+' 도달 시 무효 · '+p.support.tf+' 구조 이탈',
+    'TP1 '+f(p.tp1)+' ('+p.first.tf+') · TP2 '+f(p.tp2)+' ('+p.second.tf+') · '+(p.dir==='LONG'?'저항':'지지')+' 직전',
+    '비용 0.15% 포함 손익비 1:'+p.rr.toFixed(2)
+  ].join('\n')).join('\n\n');
+}
+// A render failure is safe to retry. An uncertain network delivery is not.
+function fibNotify_(env,chat,caption,keyboard,makeImage){
+  const ok=r=>r&&r.status===200&&r.body&&r.body.ok&&r.body.result&&r.body.result.message_id;
+  const photo=(text,keys)=>env.http.call('sendPhoto',{chat_id:chat,photo:makeImage(),caption:text,reply_markup:keys});
+  let blob;
+  try{blob=makeImage();}catch(err){blob=null;}
+  if(blob){
+    const r=env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption,reply_markup:keyboard});
+    if(ok(r))return {ok:true,photo:true,result:r.body.result};
+    if(![400,413,415].includes(r.status)||!r.body||r.body.ok!==false)return {ok:false};
+  }
+  const text=env.http.call('sendMessage',{chat_id:chat,text:caption,reply_markup:keyboard});
+  if(!ok(text))return {ok:false};
+  try{
+    const retry=photo('차트 보완 · '+caption.split('\n')[0],{inline_keyboard:[]});
+    return {ok:true,photo:!!ok(retry),fallback:true};
+  }catch(err){return {ok:true,photo:false,fallback:true};}
+}
+function fibDeliver_(env,chat,symbol,plans,now,bars){
+  if(!fibHoursOpen_(Date.now()))return 'held';
+  const fresh=plans.filter(p=>fibReserve_(PropertiesService.getScriptProperties(),symbol,p,now));
+  if(!fresh.length)return 'held';
+  const signals=fresh.map(p=>({
+    sid:p.strategy+'-'+symbol+'-'+now.toString(36),symbolId:symbol,signalAt:now,strategy:p.strategy,dir:p.dir,
+    entry:fibPrice_(p.entry),stop:fibPrice_(p.stop),tp1:fibPrice_(p.tp1),tp2:fibPrice_(p.tp2),
+    summary:FIB_NAMES[p.strategy]+' '+p.reason+' '+p.volume.toFixed(2)+'배 / '+p.threshold+'배 · '+fibPrice_(p.lo)+' ~ '+fibPrice_(p.hi)
+  }));
+  const keyboard={inline_keyboard:signals.map(s=>tgFibRow(s.sid))};
+  const caption=fibCaption_(symbol,fresh);
+  const report=fibNotify_(env,chat,caption,keyboard,()=>Utilities.newBlob(
+    rich300ChartPng_(fibImage_(symbol,fresh,bars,now)),'image/png','fib.png'));
+  if(!report.ok)return 'failed';
+  for(const signal of signals)storeCreate(env.storeEnv(),'signal',signal,{actor:'fib'});
+  return report.photo?'sent':'textOnly';
 }
 function fibScan_(live){
   const now=Date.now(),env=rich300TgEnv_(),pair=RICH300_ENGINE.tgPairedUser(env);
-  const report={build:RICH300_BUILD,at:now,F3:0,F7:0,matched:0,sent:0,held:0,failed:0};
+  const report={build:RICH300_BUILD,at:now,F3:0,F7:0,matched:0,textOnly:0,sent:0,held:0,failed:0};
   if(live&&(!fibHoursOpen_(now)||!pair||!rich300WatchCanSend_()))return {...report,blocked:true};
   const ticks=fibUniverse_(now),data=fibHistory_(ticks,now);
   report.tickers=ticks.length;
@@ -186,12 +245,12 @@ function fibScan_(live){
     for(const days of [3,7]){
       if(!fibFrames_(bars,now,days))continue;
       report['F'+days]++;
-      const p=fibPlan_(bars,now,days,+x.last);
+      const p=fibConfirm_(fibPlan_(bars,now,days,+x.last),bars);
       if(p)plans.push(p);
     }
     report.matched+=plans.length;
-    if(live)for(const p of plans){
-      try{report[fibDeliver_(env,pair.chatId,symbol,p,plans.find(q=>p!==q),Date.now())]++;}
+    if(live&&plans.length){
+      try{report[fibDeliver_(env,pair.chatId,symbol,plans,Date.now(),bars)]++;}
       catch(err){report.failed++;}
     }
   }

@@ -6,7 +6,7 @@ import { fmtPrice, priceDecimals } from '../format.mjs';
 import { baseName, signalDeadline, strategyLabel, researchPerformanceLines } from './message.mjs';
 import {structureTargetLines} from './structure-targets.mjs';
 import { btcContextLines } from './btc-context.mjs';
-import { buildReferenceSvg,renderReferenceChart } from './price-chart.mjs';
+
 
 export const SIGNAL_CHART = Object.freeze({ W: 1080, H: 1560, BARS: 56 });
 const { W, H, BARS } = SIGNAL_CHART;
@@ -48,7 +48,7 @@ export function reasonRows(ev) {
   return [
     { k: '4H 추세', v: `${L ? '상승' : '하락'} 추세 유지` },
     { k: '1H 눌림목', v: `${L ? '지지' : '저항'} ${f(ev.zone.lo)}~${f(ev.zone.hi)} 구간 눌림` },
-    { k: '15분 진입', v: ev.strategy === 'ema-pullback' || ev.strategy === 'pullback' ? `확정 ${L ? '반등' : '반락'} · 거래량 ×${ev.volRel.toFixed(1)}` : `확정 종가 ${f(ev.level)} ${L ? '돌파' : '이탈'} · 거래량 ×${ev.volRel.toFixed(1)}` },
+    { k: '15분 진입', v: ev.strategy === 'ema-pullback' || ev.strategy === 'pullback' ? `확정 ${L ? '반등' : '반락'} · 거래량 ×${Number.isFinite(ev.volRel)?ev.volRel.toFixed(1):'-'}` : `확정 종가 ${f(ev.level)} ${L ? '돌파' : '이탈'} · 거래량 ×${Number.isFinite(ev.volRel)?ev.volRel.toFixed(1):'-'}` },
   ];
 }
 
@@ -122,7 +122,7 @@ function drawPlanPanel(add, pv, ev, f, { PX, PW, T, B }) {
 export const TEST_BANNER = '테스트 · 가상 데이터 · 매매 금지';
 // opts.test: 연결 확인용 가상 신호임을 이미지 상단 띠와 차트 워터마크로 표시한다(운영 신호에는 쓰지 않는다).
 export function buildSignalSvg(symbol, ev, c15, opts = {}) {
-  if(opts.reference&&!opts.test)return buildReferenceSvg(symbol,opts.reference,validateInputs(symbol,ev,c15),{tf:'15m',closeAt:ev.triggerCloseT,validUntil:ev.validUntil});
+  const height=opts.reference?H+100:H;
   const bars = validateInputs(symbol, ev, c15), n = bars.length;
   const L = ev.dir === 'LONG', accent = DIR_COLOR[ev.dir], dec = priceDecimals(ev.entry), f = v => fmtPrice(v, dec);
   const pv = opts.plan ? planView(opts.plan, ev) : null;                                       // 분할 계획이 없거나 검증 실패 → 기존 차트
@@ -134,17 +134,17 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   const cw = (X1 - X0 - GUT) / (n + 3), xi = i => X0 + GUT + cw * (i + 0.5), bw = Math.max(4, cw * 0.62);
   const out = [], add = s => out.push(s);
 
-  add(`<rect width="${W}" height="${H}" fill="${C.bg}"/>`);
+  add(`<rect width="${W}" height="${height}" fill="${C.bg}"/>`);
   // 헤더: 종목·방향 배지·상태·시각
   add(`<text x="${X0}" y="76" font-size="58" font-weight="700" fill="${C.text}">${esc(baseName(symbol))}</text>`);
   const bx = X0 + 40 + textW(baseName(symbol), 58) * 1.02;
   add(`<rect x="${bx}" y="30" width="170" height="64" rx="32" fill="${accent}"/>`);
   add(`<text x="${bx + 85}" y="76" font-size="38" font-weight="700" text-anchor="middle" fill="#ffffff">${ev.dir}</text>`);
-  add(`<text x="${W - X0}" y="62" font-size="30" font-weight="700" text-anchor="end" fill="${accent}">진입 후보</text>`);
+  add(`<text x="${W - X0}" y="62" font-size="30" font-weight="700" text-anchor="end" fill="${accent}">${esc(strategyLabel(ev))}</text>`);
   add(`<text x="${W - X0}" y="98" font-size="22" text-anchor="end" fill="${C.muted}">15분봉 확정 · OKX 선물</text>`);
   add(`<text x="${X0}" y="140" font-size="26" fill="${C.text}">생성 ${esc(kstDate(ev.triggerCloseT))} KST   유효 ~${esc(kst(ev.validUntil))} KST (${Math.round((ev.validUntil - ev.triggerCloseT) / 60000)}분)</text>`);
   // 핵심 수치 카드 3개: 손익비·손절폭·거래량
-  const cards = [['손익비 (비용 반영)', ev.t1.structure?`1:${ev.t1.netPayoff.toFixed(2)}`:`${ev.t1.net.toFixed(2)}R`, accent], ['손절폭', `${ev.riskPct.toFixed(2)}%`, C.text], ['거래량', `×${ev.volRel.toFixed(1)}`, C.text]];
+  const cards = [['손익비 (비용 반영)', ev.t1.structure?`1:${ev.t1.netPayoff.toFixed(2)}`:`${ev.t1.net.toFixed(2)}R`, accent], ['손절폭', `${ev.riskPct.toFixed(2)}%`, C.text], ['거래량', `×${Number.isFinite(ev.volRel)?ev.volRel.toFixed(1):'-'}`, C.text]];
   cards.forEach(([k, v, col], i) => {
     const cx = X0 + i * 349, cwid = 333;
     add(`<rect x="${cx}" y="168" width="${cwid}" height="118" rx="16" fill="${C.panel}" stroke="${C.grid}"/>`);
@@ -205,6 +205,15 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   for (let i = 2; i < n; i += step) add(`<text x="${Math.min(Math.max(xi(i), X0 + 40), X1 - 40)}" y="${TY}" font-size="18" text-anchor="middle" fill="${C.muted}">${esc(kst(bars[i].t))}</text>`);
   add(`<text x="${XT}" y="${TY}" font-size="18" fill="${C.muted}">${pv ? 'KST' : `KST · 15분봉 ${n}개`}</text>`);
 
+  // The last 24 confirmed bars give reproducible support and resistance bounds.
+  const range=bars.slice(-24);
+  const support=Math.min(...range.map(b=>b.l)), resistance=Math.max(...range.map(b=>b.h));
+  const band=level=>f(level);
+  add(`<text x="${W-X0}" y="1176" text-anchor="end" font-size="24" fill="${C.text}">24봉 지지 ${esc(band(support))} · 저항 ${esc(band(resistance))}${ev.t2?'':' · TP2 미확정'}</text>`);
+  if(opts.reference){
+    add(`<rect x="24" y="1552" width="1032" height="84" rx="12" fill="${C.panel}"/>`);
+    add(`<text x="48" y="1606" font-size="26" fill="${C.entry}">3단계 분할 진입 관심가   ${opts.reference.rows.map((r,i)=>'E'+(i+1)+' '+esc(f(r.price))).join('   /   ')}</text>`);
+  }
   // 진입 근거 3줄
   add(`<text x="${X0}" y="1176" font-size="30" font-weight="700" fill="${C.text}">진입 근거</text>`);
   reasonRows(ev).forEach((r, i) => {
@@ -212,7 +221,7 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
     add(`<rect x="${X0}" y="${yy}" width="${W - 2 * X0}" height="68" rx="14" fill="${C.panel}" stroke="${C.grid}"/>`);
     add(`<rect x="${X0}" y="${yy}" width="8" height="68" rx="4" fill="${accent}"/>`);
     add(`<text x="${X0 + 28}" y="${yy + 43}" font-size="26" font-weight="700" fill="${accent}">${esc(r.k)}</text>`);
-    add(`<text x="${X0 + 220}" y="${yy + 43}" font-size="26" fill="${C.text}">${esc(r.v)}</text>`);
+    add(`<text x="${X0 + 220}" y="${yy + 43}" font-size="${Math.min(26, Math.floor(780/Math.max(1,textW(r.v,1))))}" fill="${C.text}">${esc(r.v)}</text>`);
   });
   // 위험·무효화·면책
   add(`<text x="${X0}" y="1472" font-size="24" fill="${C.text}">무효화: 15분 종가 ${esc(f(ev.stop))} ${L ? '하향' : '상향'} 이탈 또는 유효시간 경과</text>`);
@@ -222,7 +231,7 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
     add(`<rect x="0" y="0" width="${W}" height="28" fill="#b91c1c"/><text x="${W / 2}" y="22" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">${esc(TEST_BANNER)}</text>`);
     add(`<text x="${(X0 + X1) / 2}" y="${(PY0 + PY1) / 2}" font-size="60" font-weight="700" text-anchor="middle" fill="#ffffff" fill-opacity="0.14" transform="rotate(-24 ${(X0 + X1) / 2} ${(PY0 + PY1) / 2})">${esc(TEST_BANNER)}</text>`);
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${out.join('')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${height}" viewBox="0 0 ${W} ${height}">${out.join('')}</svg>`;
 }
 
 export async function renderSignalChart(symbol, ev, c15, opts = {}) { return renderPng(buildSignalSvg(symbol, ev, c15, opts), W); }
