@@ -217,12 +217,12 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
       if (vb.length) throw new Error('새 버전 ' + newVer + ' 의 내용이 목표와 다릅니다: ' + vb.join(', '));
       say('[PASS] 새 GAS 버전 ' + newVer + ' 생성·내용 일치');
       deployMoved = true;
-      await A.setDeployment(id, chosen.deploymentId, { ...oldCfg, versionNumber: newVer });
-      const d = await A.deployment(id, chosen.deploymentId), bad = [];
-      if (d.deploymentId !== chosen.deploymentId) bad.push('배포 ID');
-      if ((d.deploymentConfig || {}).versionNumber !== newVer) bad.push('연결 버전');
-      if (webUrl(d) !== oldUrl) bad.push('웹 앱 주소');
-      if (bad.length) throw new Error('배포 확인에서 다른 항목: ' + bad.join(', '));
+      const upd = await A.setDeployment(id, chosen.deploymentId, { ...oldCfg, versionNumber: newVer });
+      // 갱신 응답과 재조회를 모두 본다. 재조회는 반영이 늦을 수 있어 몇 번 기다리며 다시 읽는다(숫자/문자열 표기 차이도 흡수).
+      const check = d => { const bad = []; if (d.deploymentId !== chosen.deploymentId) bad.push('배포 ID'); if (Number((d.deploymentConfig || {}).versionNumber) !== Number(newVer)) bad.push('연결 버전'); if (webUrl(d) !== oldUrl) bad.push('웹 앱 주소'); return bad; };
+      let lastD = upd || {}, bad = check(lastD).length ? ['미확인'] : [];
+      for (let i = 0; i < 8 && bad.length; i++) { if (i) await new Promise(r => setTimeout(r, Number(env.RICH300_POLL_SLEEP_MS ?? 4000))); lastD = await A.deployment(id, chosen.deploymentId); bad = check(lastD); }
+      if (bad.length) throw new Error('배포 확인에서 다른 항목: ' + bad.join(', ') + ' (관측 버전 ' + JSON.stringify((lastD.deploymentConfig || {}).versionNumber) + ', 기대 ' + newVer + ')');
       say('[PASS] 기존 웹 앱 배포 …' + chosen.deploymentId.slice(-8) + ' 를 버전 ' + oldVer + ' → ' + newVer + ' 로 갱신(ID·주소 동일)');
       let hb = null;
       for (let i = 0; i < 4 && !hb; i++) { if (i) await new Promise(r => setTimeout(r, Number(env.RICH300_POLL_SLEEP_MS ?? 4000))); hb = await healthBuild(env, fetchFn, tk.token, oldUrl); }
@@ -232,7 +232,7 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   } catch (e) {
     say('[FAIL] ' + scrub(e.message) + ' — 배포 버전과 소스를 이전 상태로 복구합니다');
     let ok = true;
-    if (deployMoved) { try { await A.setDeployment(id, chosen.deploymentId, oldCfg); const d = await A.deployment(id, chosen.deploymentId); const good = (d.deploymentConfig || {}).versionNumber === oldVer && webUrl(d) === oldUrl; ok = ok && good; say(good ? '[PASS] 웹 앱 배포를 버전 ' + oldVer + ' 로 되돌리고 확인했습니다' : '[FAIL] 배포 복구 확인 실패 — deployments.json 참고'); } catch (e2) { ok = false; say('[FAIL] 배포 복구 실패: ' + scrub(e2.message) + ' — 배포 …' + chosen.deploymentId.slice(-8) + ' 를 버전 ' + oldVer + ' 로 수동 복원 필요'); } }
+    if (deployMoved) { try { await A.setDeployment(id, chosen.deploymentId, oldCfg); const d = await A.deployment(id, chosen.deploymentId); const good = Number((d.deploymentConfig || {}).versionNumber) === Number(oldVer) && webUrl(d) === oldUrl; ok = ok && good; say(good ? '[PASS] 웹 앱 배포를 버전 ' + oldVer + ' 로 되돌리고 확인했습니다' : '[FAIL] 배포 복구 확인 실패 — deployments.json 참고'); } catch (e2) { ok = false; say('[FAIL] 배포 복구 실패: ' + scrub(e2.message) + ' — 배포 …' + chosen.deploymentId.slice(-8) + ' 를 버전 ' + oldVer + ' 로 수동 복원 필요'); } }
     if (contentPut) { try { await A.put(id, remote); const bad = mismatches(remote, await A.get(id)); ok = ok && !bad.length; say(bad.length ? '[FAIL] 소스 복구 후에도 다른 파일: ' + bad.join(', ') + ' — 백업 폴더 ' + backupDir + ' 를 보관하고 알려 주세요' : '[PASS] 소스를 백업 내용으로 복구했고 일치함을 확인했습니다'); } catch (e2) { ok = false; say('[FAIL] 소스 복구 실패: ' + scrub(e2.message) + ' — 백업 폴더 ' + backupDir + ' 의 export.json 이 원본입니다'); } }
     if (backupVer) say('(배포 전 소스 백업은 버전 ' + backupVer + ' 에 남아 있습니다)');
     if (newVer) say('(생성된 버전 ' + newVer + ' 은 Apps Script 규칙상 삭제되지 않고 남지만 어디에도 연결돼 있지 않습니다)');
