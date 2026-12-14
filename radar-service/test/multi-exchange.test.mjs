@@ -38,3 +38,9 @@ test('incomplete pagination fails rather than reporting a partial universe',asyn
  const f=async url=>({ok:true,json:async()=>url.includes('/tickers?')?{retCode:0,time:now,result:{list:[yt()]}}:{retCode:0,result:{list:[yi()],nextPageCursor:'same'}}});
  await assert.rejects(collectVenue('bybit',f,()=>now),/repeated/);
 });
+
+test('single available venue cannot establish overlap or outside coverage',()=>{
+ const rows=binanceRows({symbols:[bi()]},[bt()],now).map(r=>({...r,venue:'okx'}));
+ const d=summarize({okx:{rows},binance:{error:'HTTP 451'},bybit:{error:'HTTP 403'}});
+ assert.equal(d.complete,false);assert.equal(d.commonSymbols,null);assert.equal(d.withoutOkx,null);
+});
