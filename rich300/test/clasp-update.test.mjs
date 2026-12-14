@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { run, planMerge, mismatches, isRich300, buildOf, sameText, manifestKey, PROD_SCRIPT_ID } from '../deploy/update.mjs';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'apps-script');
@@ -58,7 +59,7 @@ async function withServer(initial, { corruptOnPut = false, mutateBetweenGets = f
   const port = server.address().port, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'r300u-'));
   const rc = path.join(tmp, 'clasprc.json'); fs.writeFileSync(rc, JSON.stringify({ tokens: { default: { client_id: 'c', client_secret: 's', refresh_token: 'r' } } }));
   const tty = path.join(tmp, 'tty'); const env = { HOME: tmp, RICH300_API_BASE: 'http://127.0.0.1:' + port, RICH300_TOKEN_URL: 'http://127.0.0.1:' + port + '/token', RICH300_CLASPRC: rc, RICH300_TTY: tty, RICH300_POLL_SLEEP_MS: '0' };
-  try { return await fn({ state, env, tmp, answer: a => fs.writeFileSync(tty, a + '\n'), exec: () => run({ argv: ['--src', SRC, '--backup', path.join(tmp, 'backup')], env }) }); }
+  try { return await fn({ state, env, tmp, answer: a => fs.writeFileSync(tty, a + '\n'), exec: (extra = [], over = {}) => run({ argv: ['--src', SRC, '--backup', path.join(tmp, 'backup'), ...extra], env: { ...env, ...over }, fetchFn: (u, o) => String(u).startsWith(URL_) ? Promise.resolve(new Response(state.health === null ? 'x' : '<p>코드 빌드 ' + (state.health || TARGET_BUILD) + ' (배포된 웹앱이 이 빌드와 같아야 합니다)</p>', { status: 200 })) : fetch(u, o) }) }); }
   finally { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 const quiet = async f => { const log = console.log; console.log = () => {}; try { return await f(); } finally { console.log = log; } };
@@ -168,4 +169,66 @@ test('래퍼 스크립트: 문법·토큰 비저장·보존 원칙 점검', () =
   const sh = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'deploy', 'clasp-update.sh'), 'utf8');
   assert.match(sh, /set -euo pipefail/); assert.match(sh, /\$CLASP logout/); assert.match(sh, /rm -f "\$HOME\/\.clasprc\.json"/); assert.match(sh, /script\.deployments/);
   assert.doesNotMatch(sh, /git (push|commit)|gh secret|GITHUB_TOKEN/);                                         // 토큰·인증정보를 GitHub 에 올리지 않는다
+});
+
+const CI = { GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/heads/main' };
+test('--yes 는 GitHub Actions 의 main 에서만 허용된다(그 밖에서는 거부)', async () => {
+  await withServer(baseRemote(), {}, async ({ state, exec }) => {
+    await assert.rejects(quiet(() => exec(['--yes'])), e => e.code === 2); assert.equal(state.puts.length, 0);
+    await assert.rejects(quiet(() => exec(['--yes'], { GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/heads/feature' })), e => e.code === 2);
+    assert.equal(await quiet(() => exec(['--yes'], CI)), 0); assert.equal(state.dep.deploymentConfig.versionNumber, 8);   // HEAD 가 배포 버전과 같아 백업 버전 없이 새 빌드만
+    assert.equal(state.dep.deploymentId, DEP);
+  });
+});
+test('배포 전 소스가 배포 버전과 다르면 프로젝트 안에 백업 버전을 남긴다', async () => {
+  await withServer(baseRemote(), {}, async ({ state, answer, exec }) => {
+    state.versions[7] = baseRemote().map(f => f.name === 'Code' ? { ...f, source: f.source + '\n// 이전 배포' } : f);
+    answer('y'); assert.equal(await quiet(exec), 0); assert.equal(state.versionCalls, 2);
+    assert.equal(buildOf(state.versions[8].find(f => f.name === 'Code').source), '000000000000');
+  });
+});
+test('--dry-run 은 아무것도 바꾸지 않는다', async () => {
+  await withServer(baseRemote(), {}, async ({ state, exec }) => { assert.equal(await quiet(() => exec(['--dry-run'])), 0); assert.equal(state.puts.length + state.versionCalls + state.depPuts.length, 0); });
+});
+test('운영 health 가 목표와 다른 빌드를 보이면 배포·소스를 모두 되돌린다', async () => {
+  await withServer(baseRemote(), {}, async ({ state, exec }) => {
+    state.health = 'aaaaaaaaaaaa'; assert.equal(await quiet(() => exec(['--yes'], CI)), 4);
+    assert.equal(state.dep.deploymentConfig.versionNumber, 7); assert.deepEqual(mismatches(baseRemote(), state.files), []);
+  });
+});
+test('CI 로그에는 토큰·배포 ID·주소가 평문으로 나오지 않는다', async () => {
+  await withServer(baseRemote(), {}, async ({ exec }) => {
+    const lines = []; const log = console.log; console.log = (...a) => lines.push(a.join(' '));
+    try { await exec(['--yes'], CI); } finally { console.log = log; }
+    const shown = lines.filter(l => !l.startsWith('::add-mask::')).join('\n');
+    assert.ok(!shown.includes('ya29') && !shown.includes(DEP) && !shown.includes('/macros/s/'));
+    assert.ok(lines.some(l => l === '::add-mask::' + DEP));
+  });
+});
+
+const DEPLOY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'deploy');
+const WF = fs.readFileSync(path.join(DEPLOY, '..', '..', '.github', 'workflows', 'rich300-deploy.yml'), 'utf8');
+test('자동 배포 워크플로: main 전용·전체 테스트 후 배포·환경 Secret·마스킹·롤백 경로', () => {
+  assert.match(WF, /github\.ref == 'refs\/heads\/main'/); assert.match(WF, /needs: verify/); assert.match(WF, /environment: rich300-production/);
+  assert.match(WF, /vars\.RICH300_AUTODEPLOY == 'on'/); assert.match(WF, /confirm.*deploy-rich300|deploy-rich300/);
+  assert.match(WF, /rich300\/test\/\*\.test\.mjs/); assert.match(WF, /radar-service\/test\/\*\.test\.mjs/); assert.match(WF, /cmp "rich300\/apps-script/);
+  assert.match(WF, /--yes/); assert.match(WF, /rm -f "\$HOME\/\.clasprc\.json"/); assert.match(WF, /disable_notification/);
+  assert.doesNotMatch(WF, /upload-artifact/);                                                                   // 공개 저장소: 백업·배포 정보를 아티팩트로 올리지 않는다
+  assert.doesNotMatch(WF, /pull_request/); assert.doesNotMatch(WF, /echo[^\n]*\$\{?(RICH300_CLASPRC|TELEGRAM_BOT_TOKEN)/);
+  assert.doesNotMatch(WF, /\bset -x\b/);
+});
+test('최초 승인 스크립트: 점검 통과 후에만 Secret 등록, 토큰 비출력, 로그인 정보 삭제', () => {
+  const sh = fs.readFileSync(path.join(DEPLOY, 'clasp-authorize.sh'), 'utf8');
+  assert.ok(sh.indexOf('--dry-run') < sh.indexOf('secret set')); assert.match(sh, /secret set RICH300_CLASPRC --env "\$ENV_NAME"[^\n]*< "\$HOME\/\.clasprc\.json"/);
+  assert.match(sh, /custom_branch_policies":true/); assert.match(sh, /name=main/); assert.match(sh, /rm -f "\$HOME\/\.clasprc\.json"/); assert.match(sh, /script\.deployments/);
+  assert.doesNotMatch(sh, /cat "\$HOME\/\.clasprc\.json"|echo[^\n]*clasprc|auth token|set -x/);
+});
+test('최초 승인 스크립트 리허설: 점검이 실패하면 gh 를 호출하지 않는다(Secret 미등록)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'r300a-'));
+  const clasp = path.join(tmp, 'clasp'), gh = path.join(tmp, 'gh'), calls = path.join(tmp, 'calls'), tty = path.join(tmp, 'tty');
+  fs.writeFileSync(clasp, '#!/usr/bin/env bash\necho \'{"tokens":{"default":{"client_id":"c","client_secret":"s","refresh_token":"r"}}}\' > "$HOME/.clasprc.json"\n', { mode: 0o755 });
+  fs.writeFileSync(gh, '#!/usr/bin/env bash\necho "$@" >> ' + calls + '\n', { mode: 0o755 }); fs.writeFileSync(tty, 'x\n');
+  const r = spawnSync('bash', [path.join(DEPLOY, 'clasp-authorize.sh'), '0'.repeat(40)], { encoding: 'utf8', env: { ...process.env, HOME: tmp, RICH300_CLASP: clasp, RICH300_GH: gh, RICH300_TTY_DEV: tty } });
+  assert.notEqual(r.status, 0); assert.ok(!fs.existsSync(calls)); assert.ok(!fs.existsSync(path.join(tmp, '.clasprc.json')));
+  fs.rmSync(tmp, { recursive: true, force: true });
 });

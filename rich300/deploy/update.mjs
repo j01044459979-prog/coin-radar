@@ -71,6 +71,8 @@ export function mismatches(expected, got) {
 }
 
 const say = (...a) => console.log(...a);
+const isCi = env => env.GITHUB_ACTIONS === 'true';
+const mask = (env, ...vals) => { if (isCi(env)) for (const v of vals) if (v) console.log('::add-mask::' + v); };   // 공개 저장소의 Actions 로그에 값이 남지 않게 한다
 const scrub = t => String(t).replace(/ya29\.[\w.-]+/g, '[token]').replace(/Bearer\s+\S+/g, 'Bearer [token]').slice(0, 600);
 
 async function loadAccessToken(env, fetchFn) {
@@ -83,9 +85,11 @@ async function loadAccessToken(env, fetchFn) {
     const j = await r.json().catch(() => ({}));
     if (r.status !== 200 || !j.access_token) throw Object.assign(new Error('토큰 갱신 실패(HTTP ' + r.status + ') — 로그아웃 후 다시 로그인하세요'), { code: 3 });
     say('로그인 확인 — 승인된 권한: ' + String(j.scope || '(알 수 없음)').split(' ').map(x => x.replace('https://www.googleapis.com/auth/', '')).join(', '));
+    mask(env, j.access_token);
     return { token: j.access_token, scope: j.scope ? String(j.scope) : '' };
   }
   if (!c.access_token) throw Object.assign(new Error('액세스 토큰이 없습니다 — 다시 로그인하세요'), { code: 2 });
+  mask(env, c.access_token);
   return { token: c.access_token, scope: '' };
 }
 
@@ -148,7 +152,10 @@ async function confirm(env) {
 
 export async function run({ argv = process.argv.slice(2), env = process.env, fetchFn = fetch } = {}) {
   const arg = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
-  const src = arg('--src'), backupDir = arg('--backup'), id = arg('--script-id') || env.RICH300_SCRIPT_ID || PROD_SCRIPT_ID, wantManifest = argv.includes('--manifest');
+  const src = arg('--src'), backupDir = arg('--backup'), id = arg('--script-id') || env.RICH300_SCRIPT_ID || PROD_SCRIPT_ID, wantManifest = argv.includes('--manifest'), dryRun = argv.includes('--dry-run');
+  // --yes(무인 승인)는 GitHub Actions 의 main 브랜치 실행에서만 허용한다. 그 밖에서는 반드시 사람이 y 를 입력한다.
+  const autoYes = argv.includes('--yes') && isCi(env) && env.GITHUB_REF === 'refs/heads/main';
+  if (argv.includes('--yes') && !autoYes) throw Object.assign(new Error('--yes 는 GitHub Actions 의 main 브랜치 실행에서만 쓸 수 있습니다'), { code: 2 });
   if (!src || !backupDir) throw Object.assign(new Error('사용법: update.mjs --src <설치 파일 폴더> --backup <백업 폴더>'), { code: 2 });
   if (!/^[A-Za-z0-9_-]{20,80}$/.test(id)) throw Object.assign(new Error('프로젝트 ID 형식이 올바르지 않습니다'), { code: 2 });
   const repo = readSrc(src);
@@ -167,6 +174,7 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   const deps = await A.deployments(id), { chosen, others } = pickDeployment(deps, arg('--deployment-id') || env.RICH300_DEPLOYMENT_ID);
   fs.writeFileSync(path.join(backupDir, 'deployments.json'), JSON.stringify(deps, null, 1));
   if (!chosen && !argv.includes('--allow-no-deployment')) throw Object.assign(new Error('버전이 고정된 기존 웹 앱 배포를 찾지 못했습니다. 새 배포를 만들면 주소가 바뀌므로 아무것도 바꾸지 않고 중단합니다(소스만 바꾸려면 --allow-no-deployment)'), { code: 2 });
+  if (chosen) mask(env, chosen.deploymentId, webUrl(chosen));
   const oldCfg = chosen ? { ...chosen.deploymentConfig } : null, oldUrl = chosen ? webUrl(chosen) : null, oldVer = oldCfg ? oldCfg.versionNumber : null;
   if (chosen) say('[PASS] 기존 웹 앱 배포 …' + chosen.deploymentId.slice(-8) + ' (현재 버전 ' + oldVer + ', ' + (oldCfg.description || '설명 없음') + ') 백업: deployments.json' + (others.length ? ' — 웹 앱 배포가 ' + (others.length + 1) + '개라 가장 최근 갱신된 것을 골랐습니다: ' + others.map(d => '…' + d.deploymentId.slice(-8) + '(v' + (d.deploymentConfig || {}).versionNumber + ')').join(', ') + ' 도 있음' : ''));
   const curBuild = buildOf((remote.find(f => f.name === 'Code') || {}).source), plan = planMerge(remote, repo.files, { updateManifest: wantManifest });
@@ -182,12 +190,19 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   if (plan.manifestDiffers && !wantManifest) say('  ※ 설치 매니페스트가 운영과 의미상 다릅니다(권한 범위·웹 앱 설정). 이번 교체에는 포함하지 않았습니다.');
   const needDeploy = !!chosen && !deployedSame;
   if (!plan.changed && !needDeploy) { say('\n[PASS] 소스도 웹 앱 배포 버전도 이미 목표와 같습니다. 변경 없이 종료합니다.'); return 0; }
-  if (chosen) say('  - 웹 앱 배포 …' + chosen.deploymentId.slice(-8) + ': ' + (needDeploy ? '새 버전을 만들어 이 배포에 연결(배포 ID·주소·접근 권한 유지)' : '이미 목표 내용') + (oldUrl ? '\n    주소: ' + oldUrl : ''));
-  if (!(await confirm(env))) { say('취소했습니다. 아무것도 바꾸지 않았습니다.'); return 1; }
+  if (chosen) say('  - 웹 앱 배포 …' + chosen.deploymentId.slice(-8) + ': ' + (needDeploy ? '새 버전을 만들어 이 배포에 연결(배포 ID·주소·접근 권한 유지)' : '이미 목표 내용') + (oldUrl && !isCi(env) ? '\n    주소: ' + oldUrl : ''));
+  if (dryRun) { say('\n[PASS] 점검 전용(--dry-run): 로그인·권한·백업·비교까지 끝났고 아무것도 바꾸지 않았습니다.'); return 0; }
+  if (!(autoYes || await confirm(env))) { say('취소했습니다. 아무것도 바꾸지 않았습니다.'); return 1; }
   const recheck = await A.get(id);
   if (mismatches(remote, recheck).length) throw Object.assign(new Error('승인 대기 중 운영 프로젝트가 바뀌었습니다 — 덮어쓰지 않고 중단합니다. 처음부터 다시 실행하세요'), { code: 5 });
-  let contentPut = false, deployMoved = false, newVer = null;
+  let healthLine = '';
+  let contentPut = false, deployMoved = false, newVer = null, backupVer = null;
   try {
+    // 프로젝트 안에 되돌릴 지점을 남긴다: 현재 소스(HEAD)가 배포된 버전과 다르면 그 상태를 별도 버전으로 저장(Apps Script 버전은 불변이라 사실상 백업).
+    if (chosen && plan.changed && mismatches(remote, await A.getAt(id, oldVer)).length) {
+      const bv = await A.version(id, '백업 ' + curBuild + ' (배포 전 소스, ' + new Date().toISOString().slice(0, 16) + 'Z)'); backupVer = bv && bv.versionNumber;
+      if (backupVer) say('[PASS] 배포 전 소스를 프로젝트 안에 버전 ' + backupVer + ' 로 백업했습니다');
+    }
     if (plan.changed) {
       contentPut = true; await A.put(id, plan.files);
       let bad = ['미확인'];
@@ -209,22 +224,24 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
       if (webUrl(d) !== oldUrl) bad.push('웹 앱 주소');
       if (bad.length) throw new Error('배포 확인에서 다른 항목: ' + bad.join(', '));
       say('[PASS] 기존 웹 앱 배포 …' + chosen.deploymentId.slice(-8) + ' 를 버전 ' + oldVer + ' → ' + newVer + ' 로 갱신(ID·주소 동일)');
+      let hb = null;
+      for (let i = 0; i < 4 && !hb; i++) { if (i) await new Promise(r => setTimeout(r, Number(env.RICH300_POLL_SLEEP_MS ?? 4000))); hb = await healthBuild(env, fetchFn, tk.token, oldUrl); }
+      if (hb && hb !== repo.build) throw new Error('운영 웹 앱 health 의 빌드가 ' + hb + ' 입니다(목표 ' + repo.build + ')');
+      healthLine = hb ? '[PASS] 운영 웹 앱 health 빌드 ' + hb + ' = 목표' : '(웹 앱 health 를 자동으로 읽지 못했습니다 — 접근이 "나만"이라 정상일 수 있음. 웹 앱 주소 ?p=health 에서 빌드 ' + repo.build + ' 인지 확인하세요)';
     }
   } catch (e) {
     say('[FAIL] ' + scrub(e.message) + ' — 배포 버전과 소스를 이전 상태로 복구합니다');
     let ok = true;
     if (deployMoved) { try { await A.setDeployment(id, chosen.deploymentId, oldCfg); const d = await A.deployment(id, chosen.deploymentId); const good = (d.deploymentConfig || {}).versionNumber === oldVer && webUrl(d) === oldUrl; ok = ok && good; say(good ? '[PASS] 웹 앱 배포를 버전 ' + oldVer + ' 로 되돌리고 확인했습니다' : '[FAIL] 배포 복구 확인 실패 — deployments.json 참고'); } catch (e2) { ok = false; say('[FAIL] 배포 복구 실패: ' + scrub(e2.message) + ' — 배포 …' + chosen.deploymentId.slice(-8) + ' 를 버전 ' + oldVer + ' 로 수동 복원 필요'); } }
     if (contentPut) { try { await A.put(id, remote); const bad = mismatches(remote, await A.get(id)); ok = ok && !bad.length; say(bad.length ? '[FAIL] 소스 복구 후에도 다른 파일: ' + bad.join(', ') + ' — 백업 폴더 ' + backupDir + ' 를 보관하고 알려 주세요' : '[PASS] 소스를 백업 내용으로 복구했고 일치함을 확인했습니다'); } catch (e2) { ok = false; say('[FAIL] 소스 복구 실패: ' + scrub(e2.message) + ' — 백업 폴더 ' + backupDir + ' 의 export.json 이 원본입니다'); } }
+    if (backupVer) say('(배포 전 소스 백업은 버전 ' + backupVer + ' 에 남아 있습니다)');
     if (newVer) say('(생성된 버전 ' + newVer + ' 은 Apps Script 규칙상 삭제되지 않고 남지만 어디에도 연결돼 있지 않습니다)');
     return ok ? 4 : 7;
   }
   const after = await A.get(id), nb = buildOf((after.find(f => f.name === 'Code') || {}).source);
   say('\n[PASS] 반영 완료 — 소스 빌드 ' + nb + ' (목표 ' + repo.build + ' ' + (nb === repo.build ? '일치' : '불일치') + '), 파일 ' + after.length + '개, 운영에만 있던 파일 보존: ' + plan.rows.filter(r => r.action === 'keep-remote-only').map(r => r.name).join(', ') + ' (없으면 비어 있음)');
-  if (chosen) {
-    say('웹 앱 주소(변경 없음): ' + oldUrl + '?p=health');
-    const hb = await healthBuild(env, fetchFn, tk.token, oldUrl);
-    say(hb ? '[' + (hb === repo.build ? 'PASS' : 'FAIL') + '] 운영 웹 앱 health 빌드 ' + hb + ' (목표 ' + repo.build + ')' : '(웹 앱 health 는 이 도구에서 자동 확인하지 못했습니다 — 위 주소를 브라우저에서 열어 빌드 ' + repo.build + ' 인지 확인하세요)');
-  }
+  if (healthLine) say(healthLine);
+  if (chosen && !isCi(env)) say('웹 앱 주소(변경 없음): ' + oldUrl + '?p=health');
   say('백업(소스·배포 정보)은 ' + backupDir + ' 에 남아 있습니다.');
   return nb === repo.build ? 0 : 6;
 }
@@ -237,7 +254,7 @@ async function healthBuild(env, fetchFn, token, url) {
       const r = await fetchFn(u, { redirect: 'manual', headers: { authorization: 'Bearer ' + token } });
       if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { u = new URL(r.headers.get('location'), u).toString(); continue; }
       if (r.status !== 200) return null;
-      return (/build[^0-9a-f]{0,12}([0-9a-f]{12})/i.exec(await r.text()) || [])[1] || null;
+      return (/코드 빌드\s*([0-9a-f]{12})/.exec(await r.text()) || [])[1] || null;
     }
   } catch { /* 확인 불가 */ }
   return null;
