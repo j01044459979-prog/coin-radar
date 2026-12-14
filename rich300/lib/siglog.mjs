@@ -27,7 +27,7 @@ export function siglogBuild(env, { now = env.now(), filter = 'all' } = {}) {
       netLabel: net === null ? null : anUsd(net, { sign: true }), win: net !== null && net > BigInt(0), loss: net !== null && net < BigInt(0), avgEntry: sgAvg(nullishOr(fillsBy.get(s.sid), [])) };
   });
   const count = k => rows.filter(x => x.choice === k).length, shown = rows.filter(x => f === 'all' || x.choice === f);
-  return { generatedAt: now, filter: f, total: rows.length, counts: { entered: count('entered'), watched: count('watched'), missed: count('missed'), none: count('none') }, tradedCount: rows.filter(x => x.traded).length,
+  return { fib: fibResults(signals,trades,fillsBy), generatedAt: now, filter: f, total: rows.length, counts: { entered: count('entered'), watched: count('watched'), missed: count('missed'), none: count('none') }, tradedCount: rows.filter(x => x.traded).length,
     enteredNoFill: rows.filter(x => x.choice === 'entered' && !x.traded).length, rows: shown.slice(0, SIGLOG_LIMIT), shownTotal: shown.length };
 }
 
@@ -42,8 +42,41 @@ export function siglogRenderHtml(m, { appUrl } = {}) {
 <style>.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}.chip{font-size:13px;padding:8px 12px;min-height:38px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink2);text-decoration:none}.chip[aria-current="true"]{border-color:var(--accent);color:var(--ink);font-weight:650}.sg{border-top:1px solid var(--line);padding:10px 0}.sg:first-child{border-top:0}.top{display:flex;justify-content:space-between;gap:8px;align-items:center}.px{font-size:13px;margin-top:2px}.pill{display:inline-block;font-size:11px;font-weight:650;border:1px solid currentColor;border-radius:6px;padding:0 6px;margin-right:6px;color:var(--ink2)}.ch{font-size:13px;font-weight:650;white-space:nowrap}.ch.entered{color:var(--good)}.ch.none{color:var(--mute)}</style>
 <section aria-label="요약"><div class="card"><div class="grid2"><div><div class="k">추천 신호</div><div class="v">${m.total}<small>건</small></div></div><div><div class="k">실제 진입(체결 있음)</div><div class="v">${m.tradedCount}<small>건</small></div></div></div>
 <div class="sub" style="margin-top:8px">진입 ${m.counts.entered} · 관망 ${m.counts.watched} · 놓침 ${m.counts.missed} · 미응답 ${m.counts.none}${m.enteredNoFill ? ` · 진입 눌렀지만 체결 기록 없음 ${m.enteredNoFill}` : ''}</div></div></section>
+<section aria-label="피보나치 성과"><div class="card">
+${(m.fib||[]).map(x=>`<p><b>${x.strategy==='F3'?'3일 피보 공격형':'7일 피보 스윙형'}</b> · 신호 ${x.signals} · 체결 ${x.entered} · 종료 ${x.closed}<br>승률 ${x.win} · 순손익 ${x.net} · 평균 ${x.meanR}<br>TP1 도달 ${x.target} · 손절 ${x.stop}</p>`).join('')}
+<div class="sub">전체 기간 · 승률과 손익은 수수료 입력을 마친 종료 건 기준(입력한 펀딩 포함). R은 진입별 최초 손절 위험 합계 기준. TP1과 손절은 종료 거래의 부분·전체 청산 체결가 기준으로 중복 가능.</div></div></section>
 <section aria-label="목록"><div class="chips" role="group" aria-label="응답별 보기">${chips}</div><div class="card">${m.rows.length ? m.rows.map(item).join('') : '<p class="sub">표시할 추천이 없습니다.</p>'}${m.shownTotal > m.rows.length ? `<div class="sub">최근 ${m.rows.length}건만 표시</div>` : ''}</div></section>
 <div class="sub">관망·놓침은 추천 기록에만 남고 실제 매매 손익에 포함되지 않습니다. 추천가는 참고 가격이며 실제 체결가와 따로 기록됩니다.</div>
 ${dashFooter(m)}</main></body></html>`;
 }
 export const siglogRenderError = appUrl => `${dashHead('RICH300 추천 기록')}<body><main><header><h1>RICH 300 · 추천 기록</h1></header>${dashNav('signals', appUrl)}<section class="card"><p>추천 기록을 불러오지 못했습니다. 잠시 후 다시 열어 주세요.</p></section></main></body></html>`;
+
+// Compute from the complete immutable signal set and actual fills, before UI filtering.
+// A partial exit can hit TP1 and a later exit the stop. Missing fees never become zero.
+export function fibResults(signals, trades, fillsBy) {
+  return ['F3','F7'].map(strategy=>{
+    const group=signals.filter(s=>s.strategy===strategy);
+    let closed=0, entered=0, wins=0, targets=0, stops=0, priced=0, sum=BigInt(0), sumR=0, nR=0;
+    for(const s of group){
+      const trade=trades.get(s.sid);
+      if(!trade)continue;
+      entered++;
+      if(trade.status!=='closed')continue;
+      closed++;
+      const side=s.dir==='LONG'?1:-1, fs=fillsBy.get(s.sid);
+      const exits=fs.filter(f=>f.kind==='reduce'||f.kind==='close');
+      if(exits.some(f=>side*(Number(f.price)-Number(s.tp1))>=0))targets++;
+      if(exits.some(f=>side*(Number(f.price)-Number(s.stop))<=0))stops++;
+      if(trade.events.some(e=>e.feeState!=='entered'))continue;
+      const net=trade.totals.netEnteredMicro;
+      priced++;
+      sum+=net;
+      if(net>BigInt(0))wins++;
+      const risk=fs.filter(f=>!exits.includes(f)).reduce((a,f)=>a+Math.abs(Number(f.price)-Number(s.stop))*Number(f.qty),0);
+      if(risk>0){sumR+=Number(net)/1000000/risk;nR++;}
+    }
+    const rate=(n,total)=>total?(100*n/total).toFixed(1)+'%':'—';
+    return {strategy,signals:group.length,entered,closed,priced,win:rate(wins,priced),net:priced?anUsd(sum,{sign:true}):'—',
+      meanR:nR?(sumR/nR).toFixed(2)+'R':'—',target:rate(targets,closed),stop:rate(stops,closed)};
+  });
+}
