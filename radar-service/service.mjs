@@ -90,6 +90,7 @@ export function telegramPhotoSender(token, chatId, fetcher = fetch) {
     form.append('photo', new Blob([png], { type: 'image/png' }), 'chart.png');
     const result = await jsonRequest(`https://api.telegram.org/bot${token}/sendPhoto`, { method: 'POST', body: form, timeoutMs: 20000 }, fetcher);
     if (!result.ok || !result.result?.message_id) throw new Error('Telegram 사진 전송 미확인');
+    return result.result.message_id;
   };
 }
 
