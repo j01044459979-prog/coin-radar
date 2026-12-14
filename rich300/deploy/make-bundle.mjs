@@ -15,7 +15,8 @@ const TEST_ONLY_GAS = [];   // (예약) 테스트 전용 파일 이름. 현재 �
 export function makeBundle({ env = 'prod' } = {}) {
   if (env !== 'test' && env !== 'prod') throw new Error('env 는 test 또는 prod');
   const dir = here('../gas/'), present = readdirSync(dir).filter(f => env === 'test' || !TEST_ONLY_GAS.includes(f)), gs = [...BUNDLE_GAS_ORDER.filter(f => present.includes(f)), ...present.filter(f => f.endsWith('.gs') && !BUNDLE_GAS_ORDER.includes(f)).sort()];
-  const parts = [buildEngine(), ...gs.map(f => `// ── gas/${f} ──\n${readFileSync(new URL(f, dir), 'utf8')}`)], joined = parts.join('\n');
+  const entryFormat = readFileSync(here('../../radar-service/signal/entry-format.mjs'),'utf8').replace(/^export function /gm,'function ');
+  const parts = [buildEngine(), entryFormat, ...gs.map(f => `// ── gas/${f} ──\n${readFileSync(new URL(f, dir), 'utf8')}`)], joined = parts.join('\n');
   const build = createHash('sha256').update(joined).digest('hex').slice(0, 12), code = joined.replace("'__RICH300_BUILD__'", `'${build}'`);      // 빌드 ID = 치환 전 내용 해시(?p=health 에 표시, 설치 스크립트가 출력)
   const html = Object.fromEntries(present.filter(f => f.endsWith('.html')).map(f => [f, readFileSync(new URL(f, dir), 'utf8')]));
   const manifest = readFileSync(here('./appsscript.json'), 'utf8');

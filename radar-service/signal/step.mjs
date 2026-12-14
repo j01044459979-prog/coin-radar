@@ -664,7 +664,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         const png = await x.m.redraw();
         const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc });
         const gateCaption = x.gate ? baseCaption+'\n'+(gateMode==='preview'?'BTC 필터 실험 · 추천 제한 미적용':'BTC 필터 통과')+'\n'+btcGateLines(x.gate).join('\n') : baseCaption;
-        const caption = x.m.scale?.reference ? [baseCaption.split('\n').slice(0,3).join('\n'), x.gate ? `BTC 환경 ${x.gate.score}/100 · ${gateMode==='preview'?'실험':'필터 통과'}` : '', x.m.scale.compact, '※ 가격 참고 · 비용 제외'].filter(Boolean).join('\n') : scaleCaption(gateCaption, x.m, x.m.r9 ? x.m.r9.plain.length : 0);
+        const caption = x.m.scale?.reference ? [gateCaption,x.m.scale.compact].join('\n') : scaleCaption(gateCaption, x.m, x.m.r9 ? x.m.r9.plain.length : 0);
         const mergedCaption = caption===null || [...caption].length>1000 ? null : r9Caption(caption, x.m);
         if (mergedCaption === null) { x.m.chartError = 'caption too long'; x.m.supplement = png; }
         else x.m.photo = { png, caption: mergedCaption };

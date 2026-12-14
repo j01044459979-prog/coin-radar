@@ -28,7 +28,14 @@ test('independent long, short, overlapping signals and net gate',()=>{
     assert.equal(f.fibPlan_(path(seed),now,d,p.entry,p.rr+.001),null);
     assert.ok((p.tp2-p.tp1)*(p.tp1-p.entry)>0);
   }
-  assert.match(f.fibMessage_('BTCUSDT',plan(284,3),plan(284,7)),/^\[3일 피보 공격형\] BTC\/USDT LONG.*동일 종목 중첩 7일 피보 스윙형 LONG/s);
+  for(const [seed,d] of [[53,3],[54,3],[35,7],[95,7]]){
+    const p=plan(seed,d),txt=f.fibCaption_('BTCUSDT',[{...p,volume:2,threshold:d===3?1.2:1.5,reason:'확정'}]);
+    assert.ok(txt.includes('진입 검토 '+p.dir+' | BTC'));
+    assert.match(txt,/15분 .*% · 1시간 .*%\n피보 중첩/);
+    assert.match(txt,/손절 기준 .*−[0-9.]+%\n🎯 1차 .*\(\+[0-9.]+%\) · 2차 .*\(\+[0-9.]+%\)/);
+    assert.match(txt,/양쪽 비용 포함 손익비.*1차 근거.*2차 근거/s);
+  }
+
 });
 test('no current/future bars, stale, incomplete, invalid and ambiguous data rejected',()=>{
   const a=path(35);

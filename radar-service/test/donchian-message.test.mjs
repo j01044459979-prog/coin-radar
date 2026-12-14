@@ -34,9 +34,9 @@ test('Donchian SHORT breakout shows price-change percentages for stop and both t
   const msg = donchianMessage('MUBARAKUSDT', breakoutShort);
   assert.match(msg.plain, /지금 할 일: 실시간 가격 확인 · 추격 진입 금지/);
   assert.match(msg.plain, /충족된 4H 조건: 4H 종가 0\.02629 미만 · 음봉 · EMA200 아래/);
-  assert.match(msg.plain, /손절 0\.02756 \(가격 \+4\.00% · 손실\)/);
-  assert.match(msg.plain, /1차 익절 2\.5R 0\.02385 \(가격 -10\.00% · 수익\)/);
-  assert.match(msg.plain, /2차 익절 4R 0\.02226 \(가격 -16\.00% · 수익\)/);
+  assert.match(msg.plain, /손절 0\.02756 \(가격 -4\.00% · 손실\)/);
+  assert.match(msg.plain, /1차 익절 2\.5R 0\.02385 \(가격 \+10\.00% · 수익\)/);
+  assert.match(msg.plain, /2차 익절 4R 0\.02226 \(가격 \+16\.00% · 수익\)/);
   assert.match(msg.plain, /레버리지\/비용 미반영/);
   assert.match(msg.plain, /수익성 미검증/);
 });

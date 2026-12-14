@@ -81,22 +81,6 @@ function fibPlan_(raw,now,days,entry,minRR=1.2) {
   return plans.sort((a,b)=>b.density-a.density||b.rr-a.rr)[0]||null;
 }
 function fibPrice_(v){return v.toFixed(12).replace(/\.?0+$/,'');}
-function fibMessage_(symbol,p,other) {
-  const fmt=fibPrice_, side=p.dir==='LONG', target=side?'저항':'지지';
-  const evidence=p.matches.map(x=>x.tf+' '+fmt(x.a.value)+'→'+fmt(x.b.value)+' '+(x.r*100).toFixed(1)+'%');
-  return [
-    '['+FIB_NAMES[p.strategy]+'] '+symbol.replace(/USDT$/,'/USDT')+' '+p.dir,
-    '중첩 '+fmt(p.lo)+' ~ '+fmt(p.hi)+' · 독립 스윙 '+p.density+'개',
-    '현재가 '+fmt(p.entry)+' · 추천 진입 '+fmt(p.entry)+' (구간 내에서만)',
-    '📈 근거',...evidence.map(x=>'• '+x),
-    '손절 '+fmt(p.stop)+' · '+p.support.tf+' '+(side?'저점 하단 도달':'고점 상단 도달')+' 시 무효',
-    'TP1 '+fmt(p.tp1)+' · '+p.first.tf+' '+target+' '+fmt(p.first.value)+' 직전',
-    'TP2 '+fmt(p.tp2)+' · '+p.second.tf+' 다음 '+target+' '+fmt(p.second.value)+' 직전',
-    'TP1 순손익비 1:'+p.rr.toFixed(2)+' (왕복 수수료 0.10% + 슬리피지 0.05%)',
-    '동일 종목 중첩 '+(other?FIB_NAMES[other.strategy]+' '+other.dir:'없음')
-  ].join('\n');
-}
-
 function fibHoursOpen_(now){return new Date(now+9*3600000).getUTCHours()>=6;}
 function fibUniverse_(now) {
   const cache=CacheService.getScriptCache(),key='fib:crypto';
@@ -186,17 +170,27 @@ function fibImage_(symbol,plans,raw,now) {
   return {labels:bars.map(b=>label(b.t)),chart:{fib:plans,bars,ma,symbol,dir:p.dir,time:label(now),
     price:p.entry,entry:p.entry,stop:p.stop,tp1:p.tp1,tp2:p.tp2,ema20:[],ema50:[]}};
 }
+// Keep ledger precision intact. Shorten only the text visible in Telegram.
+function fibDisplay_(v){return fibPrice_(Number(v.toPrecision(8)));}
+function fibEntryView_(p) {
+  const ratios=tf=>Array.from(new Set(p.matches.filter(m=>m.tf===tf).map(m=>(100*m.r).toFixed(1)+'%'))).join('/');
+  return {dir:p.dir,entry:p.entry,stop:p.stop,volRel:p.volume,costPct:0.15,
+    t1:{price:p.tp1,structure:true,netPayoff:p.rr},t2:{price:p.tp2},
+    ratios:'15분 '+ratios('15m')+' · 1시간 '+ratios('1H'),
+    zone:'피보 중첩 '+fibDisplay_(p.lo)+' ~ '+fibDisplay_(p.hi)};
+}
 function fibCaption_(symbol,plans) {
-  const f=fibPrice_;
-  return plans.map(p=>[
-    '['+FIB_NAMES[p.strategy]+'] '+symbol.replace(/USDT$/,'/USDT')+' '+p.dir,
-    '중첩 '+f(p.lo)+' ~ '+f(p.hi)+' · 진입 '+f(p.entry),
-    p.reason+' · 거래량 '+p.volume.toFixed(2)+'배 / 기준 '+p.threshold+'배',
-    ['15m','1H'].map(tf=>{const x=p.matches.find(m=>m.tf===tf);return tf+' '+f(x.a.value)+'→'+f(x.b.value)+' '+(100*x.r).toFixed(1)+'%';}).join(' · '),
-    '손절 '+f(p.stop)+' 도달 시 무효 · '+p.support.tf+' 구조 이탈',
-    'TP1 '+f(p.tp1)+' ('+p.first.tf+') · TP2 '+f(p.tp2)+' ('+p.second.tf+') · '+(p.dir==='LONG'?'저항':'지지')+' 직전',
-    '비용 0.15% 포함 손익비 1:'+p.rr.toFixed(2)
-  ].join('\n')).join('\n\n');
+  return plans.map(p=>{
+    const ev=fibEntryView_(p),target=p.dir==='LONG'?'저항':'지지';
+    return entryCaption(symbol,ev,FIB_NAMES[p.strategy],fibDisplay_,[
+      '⚖️ 양쪽 비용 포함 손익비 1:'+p.rr.toFixed(2),
+      '손절 근거: '+p.support.tf+' 구조 이탈 · 손절가 도달 시 무효',
+      '1차 근거: '+p.first.tf+' '+target+' '+fibDisplay_(p.first.value)+' 직전',
+      '2차 근거: '+p.second.tf+' '+target+' '+fibDisplay_(p.second.value)+' 직전',
+      '📈 '+p.reason+' · 거래량 ×'+p.volume.toFixed(2)+' (기준 ×'+p.threshold+')',
+      '⚠️ 구간 내에서만 검토 · 추격 금지 · 주문 권고 아님'
+    ],[],['📐 '+ev.ratios,ev.zone]);
+  }).join('\n\n');
 }
 // A render failure is safe to retry. An uncertain network delivery is not.
 function fibNotify_(env,chat,caption,keyboard,makeImage){
