@@ -40,6 +40,36 @@ export function researchPerformanceLines(ev){
   return [s?.n?'모의 최근 '+s.n+'건 · 승률 '+(s.winRate*100).toFixed(1)+'% · 평균 '+s.meanNetR.toFixed(2)+'R':'신규 진입 모형 · 종료 표본 없음',
     '실험 전략 · 과거 4H 연구 결과와 별개 · 실제 승률 아님'];
 }
+
+/** Explanation uses only recorded confirmed candle facts; no inferred retest or probability. */
+export function entryExplanation(ev) {
+  const r=ev.entryReason, L=ev.dir==='LONG', direction=L?'상승':'하락';
+  const p=x=>Number.isFinite(x)&&x>0?fmtPrice(x):'미확인';
+  const n=(x,d=2)=>Number.isFinite(x)?x.toFixed(d):'미확인';
+  const lines=[];
+  if(r){
+    switch(ev.strategy){
+      case 'ind-box': lines.push('왜 이 종목: 1H 직전 20봉 박스 '+p(r.lower)+'~'+p(r.upper)+' · 폭 '+n(r.rangePct)+'%', '왜 '+ev.dir+': '+(L?'상단':'하단')+' '+p(r.level)+'을 1H 종가 '+p(r.setupClose)+'로 '+n(r.setupDistancePct)+'% 이탈');break;
+      case 'ind-squeeze': lines.push('왜 이 종목: 1H 압축비 '+n(r.compression)+' · 12봉 범위 '+p(r.lower)+'~'+p(r.upper), '왜 '+ev.dir+': 경계 '+p(r.level)+'을 종가 '+p(r.setupClose)+'로 이탈');break;
+      case 'ind-level': lines.push('왜 이 종목: 1H 40봉 주요 '+(L?'지지':'저항')+' '+p(r.testedLevel)+' 재시험 · 반전 꼬리 '+n(r.wickPct)+'%', '왜 '+ev.dir+': 확정 종가 '+p(r.setupClose)+'가 가격대에서 '+direction+' 반전');break;
+      case 'ind-failed': lines.push('왜 이 종목: 4H 기존 박스 '+p(r.lower)+'~'+p(r.upper), '왜 '+ev.dir+': 돌파 실패 후 기존 범위 종가 '+p(r.setupClose)+' 재진입');break;
+      case 'ind-donchian': lines.push('왜 이 종목: 4H Donchian 20봉 채널 '+p(r.lower)+'~'+p(r.upper), '왜 '+ev.dir+': 확정 채널 돌파 및 EMA200 방향 일치');break;
+      case 'ind-accum': lines.push('왜 이 종목: 거래량 돌파 후 1H 재지지 '+p(r.testedLevel), '왜 '+ev.dir+': 재지지 확인 · 실제 매집 여부는 미확인');break;
+      default: lines.push('왜 이 종목: 4H '+(r.indicator??'전략')+' 확정 반전', '왜 '+ev.dir+': 직전 종가 '+p(r.previousClose)+' → 확정 종가 '+p(r.setupClose));
+    }
+    if(Number.isFinite(r.setupVol))lines.push('설정 봉 거래대금 '+n(r.setupVol)+'배 (직전 20봉 평균)');
+    lines.push('왜 지금: 15m 확정 종가 '+p(r.confirmationClose)+' · 경계 대비 '+n(r.levelDistancePct)+'% · 거래대금 '+n(r.confirmationVol)+'배');
+    lines.push(r.afterCount>0?(r.afterTouched?'설정 확정 이후 경계 접촉 관찰 · 재시험 성공 단정 불가':'설정 확정 이후 경계 접촉 없음'):'설정 확정 이후 별도 재시험 봉 없음');
+  }else{
+    lines.push('왜 이 종목/방향: '+((ev.evidence??[]).slice(0,2).join(' · ')||'상세 근거 미수집'));
+    lines.push('왜 지금: 확정 진입가 '+p(ev.entry)+' · 거래대금 '+n(ev.volRel)+'배');
+  }
+  lines.push('예상 경로: '+direction+' 구조 유지 시 '+p(ev.t1?.price)+' ('+(ev.t1?.source??'목표 근거 미확인')+')'+(ev.t2?' → 1차 돌파 확인 후 '+p(ev.t2.price):''));
+  if(r&&Number.isFinite(r.level))lines.push('실패 위험: 경계 '+p(r.level)+' '+(L?'하향':'상향')+' 복귀 시 구조 재검토 (정식 손절과 별개)');
+  lines.push('정식 무효: 15m 종가 '+p(ev.stop)+' '+(L?'하향':'상향')+' 이탈 · 신호 유효시간 경과');
+  return lines;
+}
+
 // 진입 후보 메시지: 가격 기준 손절폭만 표시하며 자금 배분은 사용자가 결정한다.
 export function candidateMessage(symbol, ev, { now, btc } = {}) {
   const L = ev.dir === 'LONG', lines = [];
@@ -55,14 +85,14 @@ export function candidateMessage(symbol, ev, { now, btc } = {}) {
   lines.push(`🎯 1차 ${fmtPrice(ev.t1.price)} (${entryReturn(ev,ev.t1.price)})`);
   lines.push(ev.t2 ? `🎯 2차 ${fmtPrice(ev.t2.price)} (${entryReturn(ev,ev.t2.price)})` : '🎯 2차 산정 불가');
   const r = x => x.toFixed(2);
-  lines.push(`⚖️ 손익비 1차 ${r(ev.t1.rr)}R${ev.t2 ? ` · 2차 ${r(ev.t2.rr)}R` : ''}`);
-  if(!ev.t1.structure)lines.push(`   비용 반영 1차 ${r(ev.t1.net)}R${ev.t2 ? ` · 2차 ${r(ev.t2.net)}R` : ''}`);
+  lines.push(`⚖️ 가격 손익비 1차 ${r(ev.t1.rr)}R${ev.t2 ? ` · 2차 ${r(ev.t2.rr)}R` : ''}`);
+  if(!ev.t1.structure)lines.push(`   목표 비용 차감 1차 ${r(ev.t1.net)}R${ev.t2 ? ` · 2차 ${r(ev.t2.net)}R` : ''}`);
   if (ev.strategy === 'ema-pullback') lines.push(
     `📊 EMA 조건점수 ${Number.isFinite(ev.score) ? Math.round(ev.score) + '/100' : '미산정'}`,
     '   기존 돌파 점수와 별개 · 승률 아님'
   );
   if(ev.t1.structure)lines.push(...structureTargetLines(ev).map(escHtml));
-  lines.push('', '📈 근거', ...ev.evidence.slice(0, 3).map(e => `• ${escHtml(e)}`));
+  lines.push('', '📈 진입 판단', ...entryExplanation(ev).map(e => `• ${escHtml(e)}`), '', '📈 근거', ...ev.evidence.slice(0, 3).map(e => `• ${escHtml(e)}`));
   lines.push('', `⚠️ 가격 손절폭 ${ev.riskPct.toFixed(2)}%`, '   진입가 기준 · 실제 체결가와 다를 수 있음');
   lines.push('', ...btcContextLines(btc, symbol, ev.dir));
   // Preserve legacy BTC warning when the enriched context is missing; do not erase an existing risk flag.
