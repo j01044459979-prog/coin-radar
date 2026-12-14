@@ -216,6 +216,8 @@ test('자동 배포 워크플로: main 전용·전체 테스트 후 배포·환�
   assert.doesNotMatch(WF, /upload-artifact/);                                                                   // 공개 저장소: 백업·배포 정보를 아티팩트로 올리지 않는다
   assert.doesNotMatch(WF, /pull_request/); assert.doesNotMatch(WF, /echo[^\n]*\$\{?(RICH300_CLASPRC|TELEGRAM_BOT_TOKEN)/);
   assert.doesNotMatch(WF, /\bset -x\b/);
+  assert.doesNotMatch(WF, /^\s+RICH300_CLASPRC:/m);                                                           // update.mjs 는 이 변수를 파일 경로로 읽는다(값을 넣으면 로그인 파일을 못 읽음)
+  assert.match(WF, /CLASPRC_JSON: \$\{\{ secrets\.RICH300_CLASPRC \}\}/);
 });
 test('최초 승인 스크립트: 점검 통과 후에만 Secret 등록, 토큰 비출력, 로그인 정보 삭제', () => {
   const sh = fs.readFileSync(path.join(DEPLOY, 'clasp-authorize.sh'), 'utf8');

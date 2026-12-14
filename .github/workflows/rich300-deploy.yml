@@ -73,7 +73,7 @@ jobs:
     timeout-minutes: 20
     environment: rich300-production
     env:
-      RICH300_CLASPRC: ${{ secrets.RICH300_CLASPRC }}
+      CLASPRC_JSON: ${{ secrets.RICH300_CLASPRC }}   # 이름 주의: RICH300_CLASPRC 는 update.mjs 가 '파일 경로'로 읽는 변수라 값과 섞이면 안 된다
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       MODE: ${{ needs.verify.outputs.mode }}
@@ -85,11 +85,11 @@ jobs:
       - name: 인증 정보 확인
         id: auth
         run: |
-          if [ -z "$RICH300_CLASPRC" ]; then
+          if [ -z "$CLASPRC_JSON" ]; then
             echo "::warning title=최초 승인 필요::환경 Secret RICH300_CLASPRC 가 없습니다. rich300/deploy/clasp-authorize.sh 를 한 번 실행하세요(배포는 하지 않고 종료)"
             echo "ready=no" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          umask 077; printf '%s' "$RICH300_CLASPRC" > "$HOME/.clasprc.json"; echo "ready=yes" >> "$GITHUB_OUTPUT"
+          umask 077; printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"; echo "ready=yes" >> "$GITHUB_OUTPUT"
       - name: 운영 점검 또는 배포
         id: run
         if: steps.auth.outputs.ready == 'yes'
