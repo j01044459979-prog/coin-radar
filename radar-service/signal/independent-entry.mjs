@@ -32,30 +32,30 @@ export function independentSetups(c1,c4,now,anchor=null,{research=false,structur
  if(!h.length)return [];
  const x=h.at(-1),asOf=x.t+H1,a=atr(h,14).at(-1),v=vol(h),out=[];
  if(!ok(a)||!Number.isFinite(v))return out;
- const add=(strategy,side,level,stop,close,at,evidence)=>{if([level,stop,close].every(ok)&&now>=at&&now-at<45*60000)out.push({strategy,side,level,stop,close,asOf:at,evidence,atr:a});};
+ const add=(strategy,side,level,stop,close,at,evidence,facts={})=>{if([level,stop,close].every(ok)&&now>=at&&now-at<45*60000)out.push({strategy,side,level,stop,close,asOf:at,evidence,atr:a,facts});};
  const box=h.slice(-21,-1),upper=hi(box),lower=lo(box),range=(upper-lower)/((upper+lower)/2);
  for(const side of [1,-1]){
   const edge=side>0?upper:lower,stop=(side>0?Math.min(x.l,edge):Math.max(x.h,edge))-side*.2*a;
   if(range>=.008&&range<=.12&&v>=1.4&&side*(x.c-edge)>0&&side*(x.c-x.o)>0)
-   add('ind-box',side,edge,stop,x.c,asOf,['1H 20봉 박스 종가 돌파','거래대금 ×'+v.toFixed(2)]);
+   add('ind-box',side,edge,stop,x.c,asOf,['1H 20봉 박스 종가 돌파','거래대금 ×'+v.toFixed(2)],{upper,lower,rangePct:range*100,setupVol:v});
   const recent=h.slice(-13,-1),old=h.slice(-49,-13),w=width(old),ratio=w>0?width(recent)/w:Infinity;
   const boundary=side>0?hi(recent):lo(recent);
   if(ratio<=.65&&v>=1.25&&side*(x.c-boundary)>0&&side*(x.c-x.o)>0)
-   add('ind-squeeze',side,boundary,(side>0?Math.min(x.l,boundary):Math.max(x.h,boundary))-side*.2*a,x.c,asOf,['1H 변동성 압축비 '+ratio.toFixed(2),'12봉 범위 이탈 · 거래대금 ×'+v.toFixed(2)]);
+   add('ind-squeeze',side,boundary,(side>0?Math.min(x.l,boundary):Math.max(x.h,boundary))-side*.2*a,x.c,asOf,['1H 변동성 압축비 '+ratio.toFixed(2),'12봉 범위 이탈 · 거래대금 ×'+v.toFixed(2)],{upper:hi(recent),lower:lo(recent),compression:ratio,setupVol:v});
   const history=h.slice(-41,-1),level=side>0?lo(history):hi(history),ext=side>0?x.l:x.h;
   const wick=side>0?Math.min(x.o,x.c)-x.l:x.h-Math.max(x.o,x.c);
   if(Math.abs(ext-level)<=.5*a&&side*(x.c-level)>.25*a&&side*(x.c-x.o)>0&&x.h>x.l&&wick/(x.h-x.l)>=.35&&v>=1)
-   add('ind-level',side,level,ext-side*.2*a,x.c,asOf,['1H 40봉 주요 가격대 재시험','반전 봉 · 거래대금 ×'+v.toFixed(2)]);
+   add('ind-level',side,level,ext-side*.2*a,x.c,asOf,['1H 40봉 주요 가격대 재시험','반전 봉 · 거래대금 ×'+v.toFixed(2)],{testedLevel:level,wickPct:wick/(x.h-x.l)*100,setupVol:v});
  }
  if(f.length){
   const k=reversal(f.slice(-21)),z=f.at(-1);
-  if(k)add('ind-failed',k.side,k.level,k.stop-k.side*.2*a,z.c,z.t+H4,['4H 직전 20봉 고점·저점 돌파 실패','확정 종가 기존 범위 재진입']);
+  if(k)add('ind-failed',k.side,k.level,k.stop-k.side*.2*a,z.c,z.t+H4,['4H 직전 20봉 고점·저점 돌파 실패','확정 종가 기존 범위 재진입'],{upper:hi(f.slice(-21,-1)),lower:lo(f.slice(-21,-1)),testedLevel:k.level});
  }
  // Use existing proven-by-unit-test observation rules, not their profitability claims.
  const d=evaluateDonchian(c1,c4,now);
- if(d?.stage==='BREAKOUT')add('ind-donchian',d.dir==='LONG'?1:-1,d.dir==='LONG'?d.upper:d.lower,d.stop,d.entry,d.asOf,['4H Donchian 20봉 확정 돌파','EMA200 방향 일치']);
+ if(d?.stage==='BREAKOUT')add('ind-donchian',d.dir==='LONG'?1:-1,d.dir==='LONG'?d.upper:d.lower,d.stop,d.entry,d.asOf,['4H Donchian 20봉 확정 돌파','EMA200 방향 일치'],{upper:d.upper,lower:d.lower});
  const acc=anchor?accumulationRetest(c1,anchor,now):null;
- if(acc?.stage==='RETEST')add('ind-accum',1,acc.upper,acc.stop,acc.entry,acc.asOf,['거래량 돌파 이후 1H 재지지','매집 여부는 확인 불가']);
+ if(acc?.stage==='RETEST')add('ind-accum',1,acc.upper,acc.stop,acc.entry,acc.asOf,['거래량 돌파 이후 1H 재지지','매집 여부는 확인 불가'],{testedLevel:acc.upper});
  if(research && now%H4<45*60000){
   const source=tenRules(c4,now);
   const last=f.at(-1);
@@ -66,7 +66,7 @@ export function independentSetups(c1,c4,now,anchor=null,{research=false,structur
     const previous=f.at(-2);
     const stop=structure?(side>0?Math.min(last.l,previous.l):Math.max(last.h,previous.h))-side*.2*a:last.c-side*1.5*source.atr;
     if(ok(stop))out.push({strategy,side,level:last.c,stop,close:last.c,asOf:source.at,atr:structure?a:source.atr,stopReason:structure?'4H 반전 봉과 직전 봉 극값 이탈':undefined,
-      evidence:['4H '+name+' 확정 반전 · 기존 연구 규칙','실험 진입 모형 · 기존 연구 승률과 별개']});
+      facts:{indicator:name,previousClose:previous.c},evidence:['4H '+name+' 확정 반전 · 기존 연구 규칙','실험 진입 모형 · 기존 연구 승률과 별개']});
    }
   }
  }
@@ -104,7 +104,8 @@ export function independentCandidates(setups,c15,c1,c4,now,{minRR=1.2,validMin=4
   out.push({status:'CANDIDATE',strategy:p.strategy,dir,entry,stop,riskAbs:risk,riskPct:pct,riskAtr:risk/p.atr,costR,costPct:SIG.costPct,t1,t2,...(structure?{targetModel:'structure-v1',conditionalExtension:plan?.conditionalExtension??null,stopReason:p.stopReason??({ 'ind-box':'1H 돌파 봉 및 박스 경계 무효','ind-squeeze':'1H 압축 돌파 봉 및 경계 무효','ind-level':'1H 반전 봉 극값 이탈','ind-failed':'4H 가짜 돌파 봉 극값 이탈','ind-donchian':'채널 돌파 무효선','ind-accum':'매집 재지지 무효선'}[p.strategy]??'기존 전략 무효선')}:{}),volRel:v,
    zone:{lo:Math.min(p.level,entry),hi:Math.max(p.level,entry),level:p.level},level:p.level,triggerT:x.t,triggerCloseT:closeT,validUntil:Math.min(closeT+validMin*60000,p.asOf+45*60000),
    zoneKey:'IND:'+p.strategy+':'+dir+':'+Number(p.level).toPrecision(8),score:60,stageLabel:'개별 전략 실험',blockers:[],tags:[],
-   evidence:[...p.evidence,'15m 확정 · 비용 후 '+t1.net.toFixed(2)+'R · '+t1.source]});
+   entryReason:{...p.facts,level:p.level,setupClose:p.close,setupAt:p.asOf,confirmationClose:entry,confirmationVol:v,levelDistancePct:(entry-p.level)*s/p.level*100,setupDistancePct:(p.close-p.level)*s/p.level*100,afterCount:after.length,afterTouched:after.some(z=>z.l<=p.level&&z.h>=p.level),atr:p.atr},
+   evidence:[...p.evidence,'15m 확정 · 목표 비용 차감 '+t1.net.toFixed(2)+'R · '+t1.source]});
  }
  return out;
 }
