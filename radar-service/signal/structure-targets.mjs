@@ -109,7 +109,7 @@ export function structureTargets({entry,stop,dir,c15,c1h,c4h,now,atr1,obstacles=
 export function structureMode(env){return env?.RADAR_STRUCTURE_TARGETS==='on';}
 export function structureTargetLines(ev){
  if(!ev?.t1?.structure)return [];
- const t=ev.t1,short=s=>Array.from(String(s)).slice(0,64).join(''),lines=['손절 근거: '+short(ev.stopReason??'구조 무효선'),'1차 근거: '+short(t.source),'양쪽 비용 포함 손익비 1:'+t.netPayoff.toFixed(2),'가격 목표 '+Math.abs(t.pct).toFixed(2)+'% · 순가격 '+(Math.abs(t.pct)-ev.costPct).toFixed(2)+'%'];
+ const t=ev.t1,short=s=>Array.from(String(s)).slice(0,64).join(''),lines=['양쪽 비용 포함 손익비 1:'+t.netPayoff.toFixed(2)+(Number.isFinite(ev.t2?.netPayoff)?' · 2차 1:'+ev.t2.netPayoff.toFixed(2):''),'손절 근거: '+short(ev.stopReason??'구조 무효선'),'1차 근거: '+short(t.source),'가격 목표 '+Math.abs(t.pct).toFixed(2)+'% · 순가격 '+(Math.abs(t.pct)-ev.costPct).toFixed(2)+'%'];
  if(ev.t2?.structure)lines.push('2차 근거: '+short(ev.t2.source)+' (1차 돌파 확인 후)');
  if(Number.isFinite(t.basisScore))lines.push('1차 근거점수 '+t.basisScore+'/100 (확률 아님) · '+(Number.isFinite(t.volumeProxy)?'봉 거래대금 집중 '+t.volumeProxy.toFixed(1)+'배':'거래대금 근거 부족'));
  if(ev.conditionalExtension)lines.push('확장 관찰 '+ev.conditionalExtension.price.toPrecision(5)+' · '+short(ev.conditionalExtension.source)+' (확정 돌파 후 재검토, TP 아님)');

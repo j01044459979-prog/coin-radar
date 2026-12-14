@@ -53,7 +53,7 @@ export function evaluatePullback({ a, c1h, c4h, c15, now }, { minRR = 1.2, valid
   return {
     status: 'CANDIDATE', strategy: 'pullback', dir: a.dir, entry: last.c, stop: a.invalidation,
     riskAbs: risk, riskPct: risk / last.c * 100, riskAtr, costR, costPct: SIG.costPct,
-    t1: structure?plan.t1:format(t1), t2: structure?plan.t2:format(t2), ...(structure?{targetModel:'structure-v1',conditionalExtension:plan?.conditionalExtension??null,stopReason:'1H 눌림 극값·지지저항 구조 무효화'}:{}), volRel, zone: z,
+    t1: structure?plan.t1:format(t1), t2: structure?plan.t2:format(t2), ...(structure?{targetModel:'structure-v1',conditionalExtension:plan?.conditionalExtension??null,stopReason:'1H 눌림 극값·지지저항 구조 무효화'}:{}), pullbackFacts:{e20,e50,priorExtreme},volRel, zone: z,
     level: L ? prev.h : prev.l, triggerT: last.t, triggerCloseT: closeT,
     validUntil: closeT + validMin * 60000,
     zoneKey: `PULLBACK:${a.dir}:${Number(z.level).toPrecision(8)}`,
@@ -61,7 +61,7 @@ export function evaluatePullback({ a, c1h, c4h, c15, now }, { minRR = 1.2, valid
     blockers: [], tags: [],
     evidence: [
       '4H 추세 · 1H EMA20/50 정렬',
-      '1H 지지·저항 눌림 후 15분봉 반등 확정',
+      L?'1H 지지 눌림 후 15분봉 반등 확정':'1H 저항 확인 후 15분봉 반락 확정',
       `15분 거래대금 평균 ×${volRel.toFixed(2)}`,
     ],
   };

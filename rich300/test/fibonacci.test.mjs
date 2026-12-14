@@ -112,3 +112,12 @@ test('generation failure sends text before one supplemental photo, unknown deliv
  assert.equal(f.fibNotify_(env,1,'test',{},()=>1).ok,false);
  assert.deepEqual(calls,['sendPhoto']);
 });
+test('oversized Fibonacci detail keeps buttons once and separates the chart',()=>{
+ const calls=[],env={http:{call:(method,p)=>{calls.push([method,p]);return {status:200,body:{ok:true,result:{message_id:4}}};}}};
+ const caption='CHIP SHORT\n'+'근거'.repeat(620);
+ const result=f.fibNotify_(env,1,caption,{inline_keyboard:[[{}]]},()=>[1]);
+ assert.ok(result.ok&&result.photo);
+ assert.deepEqual(calls.map(c=>c[0]),['sendMessage','sendPhoto']);
+ assert.equal(calls[0][1].text,caption);assert.ok(calls[1][1].caption.length<=1024);
+ assert.equal(calls[1][1].reply_markup.inline_keyboard.length,0);
+});
