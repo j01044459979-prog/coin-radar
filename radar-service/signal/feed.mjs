@@ -19,6 +19,7 @@ export function feedEntryOf(symbol, ev, { now, sid = feedSid(symbol, ev) } = {})
   if (ev.t1 && num(ev.t1.price)) e.ref1 = num(ev.t1.price);
   if (ev.t2 && num(ev.t2.price)) e.ref2 = num(ev.t2.price);
   if (Array.isArray(ev.evidence)) e.evidence = ev.evidence.slice(0, 3).map(x => String(x).slice(0, 80));
+  if(ev.t1?.structure){e.evidence=[String(ev.evidence?.[0]??'확정봉 구조 진입').slice(0,80),('손절 '+(ev.stopReason??'구조 무효선')).slice(0,80),('1차 '+ev.t1.source+' · 비용 포함 1:'+ev.t1.netPayoff.toFixed(2)).slice(0,80)];}
   if (Number.isFinite(ev.volRel) && ev.volRel > 0) e.volRel = num(ev.volRel);
   if (ev.btcAlign) e.btcAlign = String(ev.btcAlign).slice(0, 10);
   if (ev.stageLabel) e.stageLabel = String(ev.stageLabel).slice(0, 30);

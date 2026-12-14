@@ -48,7 +48,7 @@ export function btcContextLines(context, symbol, dir) {
   }
   const lines = [
     `₿ BTC 비교 · 확정봉${Number.isFinite(c.asOf) ? ' ' + timeKst(c.asOf) + ' KST' : ''}`,
-    `BTC 4H ${c.trend4h ?? '확인 불가'} · 1H ${Number.isFinite(c.btc1hPct) ? signed(c.btc1hPct) : '확인 불가'}`,
+    `BTC 4H(EMA20/50) ${c.trend4h ?? '확인 불가'} · 1H ${Number.isFinite(c.btc1hPct) ? signed(c.btc1hPct) : '확인 불가'}`,
   ];
   if (Number.isFinite(c.coin1hPct) && Number.isFinite(c.changeVsBtc))
     lines.push(`${String(symbol).replace(/USDT$/, '')} 1H ${signed(c.coin1hPct)} · BTC 대비 ${c.changeVsBtc >= 0 ? '+' : '−'}${Math.abs(c.changeVsBtc).toFixed(2)}%p`);

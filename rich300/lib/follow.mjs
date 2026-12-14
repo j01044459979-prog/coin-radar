@@ -169,8 +169,10 @@ const followLevelBars = (bars, count, step, now) => {
 export function followLevels({ market, now }) {
   const price = followPrice(market && market.price);
   if (!Number.isFinite(price) || !Number.isFinite(now)) return { ok: false, reason: '시세 확인 불가' };
-  const h = followLevelBars(market.bars1h, 36, FOLLOW_HOUR_MS, now);
-  const f = followLevelBars(market.bars4h, 18, 4 * FOLLOW_HOUR_MS, now);
+  const h = followLevelBars(market.bars1h, Math.min(150, Math.max(36, (market.bars1h || []).length)), FOLLOW_HOUR_MS, now)
+    || followLevelBars(market.bars1h, 36, FOLLOW_HOUR_MS, now);
+  const f = followLevelBars(market.bars4h, Math.min(180, Math.max(18, (market.bars4h || []).length)), 4 * FOLLOW_HOUR_MS, now)
+    || followLevelBars(market.bars4h, 18, 4 * FOLLOW_HOUR_MS, now);
   if (!h || !f) return { ok: false, reason: '확정 1H/4H 봉 누락·지연 또는 가격 오류' };
   const raw = [];
   const put = (priceValue, kind, source) => { if (followLevelNumber(priceValue)) raw.push({ price: priceValue, kind, source }); };
@@ -187,10 +189,30 @@ export function followLevels({ market, now }) {
     put(Math.max(...bars.map(b => b.h)), '저항', source + ' 고점');
     put(Math.min(...bars.map(b => b.l)), '지지', source + ' 저점');
   }
+  for (const days of [7,14,30]) {
+    const n=days*6;if(f.length<n)continue;
+    const b=f.slice(-n);
+    put(Math.max(...b.map(x=>x.h)), '저항', days+'일 고점');
+    put(Math.min(...b.map(x=>x.l)), '지지', days+'일 저점');
+  }
+  // Candle-volume concentration is only a proxy; do not call it actual trade-level volume profile.
+  const profileBars=h.slice(-120), profile=new Map(), width=price*.002;
+  const volumeKnown=profileBars.length>=48&&profileBars.every(b=>Number.isFinite(b.v)&&b.v>=0)&&profileBars.some(b=>b.v>0);
+  if(volumeKnown)for(const b of profileBars){
+    const k=Math.floor((b.h+b.l+b.c)/3/width);
+    profile.set(k,(profile.get(k)||0)+b.v);
+  }
+  const avg=profile.size?[...profile.values()].reduce((a,b)=>a+b,0)/profile.size:null;
   const unique = (arr, desc) => {
     const sorted = arr.sort((a, b) => desc ? b.price - a.price : a.price - b.price);
     const out = [];
-    for (const item of sorted) if (!out.some(x => Math.abs(x.price - item.price) / price < 0.0015)) out.push(item);
+    for (const item of sorted) {
+      const prior=out.find(x=>Math.abs(x.price-item.price)/price<.0015);
+      if(prior){if(!prior.source.includes(item.source))prior.source+=' + '+item.source;continue;}
+      const k=Math.floor(item.price/width);
+      const volumeProxy=avg>0?Math.max(...[-1,0,1].map(d=>profile.get(k+d)||0))/avg:null;
+      out.push({...item,volumeProxy});
+    }
     return out.slice(0, 2);
   };
   const tolerance = 0.0005;
@@ -230,7 +252,9 @@ export function followVolumeDecision({ signal, market, now }) {
   if (!strong || !reached.length) return { extend:false, lines:[...lines, strong?'강한 방향 돌파 · 기존 TP 체결 유지, 1H 목표 돌파 확정 후 잔량 재평가':'목표 연장 근거 미충족 · 기존 익절 계획 유지'] };
   const levels = followLevels({market,now}), last = reached.reduce((a,b)=>(a-b)*sign>0?a:b);
   const remaining = levels.ok ? (sign>0?levels.resistance:levels.support) : [];
-  const candidate = remaining.map(x=>x.price*(1-sign*FOLLOW_LEVEL_BUFFER)).find(x=>(x-last)*sign>0 && (x-price)*sign/price>=0.0025 && (x-entry)*sign/Math.abs(entry-stop)>=1);
+  const nearest=remaining[0];
+  const proposed=nearest?nearest.price*(1-sign*FOLLOW_LEVEL_BUFFER):null;
+  const candidate=Number.isFinite(proposed)&&(proposed-last)*sign>0&&(proposed-price)*sign/price>=0.0025&&(proposed-entry)*sign/entry>.0015?proposed:null;
   return { extend:true, candidate: candidate != null ? candidate : null, lines:[...lines,'강한 방향 돌파: 15m·1H 종가/거래량 확인 · 최초 TP 체결 먼저 확인',
     candidate ? '잔량 연장 목표 후보 '+fmt(candidate)+' · 돌파 기준 '+fmt(h.edge)+' · 1H 종가 재이탈 시 연장 취소 검토' : '다음 확정 목표 없음 · 임의 목표 생성 없이 잔량 추적손절 검토',
     '기존 익절 취소·손절 확대 금지 · 실제 체결 및 잔량은 직접 확인'] };
@@ -257,7 +281,6 @@ export function followDetailedPlan({ signal, market, now }) {
     ? items.map(x => fmt(x.price) + ' (' + x.source + ')').join(' / ')
     : '확인 불가 (현재가 ' + (name === '지지' ? '아래' : '위') + ' 확정 구간 부족)';
   const risk = Math.abs(entry - stop);
-  const rNow = (price - entry) * sign / risk;
   const favorable = dir === 'LONG' ? levels.resistance : levels.support;
   const defensive = dir === 'LONG' ? levels.support : levels.resistance;
   const failed = (price - stop) * sign <= 0;
@@ -269,10 +292,10 @@ export function followDetailedPlan({ signal, market, now }) {
     if (!level) return base + '조정 보류 (다음 ' + (dir === 'LONG' ? '저항' : '지지') + ' 확인 불가)';
     const candidate = level.price * (1 - sign * FOLLOW_LEVEL_BUFFER);
     const ahead = (candidate - price) * sign / price;
-    const reward = (candidate - entry) * sign / risk;
     const hit = Number.isFinite(original) && (price - original) * sign >= 0;
-    const reason = '(' + level.source + ' 앞 0.1%, 최초 위험폭 대비 ' + reward.toFixed(2) + 'R)';
-    const state = reward < 1 || ahead < 0.0025
+    const fee=entry*.0015, netPayoff=((candidate-entry)*sign-fee)/(risk+fee);
+    const reason = '(' + level.source.slice(0,60) + ' 앞 0.1%, 비용 포함 1:' + netPayoff.toFixed(2) + (Number.isFinite(level.volumeProxy)?', 봉 거래량 집중 '+level.volumeProxy.toFixed(1)+'배':'') + ')';
+    const state = netPayoff <= 0 || ahead < 0.0025
       ? '변경 보류 · 보상/거리 부족'
       : (hit || (Number.isFinite(original) && (candidate - original) * sign > 0))
         ? (volume.extend ? '연장 후보 · 체결 확인 후 잔량만, 거래량 돌파 충족' : '연장 보류 · 기존 TP 유지, 거래량 돌파 조건 미충족')
@@ -280,13 +303,13 @@ export function followDetailedPlan({ signal, market, now }) {
     return base + fmt(candidate) + ' ' + reason + ' · ' + state;
   });
   let stopLine = '손절 최초 ' + fmt(stop) + ' → 변경 보류 (원래 위험 한도 유지)';
-  if (!failed && rNow >= 1 && defensive.length) {
+  if (!failed && (price-entry)*sign/entry>.0015 && defensive.length) {
     const anchor = defensive[0], candidate = anchor.price * (1 - sign * FOLLOW_LEVEL_BUFFER);
     // Never widen stop; price must be beyond proposal by at least 0.3% to
     // avoid treating an already-crossed level as an actionable stop.
     if ((candidate - stop) * sign >= 0.25 * risk && (price - candidate) * sign / price >= 0.003) {
       stopLine = '손절 최초 ' + fmt(stop) + ' → 당기기 검토 ' + fmt(candidate) +
-        ' (' + anchor.source + ' 뒤 0.1%, 1R 이상 유리한 움직임, 기존선보다 방어적)';
+        ' (' + anchor.source + ' 뒤 0.1%, 비용 초과 유리한 움직임, 기존선보다 방어적)';
     }
   }
   const bearish = dir === 'LONG' ? levels.support[0] : levels.resistance[0];
@@ -353,6 +376,16 @@ export function followDecisionEvidence({ signal, market, btcMarket, now, assessm
   return lines;
 }
 
+function followOriginal(signal,a,close) {
+  const summary=String(signal.summary||'');
+  const match=/^경계 ([0-9.]+)/.exec(summary);
+  const zone=/([0-9.]+) ~ ([0-9.]+)/.exec(summary);
+  const level=match?Number(match[1]):zone?Number(zone[signal.dir==='LONG'?1:2]):null;
+  const sign=signal.dir==='LONG'?1:-1;
+  const state=a.urgent==='stop'?'손절 기준 이탈':!level||!Number.isFinite(close)?'최초 경계 비교 미확인':
+    (close-level)*sign>0?'15분 종가가 최초 경계 유지':'15분 종가가 경계 복귀 · 재검토';
+  return '최초 근거: '+(summary||'미저장')+'\n현재: '+state+' · 가격 도달과 실제 체결 별도';
+}
 export function followReport({ signal, market, btcMarket = null, now, enteredAt, urgent = false }) {
   const a = followAssess({ signal, market, now });
   const time = new Date(now + 9 * FOLLOW_HOUR_MS).toISOString().slice(5, 16).replace('T', ' ');
@@ -388,6 +421,8 @@ export function followReport({ signal, market, btcMarket = null, now, enteredAt,
     '대응: ' + (!urgent && a.status === '추세 유지' && !evidence[evidence.length - 1].includes('조건부 유지') ? '방어 구간·BTC 및 확정봉을 재확인하고 최초 손절 기준을 넓히지 마세요.' : a.next),
     '다음 점검: ' + a.trigger,
     '',
+    ...(!urgent?[followOriginal(signal,a,((market.bars15m||[]).filter(b=>b.t+900000<=now).slice(-1)[0]||{}).c),
+      '추가 진입은 방어선 유지·추세 재확인·거래량 동반 돌파 후에만 검토']:[]),
     '최초 추천 기준: ' + original,
     '※ 전략 기준 가상 추적 · 실제 Binance 체결 아님 · 자동 주문·청산 없음.',
     '※ 손익/수수료/증거금/레버리지는 거래소 체결 내역으로 별도 확인하세요.',
@@ -416,7 +451,9 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const support=levels.ok && levels.support[0], resistance=levels.ok && levels.resistance[0];
   if(support)add('지지',support.price,'#6EE7B7');
   if(resistance)add('저항',resistance.price,'#FB923C');
-  const anchor=sign>0?support:resistance;
+  const defensive=sign>0?support:resistance;
+  // A structural level beyond the original stop must never imply waiting past it.
+  const anchor=defensive && (defensive.price-a.stop)*sign>0 ? defensive : null;
   const evidence=followDecisionEvidence({signal,market,btcMarket,now,assessment:a});
   const verdict=evidence[evidence.length-1].replace('종합 판단: ','');
   const pct=(n,base)=>followLevelNumber(n)&&followLevelNumber(base)?followSigned((n-base)*sign/base*100)+'%':'미설정';
@@ -456,15 +493,58 @@ export function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const action=danger?'정리 검토':protect?'축소 검토':extend?'추가 익절 검토':a.urgent==='tp2'?'잔량 확인':a.urgent==='tp1'?'일부 익절 검토':verdict.startsWith('조건부 유지')?'조건부 유지':'판단 보류';
   const hasAvg=followLevelNumber(avg);
   const reason=danger?'손절 이탈 · 체결 확인':protect?'손절과 잔량 확인':extend?'거래량 돌파 · 체결 후 잔량만':a.urgent?'목표 도달 · 체결 확인':flow;
-  const guard=anchor?'1시간 종가 '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 재점검':'최초 손절 '+fmt(a.stop);
-  const caption=[(danger?'🔴':protect?'🟠':extend?'🔵':action==='조건부 유지'?'🟢':'🟡')+' '+signal.symbolId+' '+signal.dir+' · '+action,
-    reason+' | '+(hasAvg?'기록 평균가 '+pct(a.price,avg)+' (비용·배율 전)':'실제 평균가 미확인'),
-    danger?'최초 손절 '+fmt(a.stop)+' · 주문 확인':guard].join('\n');
-  const chart={symbol:signal.symbolId,dir:signal.dir,time:wHhmm(now),action,danger,protect,flow,pressure,divergence,slope,ratios,up,down,cmf,obv,
+  // Keep the photo and caption tied to the same assessment, without changing orders.
+  const favorable=sign>0?resistance:support;
+  const direction=sign>0?'상향':'하향';
+  const adverseDirection=sign>0?'하향':'상향';
+  const keep=danger?'손절 기준 이탈 · 체결과 잔량 확인 우선':favorable?'1H 종가 '+fmt(favorable.price)+' '+direction+' 돌파 시 유지 근거 재평가':'새 확정 구조 확인 필요';
+  const invalid=anchor?'1H 종가 '+fmt(anchor.price)+' '+adverseDirection+' 이탈 시 유지 재검토':'최초 손절 '+fmt(a.stop)+' 우선 · 확정봉을 기다리지 않음';
+  const plan=followDetailedPlan({signal,market,now});
+  const adjustments=danger||protect?['최초 손절·익절 주문 및 잔량 확인 우선 · 가격 조정 보류']:plan.filter(s=>/^(TP[12] 최초|손절 최초)/.test(s));
+  const stopProposal=adjustments.map(s=>s.match(/당기기 검토 ([0-9.]+)/)).find(Boolean);
+  const tpProposal=adjustments.map(s=>s.includes('보수적 조정 후보')&&s.match(/^(TP[12]).*?→ ([0-9.]+)/)).find(Boolean);
+  const planShort=danger||a.urgent&&!extend?'체결 확인':protect?'조정 보류':[
+    stopProposal?'손절 후보 '+stopProposal[1]:'손절 유지',
+    extend?'익절 연장 '+fmt(volume.candidate):tpProposal?tpProposal[1]+' 후보 '+tpProposal[2]:'TP 유지'
+  ].join(' / ');
+  const trendShort=t=>t.state==='up'?'상승':t.state==='down'?'하락':t.state==='flat'?'보합':'판단 보류';
+  const btcLine=evidence.find(s=>s.startsWith('BTC'));
+  const emaLines=evidence.filter(s=>/^[14]H( 종가|: 확정 EMA)/.test(s));
+  const hold=action==='판단 보류' && a.status==='추세 유지'
+    ? !btcLine||btcLine.startsWith('BTC:')?'BTC 미확인':btcLine.includes('역행')?'BTC 역행':!defensive?'지지 저항 미확인':'확정봉 미확인'
+    : '';
+  const footer=[
+    '판단 근거: '+(a.urgent?reason.replace(/ · /g,' / '):'1H '+trendShort(a.t1)+' / 4H '+trendShort(a.t4)+' / '+(hold==='BTC 역행'?(sign>0?'BTC 하락':'BTC 상승'):hold||flow)),
+    danger?'손절 이탈 / 체결 확인':'유지 조건: '+(favorable?'1H '+fmt(favorable.price)+(sign>0?' 위':' 아래')+' 돌파':'확정봉 확인'),
+    '유지 재검토: '+(anchor?'1H '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 이탈':'최초 손절 '+fmt(a.stop)),
+    '계획: '+planShort,
+    '추가 보류 / '+(hasAvg?'기록 평균가':'실제 평균가 미확인')
+  ];
+  const caption=[
+    (danger?'🔴':protect?'🟠':extend?'🔵':action==='조건부 유지'?'🟢':'🟡')+' '+signal.symbolId+' '+signal.dir+' · '+action,
+    '판단 근거: '+a.why+' '+flow,
+    ...(hold?['보류 사유: '+hold+(btcLine&&hold==='BTC 역행'?' · '+btcLine:'')]:[]),
+    a.trendText+' · '+a.m15Text,
+    followOriginal(signal,a,last.c),
+    ...(btcLine&&hold!=='BTC 역행'?[btcLine]:[]),
+    '유지 강화: '+keep,
+    '유지 무효 점검: '+invalid,
+    '손절 기준: '+fmt(a.stop)+' · 최초 계획, 실제 주문 확인',
+    '추가 진입: 보류 · '+(hasAvg?'기록 평균가 기준 '+pct(a.price,avg)+' (비용·배율 전)':'실제 평균가 미확인'),
+    ...(!protect&&!danger&&!a.urgent&&action==='조건부 유지'&&favorable?['추가 검토 조건: 위 돌파 후 재시험·거래량 증가·손절 유효 확인']:[]),
+    '대응: '+(action==='판단 보류'?'확정봉 근거 재확인, 최초 손절 확대 금지.':a.next),
+    '다음 점검: '+a.trigger,
+    ...adjustments,
+    ...(extend?['잔량 연장 후보 '+fmt(volume.candidate)+' · 실제 익절 체결 후만 검토']:[]),
+    ...emaLines
+  ].join('\n');
+  // Keep the main risk/conditions above optional detail, inside Telegram photo limit.
+  const safeCaption=Array.from(caption).slice(0,960).join('');
+  const chart={footer,symbol:signal.symbolId,dir:signal.dir,time:wHhmm(now),action,danger,protect,flow,pressure,divergence,slope,ratios,up,down,cmf,obv,
     bars:candles.slice(-32),ema20:ema(20),ema50:ema(50),ma,price:a.price,entry:a.entry,avg:hasAvg?avg:null,stop:a.stop,
     tp1:(a.tp1-a.entry)*sign>0?a.tp1:null,tp2:(a.tp2-a.entry)*sign>0?a.tp2:null,
     support:support?support.price:null,resistance:resistance?resistance.price:null,target:extend?volume.candidate:null};
-  return {title:signal.symbolId+' '+signal.dir+' | '+volume.lines[0].replace('거래량 모멘텀: ','').split(' (')[0],caption,chart,
+  return {title:signal.symbolId+' '+signal.dir+' | '+volume.lines[0].replace('거래량 모멘텀: ','').split(' (')[0],caption:safeCaption,chart,
     labels:bars.map(b=>wHhmm(b.t+900000)),series};
 }
 

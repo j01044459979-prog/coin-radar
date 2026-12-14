@@ -83,5 +83,5 @@ export function rules(raw,now){
   const delta=k=>wt[k]-mean(wt.slice(k-3,k+1));
   const w=cross(delta(j),delta(i));
   if((w===1&&wt[j]<-53)||(w===-1&&wt[j]>53))out.WaveTrend=w;
-  return {at:now-now%H4,atr:atr(b,14).at(-1),signals:out};
+  return {at:now-now%H4,atr:atr(b,14).at(-1),signals:out,entryFacts:{RSI:{previous:r(j),current:r(i)},Bollinger:{previousLower:l,previousUpper:u,lower:ll,upper:uu,previousClose:c[j],currentClose:c[i]},WaveTrend:{previous:wt[j],current:wt[i],previousDelta:delta(j),currentDelta:delta(i)}}};
 }

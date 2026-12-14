@@ -1034,7 +1034,7 @@ const ENTITIES = {
   setting: { sheet: 'Settings', keyOf: d => `setting:${d.name}`, headers: ['name', 'value'],
     normalize: d => { needEnum(d.name, SETTING_DEFAULTS, 'setting name'); const v = String(d.value); if (d.name === 'backupKeep') { if (!/^\d+$/.test(v) || +v < 1 || +v > 30) bad('backupKeep은 1~30'); } else if (v !== 'on' && v !== 'off') bad(`${d.name}은 on/off`); return { name: d.name, value: v }; }, display: d => [d.name, d.value] },
   signal: { sheet: 'Signals', immutable: true, keyOf: d => d.sid, headers: ['sid', 'strategy', 'dir', 'symbol', 'signalAtKst'],
-    normalize: d => strip({ sid: needStr(d.sid, 'sid', 80), strategy: needEnum(d.strategy, ['A', 'B', 'S'], 'strategy'), symbolId: /^[A-Z0-9]{2,20}USDT$/.test((d.symbolId != null ? d.symbolId : '')) ? d.symbolId : bad('symbolId 형식 오류'), dir: needEnum(d.dir, ['LONG', 'SHORT'], 'dir'),
+    normalize: d => strip({ sid: needStr(d.sid, 'sid', 80), strategy: needEnum(d.strategy, ['A', 'B', 'S', 'F3', 'F7'], 'strategy'), symbolId: /^[A-Z0-9]{2,20}USDT$/.test((d.symbolId != null ? d.symbolId : '')) ? d.symbolId : bad('symbolId 형식 오류'), dir: needEnum(d.dir, ['LONG', 'SHORT'], 'dir'),
       signalAt: needMs(d.signalAt, 'signalAt'), entry: schemaDecString(d.entry, 'entry', { positive: true }), stop: schemaDecString(d.stop, 'stop', { positive: true }), tp1: schemaDecString(d.tp1, 'tp1', { positive: true }), tp2: optDec(d.tp2, 'tp2', { positive: true }), score: d.score === undefined ? undefined : (Number.isInteger(d.score) && d.score >= 0 && d.score <= 100 ? d.score : bad('score는 0~100 정수')), summary: d.summary === undefined ? undefined : needStr(d.summary, 'summary', 120) }),
     display: d => [d.sid, d.strategy, d.dir, d.symbolId, kst(d.signalAt)] },
   response: { sheet: 'Responses', keyOf: d => d.sid, headers: ['sid', 'choice', 'atKst'],
@@ -1497,7 +1497,7 @@ function ingestHandle(env, raw) {
 // R9: COIN RADAR 진입 후보 메시지의 'R9 v1 …' 한 줄을 읽어 신호(signal) 데이터로 바꾼다. 순수 함수(저장·네트워크 없음).
 //  · 줄 형식: R9 v1 <sid> <SYMBOLUSDT> <LONG|SHORT> <entry> <stop> <tp1> <tp2|-> <전략 A|B|S> <점수|-> <신호시각ms>
 //  · 이 줄은 radar가 보낸 메시지(버튼을 누른 메시지)에서만 읽는다. 값 검증은 저장소 스키마(signal)가 다시 한다.
-const R9_LINE_RE = /(?:^|\n)R9 v1 ([A-Za-z0-9_.-]{1,54}) ([A-Z0-9]{2,20}USDT) (LONG|SHORT) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?|-) ([ABS]) (\d{1,3}|-) (\d{10,14})(?=\n|$)/;
+const R9_LINE_RE = /(?:^|\n)R9 v1 ([A-Za-z0-9_.-]{1,54}) ([A-Z0-9]{2,20}USDT) (LONG|SHORT) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?|-) ([ABS]|F[37]) (\d{1,3}|-) (\d{10,14})(?=\n|$)/;
 function r9ParseSignal(text) {
   const m = R9_LINE_RE.exec(String((text != null ? text : ''))); if (!m) return null;
   const signalAt = Number(m[10]); if (!Number.isSafeInteger(signalAt)) return null;
@@ -1509,6 +1509,13 @@ const r9StripLine = text => String((text != null ? text : '')).replace(R9_LINE_R
 /** 추천 알림 본문 '📈 근거'의 bullet만 보존한다. 없으면 null, 임의 추정은 하지 않는다. */
 function r9ReasonSummary(text) {
   const lines = String(text == null ? '' : text).split(/\r?\n/);
+  const strategy = lines.find(line => line.includes('📌 전략:'));
+  const level = lines.find(line => line.includes('판단선 '));
+  const match = level && /판단선 ([0-9.]+)/.exec(level);
+  if(strategy && match){
+    const why=lines.find(line=>/왜 (LONG|SHORT)/.test(line));
+    return ('경계 '+match[1]+' · '+strategy.split('전략:')[1].trim()+' · '+(why||'')).slice(0,120);
+  }
   const start = lines.findIndex(line => /📈\s*근거/.test(line));
   if (start < 0) return null;
   const evidence = [];
@@ -2016,6 +2023,9 @@ function tgOnWatchChoice(env, ev, sid, action, cb, answer) {
   return { status: 'handled', action: current ? 'watch-duplicate' : (choice === 'interest' ? 'watch-added' : 'watch-passed'),
     replyFailed: !tgOkOrBenign(a) || !tgOkOrBenign(e) };
 }
+function tgFibRow(sid) {
+  return tgResponseKeyboard(sid).inline_keyboard[0].map(b=>({...b,text:sid[1]+'일 '+b.text}));
+}
 function tgOnResponse(env, ev, sid, choice, cb, answer) {
   const se = env.storeEnv();
   let sg = storeGet(se, 'signal', sid);
@@ -2034,9 +2044,11 @@ function tgOnResponse(env, ev, sid, choice, cb, answer) {
     const e = ev.msgText ? tgEdit(env, cb, `${r9StripLine(ev.msgText)}\n→ 수신됨 · 알 수 없는 신호라 기록하지 않음`) : null;
     return { status: 'handled', action: 'unknown-signal', replyFailed: !tgOkOrBenign(a) || (e !== null && !tgOkOrBenign(e)) };
   }
-  const shown = ev.msgText && r9ParseSignal(ev.msgText) ? r9StripLine(ev.msgText) : tgSignalText(sg.data);
+  const fib=/^F[37]-/.test(sid)&&sg.data.strategy===sid.slice(0,2);
+  const shown = fib && ev.msgText ? ev.msgText : ev.msgText && r9ParseSignal(ev.msgText) ? r9StripLine(ev.msgText) : tgSignalText(sg.data);
   const r = storeCreate(se, 'response', { sid, choice, at: env.now() }, { actor: 'tg' });
   const choiceLabel = choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[choice];
+  if (fib && r.status === 'conflict') { answer('이미 응답한 전략입니다'); return {status:'handled',action:'response-conflict'}; }
   if (r.status === 'conflict') { const cur = storeGet(se, 'response', sid); answer(`이미 '${cur.data.choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[cur.data.choice]}'로 기록됨(수정은 앱에서)`); tgEdit(env, cb, shown + `\n→ ${cur.data.choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[cur.data.choice]}`); return { status: 'handled', action: 'response-conflict' }; }
   // 진입 응답은 실제 체결이 아니다. 매매일지의 '진입 확인·체결 미입력'으로만 표시하며,
   // /fill 안내 메시지와 추가 알림은 보내지 않는다. 안 했어 응답은 여기서 종료한다.
@@ -2044,6 +2056,14 @@ function tgOnResponse(env, ev, sid, choice, cb, answer) {
   // If an opt-in state update fails after the response is stored, the response still remains recorded.
   if (choice === 'entered') followStart(env.kv, sid, env.now());
   const outcome = choice === 'entered' ? '진입 확인 · 웹앱 매매일지 기록 · 2시간 분석 등록 (실제 체결 미확인)' : choiceLabel;
+  if(fib){
+    const twin=(sid.startsWith('F3-')?'F7':'F3')+sid.slice(2);
+    const other=storeGet(se,'signal',twin);
+    const rows=other&&!other.void&&!storeGet(se,'response',twin)?[tgFibRow(twin)]:[];
+    const a=answer('기록: '+choiceLabel);
+    const e=tgEdit(env,cb,shown+'\n→ '+sid[1]+'일 '+outcome,{inline_keyboard:rows});
+    return {status:'handled',action:r.status==='added'?'response-saved':'response-duplicate',replyFailed:!tgOkOrBenign(a)||!tgOkOrBenign(e)};
+  }
   const a = answer(`기록: ${choiceLabel}`), e = tgEdit(env, cb, `${shown}\n→ ${outcome}`);
   return { status: 'handled', action: r.status === 'added' ? 'response-saved' : 'response-duplicate', replyFailed: !tgOkOrBenign(a) || !tgOkOrBenign(e) };
 }
@@ -2417,7 +2437,7 @@ ${m.strategy && m.strategy.keySet ? '<div class="sub">피드 서명 키: 등록�
 <label for="sphrase">확인 문구: <strong>${dashEsc(OPS_STRAT_PHRASE)}</strong> 를 입력</label><input id="sphrase" autocomplete="off" placeholder="${dashEsc(OPS_STRAT_PHRASE)}">
 <button id="son" class="go" type="button" disabled>전략 추적 시작</button><div id="sonMsg" class="msg" role="status" aria-live="polite"></div>
 <button id="soff" class="go stop" type="button">전략 추적 중지</button><div class="sub">중지하면 <code>RICH300_STRATEGY=off</code> 로 바꾸고, 실전 위치 감시가 꺼져 있을 때만 5분 트리거를 제거합니다. 이미 실행 중이던 1회 실행은 끝까지 진행될 수 있습니다. 진행 중이던 전략은 기록에 남고 추적만 멈춥니다.</div><div id="soffMsg" class="msg" role="status" aria-live="polite"></div></section>
-<section class="card"><div class="k">5. 1시간 포지션 분석 (진입했어 누른 종목만)</div><div class="sub">현재: <strong>${dashEsc(m.follow ? m.follow.property : '확인 불가')}</strong> · 5분 감시 트리거 ${m.follow ? m.follow.triggerCount : '?'}개. 새 트리거를 만들지 않고 기존 5분 감시에서만 실행합니다. 실제 주문·체결 기록은 만들지 않습니다. 순서: ① 미리보기(전송 없음) → ② 켜기.</div>
+<section class="card"><div class="k">5. 2시간 포지션 분석 (진입했어 누른 종목만)</div><div class="sub">현재: <strong>${dashEsc(m.follow ? m.follow.property : '확인 불가')}</strong> · 5분 감시 트리거 ${m.follow ? m.follow.triggerCount : '?'}개. 새 트리거를 만들지 않고 기존 5분 감시에서만 실행합니다. 실제 주문·체결 기록은 만들지 않습니다. 순서: ① 미리보기(전송 없음) → ② 켜기.</div>
 <button id="fpv" class="go" type="button">① 미리보기로 설정</button><button id="fon" class="go" type="button">② 켜기</button><button id="foff" class="go stop" type="button">끄기</button><div id="fMsg" class="msg" role="status" aria-live="polite"></div></section>
 <section class="card"><a id="reload" class="cta" hidden target="_top"${self ? ` href="${dashEsc(self)}"` : ''}>새로고침</a>${watchUrl ? ` <a class="cta" target="_top" href="${dashEsc(watchUrl)}">감시 점검 화면</a>` : ''}${posUrl ? ` <a class="cta" target="_top" href="${dashEsc(posUrl)}">포지션 등록</a>` : ''}
 <div class="sub">이 화면은 열기만 해서는 아무것도 바꾸지 않습니다. 임의의 설정은 바꿀 수 없고(허용 목록: 운영 승인·감시 설정), 소유자만 실행됩니다. 기록 전용 · 자동 주문 없음.</div></section>`;
@@ -2455,7 +2475,7 @@ else{say('sonMsg','시작하지 않았습니다['+(r.code||'error')+']: '+(CODES
 $('soff').onclick=function(){if(busy.soff)return;busy.soff=true;$('soff').disabled=true;say('soffMsg','중지 중…');
 run('rich300OpsStratDisable',[],function(r){busy.soff=false;$('soff').disabled=false;say('soffMsg',r.ok?'전략 추적을 중지했습니다: 설정 off · 트리거 '+r.triggers+'개.':'중지 확인에 실패했습니다['+(r.code||'error')+'] — 다시 [전략 추적 중지]를 누르세요.',r.ok?'ok':'bad');$('reload').hidden=false},'soffMsg',function(){busy.soff=false;$('soff').disabled=false})};
 $('fpv').onclick=$('fon').onclick=$('foff').onclick=function(){var id=this.id,mode=id==='fpv'?'preview':id==='fon'?'on':'off';if(busy.f)return;busy.f=true;say('fMsg','적용 중…');
-run('rich300OpsFollowSet',[mode],function(r){busy.f=false;if(r.ok){say('fMsg','1시간 분석: '+r.code+' · 상태 '+r.effective+' · 트리거 '+r.triggers+'개.','ok');$('reload').hidden=false}else{say('fMsg','적용하지 않았습니다['+(r.code||'error')+']'+(r.rolledBack?' 이전 상태로 되돌렸습니다.':''),'bad')}},'fMsg',function(){busy.f=false})};
+run('rich300OpsFollowSet',[mode],function(r){busy.f=false;if(r.ok){say('fMsg','2시간 분석: '+r.code+' · 상태 '+r.effective+' · 트리거 '+r.triggers+'개.','ok');$('reload').hidden=false}else{say('fMsg','적용하지 않았습니다['+(r.code||'error')+']'+(r.rolledBack?' 이전 상태로 되돌렸습니다.':''),'bad')}},'fMsg',function(){busy.f=false})};
 })()</script>`;
   return `${dashHead('RICH300 실전 감시 관리')}<body><main>${css}${body}</main>${script}</body></html>`;
 }
@@ -2942,8 +2962,10 @@ const followLevelBars = (bars, count, step, now) => {
 function followLevels({ market, now }) {
   const price = followPrice(market && market.price);
   if (!Number.isFinite(price) || !Number.isFinite(now)) return { ok: false, reason: '시세 확인 불가' };
-  const h = followLevelBars(market.bars1h, 36, FOLLOW_HOUR_MS, now);
-  const f = followLevelBars(market.bars4h, 18, 4 * FOLLOW_HOUR_MS, now);
+  const h = followLevelBars(market.bars1h, Math.min(150, Math.max(36, (market.bars1h || []).length)), FOLLOW_HOUR_MS, now)
+    || followLevelBars(market.bars1h, 36, FOLLOW_HOUR_MS, now);
+  const f = followLevelBars(market.bars4h, Math.min(180, Math.max(18, (market.bars4h || []).length)), 4 * FOLLOW_HOUR_MS, now)
+    || followLevelBars(market.bars4h, 18, 4 * FOLLOW_HOUR_MS, now);
   if (!h || !f) return { ok: false, reason: '확정 1H/4H 봉 누락·지연 또는 가격 오류' };
   const raw = [];
   const put = (priceValue, kind, source) => { if (followLevelNumber(priceValue)) raw.push({ price: priceValue, kind, source }); };
@@ -2960,10 +2982,30 @@ function followLevels({ market, now }) {
     put(Math.max(...bars.map(b => b.h)), '저항', source + ' 고점');
     put(Math.min(...bars.map(b => b.l)), '지지', source + ' 저점');
   }
+  for (const days of [7,14,30]) {
+    const n=days*6;if(f.length<n)continue;
+    const b=f.slice(-n);
+    put(Math.max(...b.map(x=>x.h)), '저항', days+'일 고점');
+    put(Math.min(...b.map(x=>x.l)), '지지', days+'일 저점');
+  }
+  // Candle-volume concentration is only a proxy; do not call it actual trade-level volume profile.
+  const profileBars=h.slice(-120), profile=new Map(), width=price*.002;
+  const volumeKnown=profileBars.length>=48&&profileBars.every(b=>Number.isFinite(b.v)&&b.v>=0)&&profileBars.some(b=>b.v>0);
+  if(volumeKnown)for(const b of profileBars){
+    const k=Math.floor((b.h+b.l+b.c)/3/width);
+    profile.set(k,(profile.get(k)||0)+b.v);
+  }
+  const avg=profile.size?[...profile.values()].reduce((a,b)=>a+b,0)/profile.size:null;
   const unique = (arr, desc) => {
     const sorted = arr.sort((a, b) => desc ? b.price - a.price : a.price - b.price);
     const out = [];
-    for (const item of sorted) if (!out.some(x => Math.abs(x.price - item.price) / price < 0.0015)) out.push(item);
+    for (const item of sorted) {
+      const prior=out.find(x=>Math.abs(x.price-item.price)/price<.0015);
+      if(prior){if(!prior.source.includes(item.source))prior.source+=' + '+item.source;continue;}
+      const k=Math.floor(item.price/width);
+      const volumeProxy=avg>0?Math.max(...[-1,0,1].map(d=>profile.get(k+d)||0))/avg:null;
+      out.push({...item,volumeProxy});
+    }
     return out.slice(0, 2);
   };
   const tolerance = 0.0005;
@@ -3003,7 +3045,9 @@ function followVolumeDecision({ signal, market, now }) {
   if (!strong || !reached.length) return { extend:false, lines:[...lines, strong?'강한 방향 돌파 · 기존 TP 체결 유지, 1H 목표 돌파 확정 후 잔량 재평가':'목표 연장 근거 미충족 · 기존 익절 계획 유지'] };
   const levels = followLevels({market,now}), last = reached.reduce((a,b)=>(a-b)*sign>0?a:b);
   const remaining = levels.ok ? (sign>0?levels.resistance:levels.support) : [];
-  const candidate = remaining.map(x=>x.price*(1-sign*FOLLOW_LEVEL_BUFFER)).find(x=>(x-last)*sign>0 && (x-price)*sign/price>=0.0025 && (x-entry)*sign/Math.abs(entry-stop)>=1);
+  const nearest=remaining[0];
+  const proposed=nearest?nearest.price*(1-sign*FOLLOW_LEVEL_BUFFER):null;
+  const candidate=Number.isFinite(proposed)&&(proposed-last)*sign>0&&(proposed-price)*sign/price>=0.0025&&(proposed-entry)*sign/entry>.0015?proposed:null;
   return { extend:true, candidate: candidate != null ? candidate : null, lines:[...lines,'강한 방향 돌파: 15m·1H 종가/거래량 확인 · 최초 TP 체결 먼저 확인',
     candidate ? '잔량 연장 목표 후보 '+fmt(candidate)+' · 돌파 기준 '+fmt(h.edge)+' · 1H 종가 재이탈 시 연장 취소 검토' : '다음 확정 목표 없음 · 임의 목표 생성 없이 잔량 추적손절 검토',
     '기존 익절 취소·손절 확대 금지 · 실제 체결 및 잔량은 직접 확인'] };
@@ -3030,7 +3074,6 @@ function followDetailedPlan({ signal, market, now }) {
     ? items.map(x => fmt(x.price) + ' (' + x.source + ')').join(' / ')
     : '확인 불가 (현재가 ' + (name === '지지' ? '아래' : '위') + ' 확정 구간 부족)';
   const risk = Math.abs(entry - stop);
-  const rNow = (price - entry) * sign / risk;
   const favorable = dir === 'LONG' ? levels.resistance : levels.support;
   const defensive = dir === 'LONG' ? levels.support : levels.resistance;
   const failed = (price - stop) * sign <= 0;
@@ -3042,10 +3085,10 @@ function followDetailedPlan({ signal, market, now }) {
     if (!level) return base + '조정 보류 (다음 ' + (dir === 'LONG' ? '저항' : '지지') + ' 확인 불가)';
     const candidate = level.price * (1 - sign * FOLLOW_LEVEL_BUFFER);
     const ahead = (candidate - price) * sign / price;
-    const reward = (candidate - entry) * sign / risk;
     const hit = Number.isFinite(original) && (price - original) * sign >= 0;
-    const reason = '(' + level.source + ' 앞 0.1%, 최초 위험폭 대비 ' + reward.toFixed(2) + 'R)';
-    const state = reward < 1 || ahead < 0.0025
+    const fee=entry*.0015, netPayoff=((candidate-entry)*sign-fee)/(risk+fee);
+    const reason = '(' + level.source.slice(0,60) + ' 앞 0.1%, 비용 포함 1:' + netPayoff.toFixed(2) + (Number.isFinite(level.volumeProxy)?', 봉 거래량 집중 '+level.volumeProxy.toFixed(1)+'배':'') + ')';
+    const state = netPayoff <= 0 || ahead < 0.0025
       ? '변경 보류 · 보상/거리 부족'
       : (hit || (Number.isFinite(original) && (candidate - original) * sign > 0))
         ? (volume.extend ? '연장 후보 · 체결 확인 후 잔량만, 거래량 돌파 충족' : '연장 보류 · 기존 TP 유지, 거래량 돌파 조건 미충족')
@@ -3053,13 +3096,13 @@ function followDetailedPlan({ signal, market, now }) {
     return base + fmt(candidate) + ' ' + reason + ' · ' + state;
   });
   let stopLine = '손절 최초 ' + fmt(stop) + ' → 변경 보류 (원래 위험 한도 유지)';
-  if (!failed && rNow >= 1 && defensive.length) {
+  if (!failed && (price-entry)*sign/entry>.0015 && defensive.length) {
     const anchor = defensive[0], candidate = anchor.price * (1 - sign * FOLLOW_LEVEL_BUFFER);
     // Never widen stop; price must be beyond proposal by at least 0.3% to
     // avoid treating an already-crossed level as an actionable stop.
     if ((candidate - stop) * sign >= 0.25 * risk && (price - candidate) * sign / price >= 0.003) {
       stopLine = '손절 최초 ' + fmt(stop) + ' → 당기기 검토 ' + fmt(candidate) +
-        ' (' + anchor.source + ' 뒤 0.1%, 1R 이상 유리한 움직임, 기존선보다 방어적)';
+        ' (' + anchor.source + ' 뒤 0.1%, 비용 초과 유리한 움직임, 기존선보다 방어적)';
     }
   }
   const bearish = dir === 'LONG' ? levels.support[0] : levels.resistance[0];
@@ -3126,6 +3169,16 @@ function followDecisionEvidence({ signal, market, btcMarket, now, assessment }) 
   return lines;
 }
 
+function followOriginal(signal,a,close) {
+  const summary=String(signal.summary||'');
+  const match=/^경계 ([0-9.]+)/.exec(summary);
+  const zone=/([0-9.]+) ~ ([0-9.]+)/.exec(summary);
+  const level=match?Number(match[1]):zone?Number(zone[signal.dir==='LONG'?1:2]):null;
+  const sign=signal.dir==='LONG'?1:-1;
+  const state=a.urgent==='stop'?'손절 기준 이탈':!level||!Number.isFinite(close)?'최초 경계 비교 미확인':
+    (close-level)*sign>0?'15분 종가가 최초 경계 유지':'15분 종가가 경계 복귀 · 재검토';
+  return '최초 근거: '+(summary||'미저장')+'\n현재: '+state+' · 가격 도달과 실제 체결 별도';
+}
 function followReport({ signal, market, btcMarket = null, now, enteredAt, urgent = false }) {
   const a = followAssess({ signal, market, now });
   const time = new Date(now + 9 * FOLLOW_HOUR_MS).toISOString().slice(5, 16).replace('T', ' ');
@@ -3161,6 +3214,8 @@ function followReport({ signal, market, btcMarket = null, now, enteredAt, urgent
     '대응: ' + (!urgent && a.status === '추세 유지' && !evidence[evidence.length - 1].includes('조건부 유지') ? '방어 구간·BTC 및 확정봉을 재확인하고 최초 손절 기준을 넓히지 마세요.' : a.next),
     '다음 점검: ' + a.trigger,
     '',
+    ...(!urgent?[followOriginal(signal,a,((market.bars15m||[]).filter(b=>b.t+900000<=now).slice(-1)[0]||{}).c),
+      '추가 진입은 방어선 유지·추세 재확인·거래량 동반 돌파 후에만 검토']:[]),
     '최초 추천 기준: ' + original,
     '※ 전략 기준 가상 추적 · 실제 Binance 체결 아님 · 자동 주문·청산 없음.',
     '※ 손익/수수료/증거금/레버리지는 거래소 체결 내역으로 별도 확인하세요.',
@@ -3189,7 +3244,9 @@ function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const support=levels.ok && levels.support[0], resistance=levels.ok && levels.resistance[0];
   if(support)add('지지',support.price,'#6EE7B7');
   if(resistance)add('저항',resistance.price,'#FB923C');
-  const anchor=sign>0?support:resistance;
+  const defensive=sign>0?support:resistance;
+  // A structural level beyond the original stop must never imply waiting past it.
+  const anchor=defensive && (defensive.price-a.stop)*sign>0 ? defensive : null;
   const evidence=followDecisionEvidence({signal,market,btcMarket,now,assessment:a});
   const verdict=evidence[evidence.length-1].replace('종합 판단: ','');
   const pct=(n,base)=>followLevelNumber(n)&&followLevelNumber(base)?followSigned((n-base)*sign/base*100)+'%':'미설정';
@@ -3229,15 +3286,58 @@ function followImageData({signal,market,btcMarket=null,now,trade=null}) {
   const action=danger?'정리 검토':protect?'축소 검토':extend?'추가 익절 검토':a.urgent==='tp2'?'잔량 확인':a.urgent==='tp1'?'일부 익절 검토':verdict.startsWith('조건부 유지')?'조건부 유지':'판단 보류';
   const hasAvg=followLevelNumber(avg);
   const reason=danger?'손절 이탈 · 체결 확인':protect?'손절과 잔량 확인':extend?'거래량 돌파 · 체결 후 잔량만':a.urgent?'목표 도달 · 체결 확인':flow;
-  const guard=anchor?'1시간 종가 '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 재점검':'최초 손절 '+fmt(a.stop);
-  const caption=[(danger?'🔴':protect?'🟠':extend?'🔵':action==='조건부 유지'?'🟢':'🟡')+' '+signal.symbolId+' '+signal.dir+' · '+action,
-    reason+' | '+(hasAvg?'기록 평균가 '+pct(a.price,avg)+' (비용·배율 전)':'실제 평균가 미확인'),
-    danger?'최초 손절 '+fmt(a.stop)+' · 주문 확인':guard].join('\n');
-  const chart={symbol:signal.symbolId,dir:signal.dir,time:wHhmm(now),action,danger,protect,flow,pressure,divergence,slope,ratios,up,down,cmf,obv,
+  // Keep the photo and caption tied to the same assessment, without changing orders.
+  const favorable=sign>0?resistance:support;
+  const direction=sign>0?'상향':'하향';
+  const adverseDirection=sign>0?'하향':'상향';
+  const keep=danger?'손절 기준 이탈 · 체결과 잔량 확인 우선':favorable?'1H 종가 '+fmt(favorable.price)+' '+direction+' 돌파 시 유지 근거 재평가':'새 확정 구조 확인 필요';
+  const invalid=anchor?'1H 종가 '+fmt(anchor.price)+' '+adverseDirection+' 이탈 시 유지 재검토':'최초 손절 '+fmt(a.stop)+' 우선 · 확정봉을 기다리지 않음';
+  const plan=followDetailedPlan({signal,market,now});
+  const adjustments=danger||protect?['최초 손절·익절 주문 및 잔량 확인 우선 · 가격 조정 보류']:plan.filter(s=>/^(TP[12] 최초|손절 최초)/.test(s));
+  const stopProposal=adjustments.map(s=>s.match(/당기기 검토 ([0-9.]+)/)).find(Boolean);
+  const tpProposal=adjustments.map(s=>s.includes('보수적 조정 후보')&&s.match(/^(TP[12]).*?→ ([0-9.]+)/)).find(Boolean);
+  const planShort=danger||a.urgent&&!extend?'체결 확인':protect?'조정 보류':[
+    stopProposal?'손절 후보 '+stopProposal[1]:'손절 유지',
+    extend?'익절 연장 '+fmt(volume.candidate):tpProposal?tpProposal[1]+' 후보 '+tpProposal[2]:'TP 유지'
+  ].join(' / ');
+  const trendShort=t=>t.state==='up'?'상승':t.state==='down'?'하락':t.state==='flat'?'보합':'판단 보류';
+  const btcLine=evidence.find(s=>s.startsWith('BTC'));
+  const emaLines=evidence.filter(s=>/^[14]H( 종가|: 확정 EMA)/.test(s));
+  const hold=action==='판단 보류' && a.status==='추세 유지'
+    ? !btcLine||btcLine.startsWith('BTC:')?'BTC 미확인':btcLine.includes('역행')?'BTC 역행':!defensive?'지지 저항 미확인':'확정봉 미확인'
+    : '';
+  const footer=[
+    '판단 근거: '+(a.urgent?reason.replace(/ · /g,' / '):'1H '+trendShort(a.t1)+' / 4H '+trendShort(a.t4)+' / '+(hold==='BTC 역행'?(sign>0?'BTC 하락':'BTC 상승'):hold||flow)),
+    danger?'손절 이탈 / 체결 확인':'유지 조건: '+(favorable?'1H '+fmt(favorable.price)+(sign>0?' 위':' 아래')+' 돌파':'확정봉 확인'),
+    '유지 재검토: '+(anchor?'1H '+fmt(anchor.price)+(sign>0?' 아래':' 위')+' 이탈':'최초 손절 '+fmt(a.stop)),
+    '계획: '+planShort,
+    '추가 보류 / '+(hasAvg?'기록 평균가':'실제 평균가 미확인')
+  ];
+  const caption=[
+    (danger?'🔴':protect?'🟠':extend?'🔵':action==='조건부 유지'?'🟢':'🟡')+' '+signal.symbolId+' '+signal.dir+' · '+action,
+    '판단 근거: '+a.why+' '+flow,
+    ...(hold?['보류 사유: '+hold+(btcLine&&hold==='BTC 역행'?' · '+btcLine:'')]:[]),
+    a.trendText+' · '+a.m15Text,
+    followOriginal(signal,a,last.c),
+    ...(btcLine&&hold!=='BTC 역행'?[btcLine]:[]),
+    '유지 강화: '+keep,
+    '유지 무효 점검: '+invalid,
+    '손절 기준: '+fmt(a.stop)+' · 최초 계획, 실제 주문 확인',
+    '추가 진입: 보류 · '+(hasAvg?'기록 평균가 기준 '+pct(a.price,avg)+' (비용·배율 전)':'실제 평균가 미확인'),
+    ...(!protect&&!danger&&!a.urgent&&action==='조건부 유지'&&favorable?['추가 검토 조건: 위 돌파 후 재시험·거래량 증가·손절 유효 확인']:[]),
+    '대응: '+(action==='판단 보류'?'확정봉 근거 재확인, 최초 손절 확대 금지.':a.next),
+    '다음 점검: '+a.trigger,
+    ...adjustments,
+    ...(extend?['잔량 연장 후보 '+fmt(volume.candidate)+' · 실제 익절 체결 후만 검토']:[]),
+    ...emaLines
+  ].join('\n');
+  // Keep the main risk/conditions above optional detail, inside Telegram photo limit.
+  const safeCaption=Array.from(caption).slice(0,960).join('');
+  const chart={footer,symbol:signal.symbolId,dir:signal.dir,time:wHhmm(now),action,danger,protect,flow,pressure,divergence,slope,ratios,up,down,cmf,obv,
     bars:candles.slice(-32),ema20:ema(20),ema50:ema(50),ma,price:a.price,entry:a.entry,avg:hasAvg?avg:null,stop:a.stop,
     tp1:(a.tp1-a.entry)*sign>0?a.tp1:null,tp2:(a.tp2-a.entry)*sign>0?a.tp2:null,
     support:support?support.price:null,resistance:resistance?resistance.price:null,target:extend?volume.candidate:null};
-  return {title:signal.symbolId+' '+signal.dir+' | '+volume.lines[0].replace('거래량 모멘텀: ','').split(' (')[0],caption,chart,
+  return {title:signal.symbolId+' '+signal.dir+' | '+volume.lines[0].replace('거래량 모멘텀: ','').split(' (')[0],caption:safeCaption,chart,
     labels:bars.map(b=>wHhmm(b.t+900000)),series};
 }
 
@@ -4427,7 +4527,7 @@ function siglogBuild(env, { now = env.now(), filter = 'all' } = {}) {
       netLabel: net === null ? null : anUsd(net, { sign: true }), win: net !== null && net > BigInt(0), loss: net !== null && net < BigInt(0), avgEntry: sgAvg(nullishOr(fillsBy.get(s.sid), [])) };
   });
   const count = k => rows.filter(x => x.choice === k).length, shown = rows.filter(x => f === 'all' || x.choice === f);
-  return { generatedAt: now, filter: f, total: rows.length, counts: { entered: count('entered'), watched: count('watched'), missed: count('missed'), none: count('none') }, tradedCount: rows.filter(x => x.traded).length,
+  return { fib: fibResults(signals,trades,fillsBy), generatedAt: now, filter: f, total: rows.length, counts: { entered: count('entered'), watched: count('watched'), missed: count('missed'), none: count('none') }, tradedCount: rows.filter(x => x.traded).length,
     enteredNoFill: rows.filter(x => x.choice === 'entered' && !x.traded).length, rows: shown.slice(0, SIGLOG_LIMIT), shownTotal: shown.length };
 }
 
@@ -4442,11 +4542,44 @@ function siglogRenderHtml(m, { appUrl } = {}) {
 <style>.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}.chip{font-size:13px;padding:8px 12px;min-height:38px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink2);text-decoration:none}.chip[aria-current="true"]{border-color:var(--accent);color:var(--ink);font-weight:650}.sg{border-top:1px solid var(--line);padding:10px 0}.sg:first-child{border-top:0}.top{display:flex;justify-content:space-between;gap:8px;align-items:center}.px{font-size:13px;margin-top:2px}.pill{display:inline-block;font-size:11px;font-weight:650;border:1px solid currentColor;border-radius:6px;padding:0 6px;margin-right:6px;color:var(--ink2)}.ch{font-size:13px;font-weight:650;white-space:nowrap}.ch.entered{color:var(--good)}.ch.none{color:var(--mute)}</style>
 <section aria-label="요약"><div class="card"><div class="grid2"><div><div class="k">추천 신호</div><div class="v">${m.total}<small>건</small></div></div><div><div class="k">실제 진입(체결 있음)</div><div class="v">${m.tradedCount}<small>건</small></div></div></div>
 <div class="sub" style="margin-top:8px">진입 ${m.counts.entered} · 관망 ${m.counts.watched} · 놓침 ${m.counts.missed} · 미응답 ${m.counts.none}${m.enteredNoFill ? ` · 진입 눌렀지만 체결 기록 없음 ${m.enteredNoFill}` : ''}</div></div></section>
+<section aria-label="피보나치 성과"><div class="card">
+${(m.fib||[]).map(x=>`<p><b>${x.strategy==='F3'?'3일 피보 공격형':'7일 피보 스윙형'}</b> · 신호 ${x.signals} · 체결 ${x.entered} · 종료 ${x.closed}<br>승률 ${x.win} · 순손익 ${x.net} · 평균 ${x.meanR}<br>TP1 도달 ${x.target} · 손절 ${x.stop}</p>`).join('')}
+<div class="sub">전체 기간 · 승률과 손익은 수수료 입력을 마친 종료 건 기준(입력한 펀딩 포함). R은 진입별 최초 손절 위험 합계 기준. TP1과 손절은 종료 거래의 부분·전체 청산 체결가 기준으로 중복 가능.</div></div></section>
 <section aria-label="목록"><div class="chips" role="group" aria-label="응답별 보기">${chips}</div><div class="card">${m.rows.length ? m.rows.map(item).join('') : '<p class="sub">표시할 추천이 없습니다.</p>'}${m.shownTotal > m.rows.length ? `<div class="sub">최근 ${m.rows.length}건만 표시</div>` : ''}</div></section>
 <div class="sub">관망·놓침은 추천 기록에만 남고 실제 매매 손익에 포함되지 않습니다. 추천가는 참고 가격이며 실제 체결가와 따로 기록됩니다.</div>
 ${dashFooter(m)}</main></body></html>`;
 }
 const siglogRenderError = appUrl => `${dashHead('RICH300 추천 기록')}<body><main><header><h1>RICH 300 · 추천 기록</h1></header>${dashNav('signals', appUrl)}<section class="card"><p>추천 기록을 불러오지 못했습니다. 잠시 후 다시 열어 주세요.</p></section></main></body></html>`;
+
+// Compute from the complete immutable signal set and actual fills, before UI filtering.
+// A partial exit can hit TP1 and a later exit the stop. Missing fees never become zero.
+function fibResults(signals, trades, fillsBy) {
+  return ['F3','F7'].map(strategy=>{
+    const group=signals.filter(s=>s.strategy===strategy);
+    let closed=0, entered=0, wins=0, targets=0, stops=0, priced=0, sum=BigInt(0), sumR=0, nR=0;
+    for(const s of group){
+      const trade=trades.get(s.sid);
+      if(!trade)continue;
+      entered++;
+      if(trade.status!=='closed')continue;
+      closed++;
+      const side=s.dir==='LONG'?1:-1, fs=fillsBy.get(s.sid);
+      const exits=fs.filter(f=>f.kind==='reduce'||f.kind==='close');
+      if(exits.some(f=>side*(Number(f.price)-Number(s.tp1))>=0))targets++;
+      if(exits.some(f=>side*(Number(f.price)-Number(s.stop))<=0))stops++;
+      if(trade.events.some(e=>e.feeState!=='entered'))continue;
+      const net=trade.totals.netEnteredMicro;
+      priced++;
+      sum+=net;
+      if(net>BigInt(0))wins++;
+      const risk=fs.filter(f=>!exits.includes(f)).reduce((a,f)=>a+Math.abs(Number(f.price)-Number(s.stop))*Number(f.qty),0);
+      if(risk>0){sumR+=Number(net)/1000000/risk;nR++;}
+    }
+    const rate=(n,total)=>total?(100*n/total).toFixed(1)+'%':'—';
+    return {strategy,signals:group.length,entered,closed,priced,win:rate(wins,priced),net:priced?anUsd(sum,{sign:true}):'—',
+      meanR:nR?(sumR/nR).toFixed(2)+'R':'—',target:rate(targets,closed),stop:rate(stops,closed)};
+  });
+}
 
 // ── check.mjs ──
 // 설치·검증 결과 화면(?p=check, 소유자 전용). 순수 함수: GAS가 모은 상태(값 없음)를 PASS/FAIL 요약 HTML로 만든다.
@@ -4684,7 +4817,36 @@ function liveRunSection(name, env) { const f = LIVE_SECTIONS.find(([n]) => n ===
 function liveAutoAll(env) { return LIVE_SECTIONS.flatMap(([, f]) => f(env)); }
 
 // ── exports ──
-var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanBreakEven, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followVolumeDecision, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
+var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanBreakEven, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgFibRow, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followVolumeDecision, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, fibResults, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
+
+// Shared by the Node sender and the GAS bundle. Display only, before leverage and costs.
+function entryReturn(ev, price) {
+  if (!['LONG','SHORT'].includes(ev.dir) || ![ev.entry,price].every(x=>Number.isFinite(x)&&x>0)) return '미확정';
+  const pct=(price-ev.entry)/ev.entry*100*(ev.dir==='LONG'?1:-1);
+  return (pct<0?'−':'+')+Math.abs(pct).toFixed(2)+'%';
+}
+function entryPrices(ev,f) {
+  return [
+    '💰 진입 관심가 '+f(ev.entry),
+    '🛑 손절 기준 '+f(ev.stop)+' · 가격 '+entryReturn(ev,ev.stop),
+    '🎯 1차 '+f(ev.t1.price)+' ('+entryReturn(ev,ev.t1.price)+')'+
+      (ev.t2?' · 2차 '+f(ev.t2.price)+' ('+entryReturn(ev,ev.t2.price)+')':' · 2차 미확정')
+  ];
+}
+function entryCaption(symbol,ev,label,f,details,context=[],extra=[]) {
+  return [
+    (ev.dir==='LONG'?'🟢':'🔴')+' 진입 검토 '+ev.dir+' | '+symbol.replace(/USDT$/,''),
+    '📌 전략: '+label,...context,
+    '🧭 지금: 조건 확정 · 호가 확인',...extra,
+    ...entryPrices(ev,f),...details,
+    '※ 1배 기준 · 왕복 비용 '+ev.costPct.toFixed(2)+'% 가정'
+  ].join('\n');
+}
+function entryCards(ev,accent,text) {
+  return [['손익비 (비용 반영)',ev.t1.structure?'1:'+ev.t1.netPayoff.toFixed(2):ev.t1.net.toFixed(2)+'R',accent],
+    ['손절폭',entryReturn(ev,ev.stop),text],
+    ['거래량','×'+(Number.isFinite(ev.volRel)?ev.volRel.toFixed(2):'-'),text]];
+}
 
 // ── gas/Adapters.gs ──
 /**
@@ -4778,7 +4940,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = 'eceea1d15bde';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = '3f18ee95d4a4';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
@@ -5379,6 +5541,7 @@ function rich300WatchTick() {
   var out = rich300WatchRun_(rich300WatchMode_());                                    // 실제 보유 포지션 감시(기존 동작 그대로)
   try { var sm = rich300StrategyMode_(); if (sm !== 'off') rich300StrategyRun_(sm); } catch (err) { /* 전략 추적 실패가 위치 감시를 막지 않는다 */ }      // 추천 전략 자동 추적(별도 설정·별도 상태)
   try { var fm = rich300FollowMode_(); if (fm !== 'off') rich300FollowRun_(fm); } catch (err) { /* 3시간 후속 보고 실패가 기존 감시/전략 추적에 영향을 주지 않음 */ }
+  try { if (typeof fibTick_ === "function") fibTick_(); } catch (err) { /* isolate feed and position tracking */ }
   return out;
 }
 /** 편집기에서 직접 실행하는 미리보기: 전송·상태 저장 없이 계산 결과 개수만 돌려준다(설정과 무관, 어떤 속성도 쓰지 않는다). */
@@ -5660,7 +5823,7 @@ function rich300OpsStratDisable() {
   } finally { if (held) lock.releaseLock(); }
 }
 
-/** ── 1시간 포지션 분석 스위치(?p=ops): 소유자만. 켜기는 미리보기가 정상이고 5분 감시 트리거가 정확히 1개일 때만. 새 트리거를 만들지 않는다. ── */
+/** ── 2시간 포지션 분석 스위치(?p=ops): 소유자만. 켜기는 미리보기가 정상이고 5분 감시 트리거가 정확히 1개일 때만. 새 트리거를 만들지 않는다. ── */
 function rich300OpsFollowSet(mode) {
   if (!rich300IsOwner_()) return { ok: false, code: 'forbidden' };
   if (mode !== 'preview' && mode !== 'on' && mode !== 'off') return { ok: false, code: 'bad-mode' };
@@ -5941,6 +6104,282 @@ function rich300BotCheck() {
   return { ok: items.every(function (i) { return i.status !== 'FAIL'; }), items: items };
 }
 
+// ── gas/Fibonacci.gs ──
+// F3/F7: separate from legacy ranking, feed and watch state. Klines are UTC start times.
+const FIB_MS = 900000, FIB_NAMES = {F3:'3일 피보 공격형', F7:'7일 피보 스윙형'};
+function fibFrames_(raw, now, days) {
+  const end = Math.floor(now/FIB_MS)*FIB_MS;
+  const bars = raw.filter(b=>b.t<end && b.t>=end-days*86400000).sort((a,b)=>a.t-b.t);
+  if (bars.length!==96*days || !bars.every((b,i)=>b.t===end-(bars.length-i)*FIB_MS &&
+    [b.o,b.h,b.l,b.c].every(v=>Number.isFinite(v)&&v>0) && b.h>=Math.max(b.o,b.c) && b.l<=Math.min(b.o,b.c))) return null;
+  const hours=[];
+  for(let i=0;i+3<bars.length;i++) if(bars[i].t%3600000===0){
+    const a=bars.slice(i,i+4);
+    hours.push({t:a[0].t,o:a[0].o,h:Math.max(...a.map(b=>b.h)),l:Math.min(...a.map(b=>b.l)),c:a[3].c});
+  }
+  return [bars,hours];
+}
+function fibAtr_(bars) {
+  return bars.slice(-14).reduce((sum,b,i)=>{
+    const prev=bars[bars.length-15+i].c;
+    return sum+Math.max(b.h,prev)-Math.min(b.l,prev);
+  },0)/14;
+}
+// Strict unique extrema with 2 (F3) or 4 (F7) completed bars each side. Reject ambiguous outside bars.
+// Retain only unbroken levels and alternating legs >= 1.5 ATR, no extrapolated last leg.
+function fibStructure_(bars, tf, radius=2) {
+  const atr=fibAtr_(bars), pivots=[], levels=[], legs=[];
+  for(let i=radius;i<bars.length-radius;i++){
+    const b=bars[i], ns=bars.slice(i-radius,i).concat(bars.slice(i+1,i+radius+1));
+    const high=ns.every(x=>x.h<b.h), low=ns.every(x=>x.l>b.l);
+    if(high===low)continue;
+    const p={i,tf,t:b.t,side:high?1:-1,value:high?b.h:b.l};
+    if(!bars.slice(i+1).some(x=>high?x.h>b.h:x.l<b.l))levels.push(p);
+    const last=pivots[pivots.length-1];
+    if(last&&last.side===p.side){
+      if((p.value-last.value)*p.side>=0)pivots[pivots.length-1]=p;
+    }else pivots.push(p);
+  }
+  for(let i=1;i<pivots.length;i++){
+    const a=pivots[i-1], b=pivots[i], s=b.side;
+    if((b.value-a.value)*s<1.5*atr || !levels.includes(b))continue;
+    if(bars.slice(a.i+1).some(x=>s===1?x.l<=a.value:x.h>=a.value))continue;
+    legs.push({a,b,s,tf});
+  }
+  return {legs,levels,atr};
+}
+function fibPlan_(raw,now,days,entry,minRR=1.2) {
+  const frames=fibFrames_(raw,now,days);
+  if(!frames||!(entry>0&&Number.isFinite(entry)))return null;
+  const radius=days===7?4:2;
+  const m=fibStructure_(frames[0],'15m',radius), h=fibStructure_(frames[1],'1H',radius);
+  // Closed 15m bars since the last full hour can already invalidate an hourly leg.
+  const tail=frames[0].filter(b=>b.t>=Math.floor(now/3600000)*3600000);
+  h.levels=h.levels.filter(p=>!tail.some(x=>p.side===1?x.h>p.value:x.l<p.value));
+  h.legs=h.legs.filter(l=>h.levels.includes(l.b)&&!tail.some(x=>l.s===1?x.l<=l.a.value:x.h>=l.a.value));
+  const tol=Math.min(entry*0.004,m.atr*0.3,h.atr*0.16);
+  if(!(tol>0))return null;
+  const plans=[];
+  for(const s of [1,-1]){
+    const matches=[];
+    for(const leg of m.legs.concat(h.legs)){
+      if(leg.s!==s||(entry-leg.a.value)*s<=0||(leg.b.value-entry)*s<=0)continue;
+      // One vote per swing. Only intervals containing the live quote can contribute.
+      const ratios=[0.382,0.5,0.618,0.786].map(r=>({r,v:leg.b.value+(leg.a.value-leg.b.value)*r}));
+      const nearest=ratios.sort((a,b)=>Math.abs(entry-a.v)-Math.abs(entry-b.v))[0];
+      if(Math.abs(entry-nearest.v)<=tol)matches.push({...leg,...nearest});
+    }
+    if(!matches.some(x=>x.tf==='1H')||!matches.some(x=>x.tf==='15m'))continue;
+    const density=new Set(matches.map(x=>[x.a.value,x.b.value].join('/'))).size;
+    if(density<2)continue;
+    const lo=Math.max(...matches.map(x=>x.v-tol)),hi=Math.min(...matches.map(x=>x.v+tol));
+    const levels=m.levels.concat(h.levels);
+    const targets=levels.filter(p=>p.side===s&&(p.value-entry)*s>0).sort((a,b)=>(a.value-b.value)*s);
+    const support=levels.filter(p=>p.side===-s&&(p.value-(s===1?lo:hi))*s<0).sort((a,b)=>(b.value-a.value)*s)[0];
+    if(!support||!targets.length)continue;
+    const first=targets[0],second=targets.find(p=>(p.value-first.value)*s>tol);
+    if(!second)continue;
+    const stop=support.value-s*0.2*m.atr, buffer=0.1*m.atr;
+    const tp1=first.value-s*buffer,tp2=second.value-s*buffer;
+    const cost=entry*0.0015, rr=((tp1-entry)*s-cost)/(Math.abs(entry-stop)+cost);
+    if(!(stop>0&&tp1>0&&tp2>0&&rr>=minRR))continue;
+    plans.push({strategy:'F'+days,dir:s===1?'LONG':'SHORT',lo,hi,density,entry,stop,tp1,tp2,rr,support,first,second,matches});
+  }
+  return plans.sort((a,b)=>b.density-a.density||b.rr-a.rr)[0]||null;
+}
+function fibPrice_(v){return v.toFixed(12).replace(/\.?0+$/,'');}
+function fibHoursOpen_(now){return new Date(now+9*3600000).getUTCHours()>=6;}
+function fibUniverse_(now) {
+  const cache=CacheService.getScriptCache(),key='fib:crypto';
+  let ids=JSON.parse(cache.get(key)||'null');
+  if(!ids){
+    const list=rich300WatchJson_(UrlFetchApp.fetch('https://www.okx.com/api/v5/public/instruments?instType=SWAP',{muteHttpExceptions:true}));
+    if(!list||list.code!=='0')throw Error('instruments');
+    ids=list.data.filter(x=>x.state==='live'&&String(x.instCategory)==='1'&&x.ctType==='linear'&&x.settleCcy==='USDT').map(x=>x.instId);
+    if(ids.length)cache.put(key,JSON.stringify(ids),900);
+  }
+  const res=rich300WatchJson_(UrlFetchApp.fetch('https://www.okx.com/api/v5/market/tickers?instType=SWAP',{muteHttpExceptions:true}));
+  if(!res||res.code!=='0')throw Error('tickers');
+  return res.data.filter(x=>ids.includes(x.instId)&&/^[A-Z0-9]{2,20}-USDT-SWAP$/.test(x.instId)&&Number(x.last)>0&&Number(x.volCcy24h)>0&&
+    now-Number(x.ts)<90000&&Number(x.ts)<=Date.now()+2000)
+    .sort((a,b)=>b.last*b.volCcy24h-a.last*a.volCcy24h).slice(0,40);
+}
+// Three pages for a cold start. Reuse closed history and refresh the tail once per 15m slot.
+function fibHistory_(ticks,now) {
+  const cache=CacheService.getScriptCache(),end=Math.floor(now/FIB_MS)*FIB_MS;
+  const key=x=>'fib15v:'+x.instId, saved=cache.getAll(ticks.map(key)), result={};
+  const jobs=[];
+  for(const x of ticks){
+    const a=saved[key(x)]?JSON.parse(saved[key(x)]):[];
+    result[x.instId]=a;
+    if(a.length===672&&a[a.length-1].t===end-FIB_MS)continue;
+    const warm=a.length===672&&a[a.length-1].t>=end-96*FIB_MS;
+    for(const n of warm?[0]:[0,299,599]){
+      jobs.push({id:x.instId,url:'https://www.okx.com/api/v5/market/candles?instId='+x.instId+'&bar=15m&limit='+(warm?100:300)+(n?'&after='+(end-n*FIB_MS):'')});
+    }
+  }
+  const start=Date.now();
+  for(let i=0;i<jobs.length&&Date.now()-start<35000;i+=16){
+    if(i)Utilities.sleep(1050);
+    const batch=jobs.slice(i,i+16);
+    const pages=UrlFetchApp.fetchAll(batch.map(j=>({url:j.url,muteHttpExceptions:true})));
+    if(pages.some(r=>[403,429].includes(r.getResponseCode())))break;
+    pages.forEach((r,k)=>{
+      const json=rich300WatchJson_(r);
+      if(!json||json.code!=='0')return;
+      for(const b of json.data)if(b[8]==='1'&&+b[0]<end&&+b[0]>=end-672*FIB_MS){
+        result[batch[k].id].push({t:+b[0],o:+b[1],h:+b[2],l:+b[3],c:+b[4],q:b[7]==null||b[7]===''?null:+b[7],v:b[5]==null||b[5]===''?null:+b[5]});
+      }
+    });
+  }
+  const updates={};
+  for(const x of ticks){
+    const a=Array.from(new Map(result[x.instId].map(b=>[b.t,b])).values()).sort((a,b)=>a.t-b.t).slice(-672);
+    result[x.instId]=a;
+    if(fibFrames_(a,now,7)&&jobs.some(j=>j.id===x.instId))updates[key(x)]=JSON.stringify(a);
+  }
+  if(Object.keys(updates).length)cache.putAll(updates,21600);
+  return result;
+}
+// Reserve before Telegram, including ambiguous timeouts. Separate namespaces for both routes.
+function fibReserve_(props,symbol,p,now){
+  const key='fibZone:'+p.strategy+':'+symbol+':'+p.dir;
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(1000))return false;
+  try {
+    const zones=JSON.parse(props.getProperty(key)||'[]').filter(z=>z[2]>now);
+    if(zones.some(z=>z[0]<=p.hi&&z[1]>=p.lo))return false;
+    const expiry=Math.max(...p.matches.map(x=>x.a.t))+(p.strategy==='F3'?3:7)*86400000;
+    props.setProperty(key,JSON.stringify(zones.concat([[p.lo,p.hi,expiry]])));
+    return true;
+  }finally{lock.releaseLock();}
+}
+// Last closed 15m volume vs 20 prior closes. The forming bar never enters the baseline.
+function fibConfirm_(p,bars) {
+  if(!p||bars.length<21)return null;
+  const a=bars.slice(-21), b=a[20], side=p.dir==='LONG'?1:-1;
+  if(!a.every(x=>Number.isFinite(x.v)&&x.v>=0)||b.h<p.lo||b.l>p.hi)return null;
+  const mean=a.slice(0,20).reduce((s,x)=>s+x.v,0)/20;
+  const fast=p.strategy==='F3', threshold=fast?1.2:1.5;
+  if(!(mean>0&&b.v>=threshold*mean))return null;
+  // F3 reclaims the lower (short: upper) body edge on a live quote.
+  // F7 requires a directional body and a close improving on the prior close.
+  if(fast){
+    if(side*(p.entry-(side===1?Math.min(b.o,b.c):Math.max(b.o,b.c)))<=0)return null;
+  }else if(side*(b.c-b.o)<=0||side*(b.c-a[19].c)<=0)return null;
+  const base=a.slice(0,20).reduce((s,x)=>s+x.q,0)/20;
+  const amount=a.every(x=>Number.isFinite(x.q)&&x.q>=0)&&base>0?b.q/base:null;
+  return {...p,amount,confirmed:b.c,prior:a[19].c,bodyEdge:side===1?Math.min(b.o,b.c):Math.max(b.o,b.c),volume:b.v/mean,threshold,reason:fast?'구간 가격 회복':side===1?'15분 확정 반등':'15분 확정 반락'};
+}
+function fibImage_(symbol,plans,raw,now) {
+  const bars=raw.slice(-32),p=plans[0];
+  if(bars.length!==32||!bars.every(b=>Number.isFinite(b.v)&&b.v>=0))throw Error('volume');
+  const label=t=>new Date(t+32400000).toISOString().slice(11,16);
+  const ma=bars.map((b,i)=>raw.slice(raw.length-52+i,raw.length-32+i).reduce((s,x)=>s+x.v,0)/20);
+  return {labels:bars.map(b=>label(b.t)),chart:{fib:plans,bars,ma,symbol,dir:p.dir,time:label(now),
+    price:p.entry,entry:p.entry,stop:p.stop,tp1:p.tp1,tp2:p.tp2,ema20:[],ema50:[]}};
+}
+// Keep ledger precision intact. Shorten only the text visible in Telegram.
+function fibDisplay_(v){return fibPrice_(Number(v.toPrecision(8)));}
+function fibEntryView_(p) {
+  const ratios=tf=>Array.from(new Set(p.matches.filter(m=>m.tf===tf).map(m=>(100*m.r).toFixed(1)+'%'))).join('/');
+  return {dir:p.dir,entry:p.entry,stop:p.stop,volRel:p.volume,costPct:0.15,
+    t1:{price:p.tp1,structure:true,netPayoff:p.rr},t2:{price:p.tp2},
+    ratios:'15분 '+ratios('15m')+' · 1시간 '+ratios('1H'),
+    zone:'피보 중첩 '+fibDisplay_(p.lo)+' ~ '+fibDisplay_(p.hi)};
+}
+function fibCaption_(symbol,plans) {
+  return plans.map((p,index)=>{
+    const ev=fibEntryView_(p),target=p.dir==='LONG'?'저항':'지지';
+    const caption=entryCaption(symbol,ev,FIB_NAMES[p.strategy],fibDisplay_,[
+      '⚖️ 양쪽 비용 포함 손익비 1:'+p.rr.toFixed(2)+' · 가격 '+(Math.abs(p.tp1-p.entry)/Math.abs(p.stop-p.entry)).toFixed(2)+'R',
+      '15m 중첩 접촉 · '+(p.strategy==='F3'?'몸통 경계 '+(p.bodyEdge?fibDisplay_(p.bodyEdge):'미확인')+' 회복(호가)':(p.prior?fibDisplay_(p.prior):'미확인')+' → 종가 '+(p.confirmed?fibDisplay_(p.confirmed):'미확인')),
+      '직전 20봉 평균 대비 거래대금 '+(Number.isFinite(p.amount)?((p.amount-1)*100).toFixed(1)+'%':'미확인')+' · BTC '+(p.btc||'미확인'),
+      '중첩 유지 시 '+(p.dir==='LONG'?'상승':'하락')+' · 1차 돌파 후 2차 검토',
+      '손절 근거: '+p.support.tf+' '+(p.dir==='LONG'?'지지 ':'저항 ')+fibDisplay_(p.support.value)+' 이탈 · 손절가 도달 시 무효',
+      '1차 근거: '+p.first.tf+' '+target+' '+fibDisplay_(p.first.value)+' 직전',
+      '2차 근거: '+p.second.tf+' '+target+' '+fibDisplay_(p.second.value)+' 직전',
+      '📈 '+p.reason+' · 거래량 ×'+p.volume.toFixed(2)+' (기준 ×'+p.threshold+')',
+      '⚠️ 구간 내에서만 검토 · 추격 금지 · 주문 권고 아님'
+    ],[],['📐 '+ev.ratios,ev.zone]);
+    // Cost assumption and timing are identical for a combined notification.
+    return index===0?caption:caption.split('\n').filter(line=>!/^🧭|^※|^⚠/.test(line)).join('\n');
+  }).join('\n\n');
+}
+// A render failure is safe to retry. An uncertain network delivery is not.
+function fibNotify_(env,chat,caption,keyboard,makeImage){
+  const ok=r=>r&&r.status===200&&r.body&&r.body.ok&&r.body.result&&r.body.result.message_id;
+  const photo=(text,keys)=>env.http.call('sendPhoto',{chat_id:chat,photo:makeImage(),caption:text,reply_markup:keys});
+  let blob;
+  try{blob=makeImage();}catch(err){blob=null;}
+  if(blob&&caption.length<=1024){
+    const r=env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption,reply_markup:keyboard});
+    if(ok(r))return {ok:true,photo:true,result:r.body.result};
+    if(![400,413,415].includes(r.status)||!r.body||r.body.ok!==false)return {ok:false};
+  }
+  const text=env.http.call('sendMessage',{chat_id:chat,text:caption,reply_markup:keyboard});
+  if(!ok(text))return {ok:false};
+  try{
+    const label='차트 보완 · '+caption.split('\n')[0];
+    const retry=blob&&caption.length>1024?env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption:label,reply_markup:{inline_keyboard:[]}}):photo(label,{inline_keyboard:[]});
+    return {ok:true,photo:!!ok(retry),fallback:true};
+  }catch(err){return {ok:true,photo:false,fallback:true};}
+}
+function fibDeliver_(env,chat,symbol,plans,now,bars){
+  if(!fibHoursOpen_(Date.now()))return 'held';
+  const fresh=plans.filter(p=>fibReserve_(PropertiesService.getScriptProperties(),symbol,p,now));
+  if(!fresh.length)return 'held';
+  const signals=fresh.map(p=>({
+    sid:p.strategy+'-'+symbol+'-'+now.toString(36),symbolId:symbol,signalAt:now,strategy:p.strategy,dir:p.dir,
+    entry:fibPrice_(p.entry),stop:fibPrice_(p.stop),tp1:fibPrice_(p.tp1),tp2:fibPrice_(p.tp2),
+    summary:FIB_NAMES[p.strategy]+' '+p.reason+' '+p.volume.toFixed(2)+'배 / '+p.threshold+'배 · '+fibPrice_(p.lo)+' ~ '+fibPrice_(p.hi)
+  }));
+  const keyboard={inline_keyboard:signals.map(s=>tgFibRow(s.sid))};
+  const caption=fibCaption_(symbol,fresh);
+  const report=fibNotify_(env,chat,caption,keyboard,()=>Utilities.newBlob(
+    rich300ChartPng_(fibImage_(symbol,fresh,bars,now)),'image/png','fib.png'));
+  if(!report.ok)return 'failed';
+  for(const signal of signals)storeCreate(env.storeEnv(),'signal',signal,{actor:'fib'});
+  return report.photo?'sent':'textOnly';
+}
+function fibScan_(live){
+  const now=Date.now(),env=rich300TgEnv_(),pair=RICH300_ENGINE.tgPairedUser(env);
+  const report={build:RICH300_BUILD,at:now,F3:0,F7:0,matched:0,textOnly:0,sent:0,held:0,failed:0};
+  if(live&&(!fibHoursOpen_(now)||!pair||!rich300WatchCanSend_()))return {...report,blocked:true};
+  const ticks=fibUniverse_(now),data=fibHistory_(ticks,now);
+  report.tickers=ticks.length;
+  for(const x of ticks){
+    if(Date.now()-Number(x.ts)>90000||Math.floor(Date.now()/FIB_MS)!==Math.floor(now/FIB_MS))continue;
+    const symbol=x.instId.replace('-USDT-SWAP','USDT'),bars=data[x.instId],plans=[];
+    for(const days of [3,7]){
+      if(!fibFrames_(bars,now,days))continue;
+      report['F'+days]++;
+      const p=fibConfirm_(fibPlan_(bars,now,days,+x.last),bars);
+      if(p){
+        const btc=data['BTC-USDT-SWAP'];
+        if(btc&&btc.length>=5&&btc[btc.length-1].t===Math.floor(now/FIB_MS)*FIB_MS-FIB_MS&&btc[btc.length-5].t===btc[btc.length-1].t-4*FIB_MS){
+          const diff=btc[btc.length-1].c/btc[btc.length-5].c-1;
+          if(Number.isFinite(diff))p.btc='1H '+(diff*100).toFixed(2)+'% '+(!diff?'보합':(diff>0)===(p.dir==='LONG')?'동행':'역행 주의');
+        }
+        plans.push(p);
+      }
+    }
+    report.matched+=plans.length;
+    if(live&&plans.length){
+      try{report[fibDeliver_(env,pair.chatId,symbol,plans,Date.now(),bars)]++;}
+      catch(err){report.failed++;}
+    }
+  }
+  return report;
+}
+function fibTick_(){
+  if(rich300WatchMode_()!=='on'||rich300StrategyMode_()!=='on'||!fibHoursOpen_(Date.now()))return;
+  let report;
+  try{report=fibScan_(true);}catch(err){report={at:Date.now(),build:RICH300_BUILD,error:err.message==='tickers'?'tickers':'scan'};}
+  PropertiesService.getScriptProperties().setProperty('fib:last',JSON.stringify(report));
+  console.log(JSON.stringify(report));
+}
+
 // ── gas/Follow.gs ──
 /**
  * Opt-in 2-hour follow-up for Telegram "진입했어" signals.
@@ -6025,8 +6464,8 @@ function rich300FollowPhoto_(tgEnv, chatId, text, sid, image) {
 // Bitmap glyphs rasterized from Noto Sans CJK KR Bold (SIL OFL).
 function rich300ChartPng_(image) {
   const glyphs={"0":[15,0,0,0,0,0,0,0,992,2040,4092,3900,7708,7710,7710,7198,7198,7198,7198,7710,7710,7708,3900,4092,2040,992,0,0,0,0,0],"1":[15,0,0,0,0,0,0,0,480,504,508,504,448,448,448,448,448,448,448,448,448,448,448,8188,8188,8188,0,0,0,0,0],"2":[15,0,0,0,0,0,0,0,496,2044,2046,3854,3840,3584,3840,3840,1792,1920,960,992,496,248,124,8190,8190,8190,0,0,0,0,0],"3":[15,0,0,0,0,0,0,0,496,2044,4094,3852,3840,3840,3840,2016,1008,2032,3968,7680,7680,7684,7950,4094,2044,1016,0,0,0,0,0],"4":[15,0,0,0,0,0,0,0,3968,4032,4064,4064,4080,3952,3960,3900,3868,3870,8191,16383,16383,3840,3840,3840,3840,3840,0,0,0,0,0],"5":[15,0,0,0,0,0,0,0,4092,4092,4092,60,60,28,1020,2044,4092,7936,7680,7680,7680,7684,3854,4094,2044,504,0,0,0,0,0],"6":[15,0,0,0,0,0,0,0,2016,4080,8184,3196,60,30,286,2046,4094,7742,7710,7198,7198,7196,7740,4088,2032,992,0,0,0,0,0],"7":[15,0,0,0,0,0,0,0,8190,8190,8190,3584,1792,1920,896,960,960,448,480,480,480,224,224,224,240,240,0,0,0,0,0],"8":[15,0,0,0,0,0,0,0,1008,2040,4092,3612,3612,3612,3644,2040,1008,2040,3996,7710,7694,7182,7710,4092,4088,1008,0,0,0,0,0],"9":[15,0,0,0,0,0,0,0,496,2040,2044,3870,3614,7694,7694,7710,7966,8188,8184,7776,7680,3584,3852,2044,1020,504,0,0,0,0,0],"조":[23,0,0,0,0,0,0,524280,1048572,1048572,7680,7680,16128,32512,65472,127968,1040892,1032444,990780,7680,7680,7680,7680,2097150,2097150,2097150,0,0,0,0,0],"건":[23,0,0,0,0,393216,983040,991224,991228,991228,986624,986624,1044224,1046400,1046400,984032,983544,983294,983100,983068,983040,983264,224,224,224,1048544,1048544,1048544,0,0,0],"부":[23,0,0,0,0,0,0,491640,491640,524280,524280,524280,491640,491640,524280,524280,524280,0,0,2097150,2097150,2097150,7680,7680,7680,7680,7680,7680,7680,0,0],"유":[23,0,0,0,0,0,3584,65472,262128,508152,491640,458808,491640,508152,262128,65472,7680,0,2097150,2097150,2097150,123360,123360,123360,123360,123360,123360,123360,57792,0,0],"지":[23,0,0,0,0,0,983040,983040,999420,999420,999420,984000,984000,984000,984000,984000,985056,985056,987120,990840,999036,1014846,997406,995340,983040,983040,983040,983040,458752,0,0],"시":[23,0,0,0,0,0,983040,983040,984000,984000,984000,984000,984000,984000,984000,985056,985056,987104,987120,990840,1014908,1014846,995358,983044,983040,983040,983040,983040,0,0,0],"간":[23,0,0,0,0,196608,491520,495612,499708,495612,495104,495360,4165376,4163456,2065344,492528,492028,491646,491582,491524,491632,491632,112,112,112,524272,524272,524272,0,0,0],"점":[23,0,0,0,0,0,983040,999420,999420,999420,984000,1041344,1041376,1042400,987120,999292,998974,998430,987148,0,1048544,1048544,1048544,983264,983264,983264,1048544,1048544,524256,0,0],"검":[23,0,0,0,0,393216,983040,991228,987132,987132,986880,1048320,1046400,1042368,984032,983544,983294,983102,393228,524256,1048544,1048544,983264,983264,983264,983264,1048544,1048544,524256,0,0],"현":[23,0,0,0,0,393664,983488,983488,991230,991230,991230,1032320,1042416,1044472,986684,990748,1039900,1044028,1044472,985072,983168,983040,983264,224,224,1048544,1048544,1048544,0,0,0],"재":[23,0,0,0,0,786432,978944,978944,980990,980990,980990,979168,979168,979168,1044704,1044976,1044976,979952,979960,980920,982844,982814,980510,978956,978944,978944,978944,946176,917504,0,0],"평":[23,0,0,0,0,393216,983040,991230,991230,1040380,1036152,1036152,987000,1036152,1036152,1036152,999422,999422,987134,983040,65280,262080,524256,983280,983280,1016288,524256,130944,6144,0,0],"균":[23,0,0,0,0,0,524272,524280,524280,491520,491520,491520,491520,491520,491520,2097150,2097150,2097150,59136,59136,59136,59192,59192,56,56,524280,1048568,1048568,0,0,0],"가":[23,0,0,0,0,229376,491520,491520,499708,499708,495612,495104,495104,495360,2068224,4163456,4163456,492480,492512,492016,491768,491646,491582,491548,491524,491520,491520,491520,229376,0,0],"미":[23,0,0,0,0,458752,983040,991228,991228,991228,990748,990748,990748,990748,990748,990748,990748,990748,990748,990748,991228,991228,991228,983040,983040,983040,983040,983040,458752,0,0],"확":[23,0,0,0,0,448,491968,507902,507902,491520,493552,495608,2072124,4168732,4169276,495608,493552,491968,524286,524286,499710,196608,262128,524280,524280,491520,491520,491520,491520,0,0],"인":[23,0,0,0,0,393216,983040,984032,987128,987132,990780,990238,990238,990238,990238,990780,987132,985080,984032,983040,983264,983280,240,240,240,1048560,1048560,1048560,0,0,0],"손":[23,0,0,0,0,0,7680,7680,7680,16128,16128,65472,259056,1040892,495224,269832,7680,2097150,2097150,2097150,0,48,120,120,120,524280,524280,524280,0,0,0],"절":[23,0,0,0,0,393216,991228,999422,999422,983488,1041344,1041376,1042400,987120,999292,998974,990238,462860,524256,1048544,1048544,983040,1048544,1048544,480,224,1048544,1048544,1048544,0,0],"추":[23,0,0,0,0,0,7680,7680,524280,524280,524280,7680,16128,32640,65472,1045500,1040892,491640,0,2097150,2097150,2097150,7680,7680,7680,7680,7680,7680,7680,0,0],"천":[23,0,0,0,0,393216,983488,983488,991228,999422,999422,983488,1041344,1041376,1041376,985072,991096,999038,998462,989196,983040,983264,393440,224,224,1048544,1048544,1048544,0,0,0],"연":[23,0,0,0,0,393216,983040,984048,985080,1048572,1048092,1048094,990222,990238,1048094,1048380,1048572,985080,983520,983040,983040,983264,224,224,224,1048544,1048544,1048544,0,0,0],"장":[23,0,0,0,0,196608,491520,507902,507902,499708,491968,4162528,4162528,2066400,495600,499576,507518,506942,497694,229380,32640,131040,262128,491632,491632,508144,262112,131008,7168,0,0],"최":[23,0,0,0,0,393216,983936,983936,999420,1015804,1015804,984000,984000,985024,987104,990968,1015420,997436,996252,983936,983936,1014720,1015806,1015806,983550,983040,983040,983040,983040,0,0],"초":[23,0,0,0,0,0,7680,7680,7680,1048568,1048568,524280,7680,15872,16128,65472,259056,1040892,1015932,925208,7680,7680,7680,2097150,2097150,2097150,0,0,0,0,0],"계":[23,0,0,0,0,917504,978944,978944,979964,980988,980988,980864,982912,982912,982976,979904,979392,982496,982768,982648,979068,979006,978958,978948,978944,978944,978944,942080,917504,0,0],"획":[23,0,0,0,0,896,984000,1015804,1015804,983040,985056,991216,999032,998456,998456,991224,987120,984000,1015806,1015806,991230,393216,1048560,1048560,1048560,983040,983040,983040,458752,0,0],"체":[23,0,0,0,0,917504,979168,979168,979168,980988,980990,980990,979168,979168,982240,982256,982512,979440,979960,979896,980924,982814,982558,979980,978944,978944,978944,942080,917504,0,0],"결":[23,0,0,0,0,393216,987128,991228,1048572,1048064,1048320,986880,984960,1047520,1047032,1044734,983100,4,1048544,1048544,1048544,983040,1048544,1048544,524256,224,1048544,1048544,1048544,0,0],"별":[23,0,0,0,0,393216,986140,990748,1048092,1048572,1048572,991228,1048092,1048092,1048572,991228,991228,393216,524256,1048544,1048544,983040,1048544,1048544,480,224,1048544,1048544,1048544,0,0],"도":[23,0,0,0,0,0,0,524280,524280,524280,120,120,120,120,120,120,524280,524280,524280,7680,7680,7680,7680,2097150,2097150,2097150,0,0,0,0,0],"거":[23,0,0,0,0,393216,983040,983040,987132,987132,987132,986624,986880,986880,1048320,1046400,1046400,984000,984032,983536,983288,983166,983102,983070,983044,983040,983040,983040,983040,0,0],"래":[23,0,0,0,0,917504,946176,946176,947198,947198,947196,947072,947072,947072,1045502,1045502,1045502,946206,946206,946206,947742,948222,948222,946684,946176,946176,946176,946176,917504,0,0],"량":[23,0,0,0,0,196608,491520,495612,495612,4165628,4165120,2068476,495612,2068476,4161564,4175900,507900,507900,492540,229376,32640,131040,262128,491632,491632,508144,262112,65472,3072,0,0],"봉":[23,0,0,0,0,0,491640,491640,524280,524280,524280,491640,524280,524280,524280,7680,7680,2097150,2097150,2097150,0,131040,262128,508152,491640,508152,262128,131040,1024,0,0],"분":[23,0,0,0,0,0,491632,491640,524280,524280,524280,491640,491640,524280,524280,524280,0,2097150,2097150,2097150,7168,7168,7288,7288,120,524280,524280,524280,0,0,0],"배":[23,0,0,0,0,917504,946176,946176,948126,948126,948126,948126,948126,948222,1046526,1046526,1046430,948126,948126,948126,948222,948222,948222,946176,946176,946176,946176,946176,917504,0,0],"근":[23,0,0,0,0,0,0,524280,524280,524272,491520,491520,491520,491520,491520,229376,2097150,2097150,2097150,0,112,120,120,120,120,524280,1048568,1048568,0,0,0],"증":[23,0,0,0,0,0,524280,524280,524280,16128,32640,65472,1045500,1040892,1015932,262152,2097150,2097150,2097150,0,32640,131040,262128,491640,491640,508152,262128,131040,7680,0,0],"감":[23,0,0,0,0,196608,491520,495612,495612,495612,2068224,4165376,4163456,492480,492512,492028,491774,491582,229388,262128,524272,524272,491632,491632,491632,491632,524272,524272,262128,0,0],"소":[23,0,0,0,0,0,0,7680,7680,7680,7680,16128,16128,32640,62432,520696,1040636,1015932,400924,7680,7680,7680,7680,2097150,2097150,2097150,0,0,0,0,0],"혼":[23,0,0,0,0,3072,7680,1048572,1048572,1048572,0,65472,262128,246000,246000,262128,65472,7680,7680,2097150,2097150,2097150,48,120,120,120,524280,524280,524272,0,0],"양":[23,0,0,0,0,196608,491520,492528,2068472,2068476,2072094,498718,498702,2071582,2072094,2068476,495608,492528,491520,7168,131008,262112,508144,491632,491632,508144,262112,131008,7168,0,0],"음":[23,0,0,0,0,0,32640,131056,524272,491640,458872,491640,524280,131056,32640,0,2097150,2097150,2097150,0,262136,524280,524280,491640,491640,491640,524280,524280,524280,0,0],"상":[23,0,0,0,0,196608,491520,491968,491968,491968,492000,4162528,4162528,2066416,495608,507772,507454,498718,491532,196608,32640,131040,262128,491632,491632,508144,262112,131008,7168,0,0],"승":[23,0,0,0,0,0,7680,7680,7680,16128,32640,127968,1045500,1032444,458808,0,2097150,2097150,2097150,0,3072,65504,262128,508152,491640,491640,262128,131040,32640,0,0],"하":[23,0,0,0,0,196608,491968,491968,491968,507902,507902,507902,491520,492512,4163576,4165624,4169276,498716,498716,498716,499260,495608,493560,492512,491520,491520,491520,491520,229376,0,0],"락":[23,0,0,0,0,0,491520,495612,495612,495612,495104,4165376,4165628,2068476,491548,505884,507900,507900,492540,229376,0,524280,524280,524272,491520,491520,491520,491520,229376,0,0],"보":[23,0,0,0,0,0,0,458808,458808,458808,524280,524280,524280,458808,458808,458808,524280,524280,524280,7680,7680,7680,7680,2097150,2097150,2097150,0,0,0,0,0],"합":[23,0,0,0,0,197056,491968,507902,507902,507902,491520,4162528,4165624,2072572,498716,498716,499708,495608,493536,0,491632,491632,524272,524272,524272,491632,524272,524272,262128,0,0],"저":[23,0,0,0,0,393216,983040,983040,999422,999422,999420,984000,984000,1041344,1045440,1045472,985056,985072,986992,990840,998972,1014846,997406,987148,983040,983040,983040,983040,983040,0,0],"항":[23,0,0,0,0,229824,491968,491968,507902,507902,507902,2065376,4165624,4169724,498716,498716,499260,495608,493552,491520,3072,131008,262112,508144,491632,508144,262112,131008,2048,0,0],"격":[23,0,0,0,0,393216,983040,991228,991228,1048568,1048064,1048064,986880,984960,1046464,1047536,1047036,983166,983068,393216,524256,1048560,1048560,983040,983040,983040,983040,983040,983040,0,0],"과":[23,0,0,0,0,196608,491520,491520,499708,499708,499708,498688,498688,498688,498784,4168928,4168928,2071776,498912,491744,491744,507902,507902,495614,491520,491520,491520,491520,229376,0,0],"엇":[23,0,0,0,0,393216,983040,984048,985080,987132,990748,1047582,1047566,1047582,990750,986940,987132,985080,983520,989184,998400,15360,31744,32256,130944,1042400,2081776,983536,786464,0,0],"갈":[23,0,0,0,0,196608,495612,499708,495612,495104,2068224,4165376,4163456,492512,492024,491774,491582,4,524272,524272,524272,491520,524272,524272,262128,112,524272,524272,524272,0,0],"림":[23,0,0,0,0,393216,983040,987132,987132,987132,986624,987128,987132,987132,983068,995356,1015804,1015804,985084,393216,524256,1048544,1048544,983264,983264,983264,1048544,1048544,524256,0,0],"매":[23,0,0,0,0,917504,946176,946176,948222,948222,948222,948126,948126,948126,1046430,1046430,1046430,948126,948126,948126,948222,948222,948222,946176,946176,946176,946176,946176,917504,0,0],"수":[23,0,0,0,0,0,7680,7680,7680,15872,16128,32640,127968,1040892,1032444,983100,0,0,2097150,2097150,2097150,7680,7680,7680,7680,7680,7680,7680,7680,0,0],"우":[23,0,0,0,0,0,3072,65472,262128,508152,491640,458808,491640,508152,262128,65472,7680,0,2097150,2097150,2097150,7680,7680,7680,7680,7680,7680,7680,7680,0,0],"세":[23,0,0,0,0,917504,978944,979168,979168,979168,979168,979168,979168,982240,982240,982512,979440,979440,979960,980920,982972,982814,980494,978948,978944,978944,978944,942080,917504,0,0],"정":[23,0,0,0,0,393216,983040,999420,999420,999420,984000,1041344,1041376,1042400,987120,991096,999038,998462,987164,393216,65280,262080,524256,983280,983280,1016288,524256,130944,6144,0,0],"급":[23,0,0,0,0,0,524272,524280,524280,491520,491520,491520,491520,491520,2097150,2097150,2097150,0,196656,491640,491640,524280,524280,524280,491640,491640,524280,524280,524272,0,0],"약":[23,0,0,0,0,196608,491520,492528,2066424,2068476,2072094,498718,498702,2071582,2072094,2068476,495608,492528,491520,0,524280,524280,524272,491520,491520,491520,491520,491520,229376,0,0],"화":[23,0,0,0,0,196608,491968,491968,507902,507902,507902,491520,493552,495608,499260,4168764,4168764,2072444,495608,493552,492480,491968,524286,524286,499710,491520,491520,491520,491520,0,0],"리":[23,0,0,0,0,458752,983040,987132,991228,991228,990720,990720,990720,990720,991228,991228,987132,983100,983100,983100,1013820,1015804,1015804,985084,983040,983040,983040,983040,983040,0,0],"토":[23,0,0,0,0,0,0,524280,524280,524280,120,120,262136,262136,262136,120,120,524280,524280,524280,7680,7680,7680,2097150,2097150,2097150,0,0,0,0,0],"축":[23,0,0,0,0,3072,7680,524280,524280,524280,7680,16128,65472,1045500,1040892,1015868,0,2097150,2097150,2097150,7680,262136,524280,524280,491520,491520,491520,491520,491520,0,0],"익":[23,0,0,0,0,0,983040,984032,987128,987132,990748,990238,990238,990238,990748,991228,987128,984032,983040,0,524272,1048560,1048560,983040,983040,983040,983040,983040,458752,0,0],"잔":[23,0,0,0,0,0,491520,499708,507902,507902,491968,492480,2065376,4162528,4163568,495480,507516,506942,497694,491524,491520,491632,196720,112,112,524272,524272,524272,0,0,0],"일":[23,0,0,0,0,0,983488,985080,987132,990780,990238,990238,990238,990780,987132,985080,983488,0,1048560,1048560,1048544,983040,1048544,1048544,224,224,1048544,1048544,1048544,0,0],"판":[23,0,0,0,0,196608,491520,499708,499710,499710,495416,495416,4165432,4165432,2068280,495416,507704,507902,507902,491774,491520,491632,229488,112,112,524272,524272,524272,0,0,0],"단":[23,0,0,0,0,196608,491520,495612,495612,495612,491548,491548,4161564,4161564,2064412,505884,507900,507900,492540,491520,491632,491632,112,112,112,524272,524272,524272,0,0,0],"류":[23,0,0,0,0,0,524280,524280,524280,491520,491520,524280,524280,120,120,524280,524280,524280,0,2097150,2097150,2097150,123360,123360,123360,123360,123360,123360,57792,0,0],"이":[23,0,0,0,0,458752,983040,984032,985072,987128,986936,990780,990236,990236,990236,990238,990236,990236,990236,990780,986936,987128,985072,984032,983040,983040,983040,983040,458752,0,0],"탈":[23,0,0,0,0,196608,495612,495612,495612,491548,4163580,4165628,2068476,491548,507900,507900,507900,196608,262128,524272,524272,491520,524272,524272,112,112,524272,524272,524272,0,0],"돌":[23,0,0,0,0,0,262128,524280,524280,120,120,524280,524280,524272,7680,2097150,2097150,2097150,262128,524280,524280,491520,491520,524280,524280,120,524280,524280,524272,0,0],"파":[23,0,0,0,0,0,491520,491520,507902,507902,499710,495416,495416,495416,4165432,4165432,4165432,495416,495416,495416,507704,507902,507902,491774,491520,491520,491520,491520,229376,0,0],"후":[23,0,0,0,0,3072,7680,7680,1048572,1048572,1048572,0,131040,262128,508152,491640,508152,262128,131040,2048,2097150,2097150,2097150,7680,7680,7680,7680,7680,7680,0,0],"만":[23,0,0,0,0,196608,491520,495612,495614,495614,495134,495134,2067998,4165150,4165150,495134,495614,495614,495612,491520,491520,491632,112,112,112,524272,524272,524272,0,0,0],"목":[23,0,0,0,0,0,262128,524280,524280,491640,491640,491640,524280,524280,262128,7680,7680,2097150,2097150,2097150,0,524280,524280,524280,491520,491520,491520,491520,491520,0,0],"표":[23,0,0,0,0,0,0,524280,1048572,1048572,123360,123360,123360,123360,123360,123360,524280,1048572,1048572,57792,57792,57792,57792,2097150,2097150,2097150,0,0,0,0,0],"달":[23,0,0,0,0,0,491520,495612,495612,493564,4161564,4161564,2064412,505884,507900,507900,492540,0,524272,524272,524272,491520,524272,524272,112,112,524272,524272,524272,0,0],"종":[23,0,0,0,0,0,524280,524280,524280,16128,32640,131040,1045500,1032444,466488,7680,2097150,2097150,2097150,0,1024,131040,262128,508152,491640,508152,262128,131040,1024,0,0],"아":[23,0,0,0,0,229376,491520,492000,493560,493560,495420,495132,499230,499214,4169230,4168718,4169230,499214,499230,495132,495420,493560,493560,492000,491520,491520,491520,491520,229376,0,0],"위":[23,0,0,0,0,393216,983936,987120,991224,998520,997436,997436,997436,998520,991224,987120,984000,1014784,1015806,1015806,984062,983936,983936,983936,983936,983936,983936,983936,983040,0,0],"기":[23,0,0,0,0,393216,983040,983040,991228,991228,991228,990720,990720,986624,986624,986880,984960,984960,984000,984032,983536,983292,983166,983068,983044,983040,983040,983040,458752,0,0],"록":[23,0,0,0,0,0,524280,524280,524272,491520,524280,524280,120,120,524280,524280,524272,7680,2097150,2097150,2097150,0,524280,524280,524280,491520,491520,491520,458752,0,0],"비":[23,0,0,0,0,458752,983040,990236,990236,990236,990236,990236,990236,991228,991228,991228,990236,990236,990236,990236,990236,991228,991228,991228,983040,983040,983040,983040,458752,0,0],"용":[23,0,0,0,0,0,32640,131056,524280,491640,458872,491640,524280,262128,131040,123360,2097150,2097150,2097150,0,0,131040,262128,508152,491640,508152,262128,131040,3072,0,0],"율":[23,0,0,0,0,0,131040,262128,508152,491640,508152,262128,131040,0,2097150,2097150,2097150,57792,57792,524280,524280,524272,491520,524280,524280,120,524280,524280,524272,0,0],"전":[23,0,0,0,0,393216,983040,999420,999420,999420,984000,1041344,1041376,1042400,985072,987000,999036,998462,989212,983044,983040,983264,224,224,224,1048544,1048544,1048544,0,0,0],"실":[23,0,0,0,0,393216,984000,984000,984000,984000,984000,985056,985072,991224,999038,998462,997404,458756,524256,1048560,1048560,983040,1048544,1048544,224,224,1048544,1048544,1048544,0,0],"제":[23,0,0,0,0,917504,978944,978944,980990,980990,980990,979168,979168,982240,982240,982512,979440,979440,979960,979896,982972,982814,982542,979980,978944,978944,978944,942080,917504,0,0],"주":[23,0,0,0,0,0,0,524280,524280,524280,7680,16128,32640,127968,1041404,1032444,458808,0,2097150,2097150,2097150,7680,7680,7680,7680,7680,7680,7680,7680,0,0],"문":[23,0,0,0,0,0,262128,524280,524280,491640,491640,491640,524280,524280,524280,0,0,2097150,2097150,2097150,7168,7168,7288,120,120,524280,524280,524280,0,0,0],"모":[23,0,0,0,0,0,0,524280,524280,524280,458808,458808,458808,458808,458808,458808,524280,524280,524280,7680,7680,7680,7680,2097150,2097150,2097150,0,0,0,0,0],"멘":[23,0,0,0,0,393216,978944,978944,980988,980988,980988,980892,982940,982940,982940,980892,980988,980988,979964,978944,979168,946400,917728,224,224,1048544,2097120,2097120,0,0,0],"텀":[23,0,0,0,0,0,983040,987132,987132,987132,983068,1042428,1044476,1044476,983068,989212,991228,991228,984060,0,1048544,1048544,1048544,983264,983264,983264,1048544,1048544,524256,0,0],"A":[16,0,0,0,0,0,0,0,992,992,2016,2032,1904,3952,3704,3640,7736,7740,8188,16380,16382,15390,30750,30734,30735,30735,0,0,0,0,0],"B":[17,0,0,0,0,0,0,0,4092,8188,16380,15420,30780,14396,15420,8188,8188,16380,31804,28732,28732,28732,30780,32764,16380,4092,0,0,0,0,0],"C":[17,0,0,0,0,0,0,0,4032,16352,32752,14584,124,60,30,30,30,30,30,30,60,8316,14584,32760,16368,4032,0,0,0,0,0],"D":[18,0,0,0,0,0,0,0,2044,8188,16380,32316,30780,30780,61500,61500,61500,61500,61500,61500,30780,30780,32316,16380,8188,2044,0,0,0,0,0],"E":[16,0,0,0,0,0,0,0,8188,8188,8188,60,60,60,60,4092,4092,4092,60,60,60,60,60,8188,8188,8188,0,0,0,0,0],"F":[15,0,0,0,0,0,0,0,8188,8188,8188,60,60,60,60,60,4092,4092,4092,60,60,60,60,60,60,60,0,0,0,0,0],"G":[18,0,0,0,0,0,0,0,8128,32736,32752,14584,124,60,30,30,65054,65054,65054,61470,61500,61564,61944,65528,32736,8128,0,0,0,0,0],"H":[19,0,0,0,0,0,0,0,61500,61500,61500,61500,61500,61500,61500,65532,65532,65532,61500,61500,61500,61500,61500,61500,61500,61500,0,0,0,0,0],"I":[9,0,0,0,0,0,0,0,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,0,0,0,0,0],"J":[15,0,0,0,0,0,0,0,3840,3840,3840,3840,3840,3840,3840,3840,3840,3840,3840,3840,3840,1796,1950,2046,1020,504,0,0,0,0,0],"K":[17,0,0,0,0,0,0,0,30780,31804,15420,7740,3900,4028,1980,2044,2044,4092,4092,7804,7740,15420,30780,30780,61500,61500,0,0,0,0,0],"L":[15,0,0,0,0,0,0,0,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,8188,8188,8188,0,0,0,0,0],"M":[21,0,0,0,0,0,0,0,245820,245884,254076,254204,254204,258300,258556,258524,244188,244636,244668,237500,237372,233276,233276,233020,230972,229436,0,0,0,0,0],"N":[19,0,0,0,0,0,0,0,61500,61564,61564,61692,61692,61948,61916,62428,63420,63420,65340,60988,65084,64572,64572,63548,63548,61500,0,0,0,0,0],"O":[19,0,0,0,0,0,0,0,4032,16368,32760,63736,61500,122940,122910,122910,122910,122910,122910,122910,122940,61500,64760,32760,16368,4032,0,0,0,0,0],"P":[17,0,0,0,0,0,0,0,4092,8188,16380,31804,30780,30780,30780,30780,31804,16380,8188,2044,60,60,60,60,60,60,0,0,0,0,0],"Q":[19,0,0,0,0,0,0,0,4032,16368,32760,64760,61500,122940,122910,122910,122910,122910,122910,122910,122940,61500,63608,32760,16368,8128,3840,16128,261632,261120,258048],"R":[17,0,0,0,0,0,0,0,4092,16380,16380,31804,30780,30780,30780,31804,16380,8188,4092,3900,7740,7740,15420,31804,30780,63548,0,0,0,0,0],"S":[16,0,0,0,0,0,0,0,2016,8184,8188,7740,60,60,124,508,4088,8160,16256,15872,15360,15372,15932,8190,4092,2032,0,0,0,0,0],"T":[16,0,0,0,0,0,0,0,16382,16382,16382,448,448,448,448,448,448,448,448,448,448,448,448,448,448,448,0,0,0,0,0],"U":[19,0,0,0,0,0,0,0,61500,61500,61500,61500,61500,61500,61500,61500,61500,61500,61500,61500,61500,61564,31992,32760,16368,4032,0,0,0,0,0],"V":[16,0,0,0,0,0,0,0,30735,30735,14351,15390,15390,7198,7196,7740,7740,3640,3960,3960,1912,1904,2032,1008,992,992,0,0,0,0,0],"W":[23,0,0,0,0,0,0,0,3939855,1842702,1842718,1981982,1982238,1982238,933660,933660,947132,1012668,1012668,1012668,521144,516600,516600,516600,516600,246000,0,0,0,0,0],"X":[16,0,0,0,0,0,0,0,15390,15390,7740,7740,3960,3960,2032,2016,992,992,2032,2032,3960,3896,7740,7708,15390,31759,0,0,0,0,0],"Y":[15,0,0,0,0,0,0,0,15375,15375,7710,7710,3900,3900,1848,2040,1008,1008,480,480,480,480,480,480,480,480,0,0,0,0,0],"Z":[16,0,0,0,0,0,0,0,16380,16380,16380,7680,3840,3840,1920,960,960,480,240,240,120,124,60,16382,16382,16382,0,0,0,0,0],":":[9,0,0,0,0,0,0,0,0,0,0,0,24,60,60,60,28,0,0,0,0,24,60,60,60,28,0,0,0,0,0]," ":[6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],".":[9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,24,60,60,60,28,0,0,0,0,0],"-":[10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,254,254,254,0,0,0,0,0,0,0,0,0,0],"+":[15,0,0,0,0,0,0,0,0,0,0,448,448,448,448,448,8190,8190,8190,448,448,448,448,192,0,0,0,0,0,0,0],"/":[10,0,0,0,0,0,448,192,192,224,224,96,96,112,112,48,48,56,56,24,24,28,28,12,12,14,14,6,6,7,0],"%":[24,0,0,0,0,0,0,0,98424,114940,49614,57806,24966,29574,12678,997838,2070990,3788028,3787896,3196416,3196672,3195648,3785600,3785088,2064832,983232,0,0,0,0,0],"?":[13,0,0,0,0,0,0,496,1020,2046,1932,1792,1920,1920,960,480,480,240,240,112,0,96,240,248,240,112,0,0,0,0,0],"(":[10,0,0,0,0,0,96,224,112,112,56,56,56,60,28,28,28,28,28,28,28,28,28,60,56,56,56,112,112,224,96],")":[10,0,0,0,0,0,12,14,28,28,56,56,56,120,112,112,112,112,112,112,112,112,112,120,56,56,56,28,28,14,12],"_":[15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8191,8191,0]};
-  const c=image.chart,W=1080,H=1380,stride=W+1,p=new Uint8Array(stride*H);
-  const palette=['101521','EDF3FF','A3B3CB','273145','24CDA6','FF637B','78B6FF','FFC654','B59AFF','4DDDED','182131','291E2C','102D2B','156F67','9D4158','42536E'];
+  const c=image.chart,W=1080,H=c.fib?1680:c.footer&&c.footer.length?1680:1380,stride=W+1,p=new Uint8Array(stride*H);
+  const palette=c.fib?['0E1621','E8EDF3','93A1B3','1E2B3A','4ADE80','EF4444','60A5FA','FBBF24','A78BFA','4DDDED','131D2A','291E2C','102D2B','156F67','9D4158','42536E','22C55E','FFFFFF','2DD4BF','FB7185']:['101521','EDF3FF','A3B3CB','273145','24CDA6','FF637B','78B6FF','FFC654','B59AFF','4DDDED','182131','291E2C','102D2B','156F67','9D4158','42536E'];
   function box(x,y,w,h,k) {
     x=Math.round(x);y=Math.round(y);w=Math.ceil(w);h=Math.ceil(h);
     for(let j=Math.max(0,y);j<Math.min(H,y+h);j++)p.fill(k,j*stride+1+Math.max(0,x),j*stride+1+Math.min(W,x+w));
@@ -6051,49 +6490,114 @@ function rich300ChartPng_(image) {
       off+=g[0];
     }
   }
-  const fmt=n=>followLevelFmt(n,c.price), bars=c.bars, x=i=>38+i*23;
+  if(c.fib)Object.assign(glyphs,{"피":[23,0,0,0,0,0,0,0,0,983040,983040,999422,999422,999420,986744,986744,986744,986744,986744,986744,986744,986744,986744,1015416,1015806,1015806,983550,983040,983040,983040,983040],"공":[23,0,0,0,0,0,0,0,0,262128,524280,524280,491520,491520,491520,495360,233216,233216,3840,2097150,2097150,2097150,0,32640,131040,262136,491640,491576,508152,262128,65504],"형":[23,0,0,0,0,0,0,0,393664,983488,991230,991230,991230,1032192,1041376,1042424,987132,986652,1039900,1044028,1044472,985072,983040,399360,262016,524256,1016288,983280,1016288,524256,262016],"스":[23,0,0,0,0,0,0,0,0,0,7680,7680,7680,7680,7936,16128,32640,62400,259056,1040892,1032316,983100,0,0,0,0,2097150,2097150,2097150,0,0],"윙":[23,0,0,0,0,0,0,0,393216,985056,991216,991224,998456,997436,998520,991224,987120,983040,1014784,1015806,1015806,984060,984000,400320,131008,524256,492016,983280,983280,524256,262080],"진":[23,0,0,0,0,0,0,0,0,983040,999420,999420,999420,984000,984000,984000,985056,985056,987120,999036,1014846,997404,983052,983040,983280,240,240,240,1048560,1048560,1048560],"입":[23,0,0,0,0,0,0,0,458752,983488,985080,987132,990780,990238,990238,990238,990238,990780,987132,985080,983488,0,983264,983264,1048544,1048544,1048544,983264,983264,1048544,1048544],"중":[23,0,0,0,0,0,0,0,0,524280,524280,524280,16128,32640,131040,1045500,1032444,458808,0,2097150,2097150,2097150,7680,7680,131040,262128,508152,491640,508152,262128,131040],"첩":[23,0,0,0,0,0,0,0,448,983488,983488,999422,999422,991228,1040832,1041376,1042400,987120,999292,998974,998430,393228,393440,983264,1048544,1048544,1048544,983264,983264,1048544,1048544],"구":[23,0,0,0,0,0,0,0,0,0,524280,524280,524280,491520,491520,491520,491520,491520,229376,229376,2097150,2097150,2097150,7680,7680,7680,7680,7680,7680,7680,7680],"회":[23,0,0,0,0,0,0,0,393600,984000,984000,1015806,1015806,1015804,983040,987104,991224,998520,998456,998456,999032,991224,987120,984000,984000,1015806,1015806,991230,983040,983040,983040],"복":[23,0,0,0,0,0,0,0,0,491640,491640,524280,524280,524280,491640,524280,524280,524280,7680,7680,2097150,2097150,2097150,0,262136,524280,524280,491520,491520,491520,491520],"반":[23,0,0,0,0,0,0,0,196608,491520,495132,495134,495134,495614,495614,4165630,4165150,2067998,495134,495614,495614,495614,491520,491520,491632,229488,112,112,524272,524272,524272],"등":[23,0,0,0,0,0,0,0,0,524272,524280,524280,120,120,120,524280,524280,524272,0,2097150,2097150,2097150,0,32640,131040,262128,491640,491640,508152,262128,65504],"준":[23,0,0,0,0,0,0,0,0,524280,524280,524280,16128,16128,32640,127968,1040892,1032444,458808,0,2097150,2097150,2097150,7168,7168,7288,7288,120,524280,524280,524280],"포":[23,0,0,0,0,0,0,0,0,0,524280,1048572,1048572,123360,123360,123360,123360,123360,123360,524280,1048572,1048572,7680,7680,7680,7680,2097150,2097150,2097150,0,0],"함":[23,0,0,0,0,0,0,0,197056,491968,507902,507902,507902,491520,2065376,4165624,4169724,498716,498716,499260,495608,493552,229376,262128,524272,524272,491632,491632,491632,524272,524272],"테":[23,0,0,0,0,0,0,0,917504,978944,978944,979966,979966,979966,978974,978974,978974,982526,982526,982526,978974,978974,978974,978974,980990,980990,979452,978944,978944,978944,946176],"트":[23,0,0,0,0,0,0,0,0,0,524272,524280,524280,120,120,262136,262136,262136,120,120,524280,524280,524280,0,0,0,2097150,2097150,2097150,0,0],"의":[23,0,0,0,0,0,0,0,393216,983040,984000,987120,991224,998524,997436,997404,997404,997436,998524,991224,987120,984000,983040,983040,1015806,1015806,991230,983040,983040,983040,983040],"금":[23,0,0,0,0,0,0,0,0,524272,524280,524280,491520,491520,491520,491520,491520,229376,2097150,2097150,2097150,0,0,524280,524280,524280,491640,491640,491640,524280,524280],"!":[9,0,0,0,0,0,0,0,0,0,56,56,56,56,56,56,56,56,56,56,56,56,56,0,16,60,124,124,56,0,0],"\"":[14,0,0,0,0,0,0,0,0,0,1820,3900,3900,3900,3900,3900,1820,1560,1560,0,0,0,0,0,0,0,0,0,0,0,0],"#":[14,0,0,0,0,0,0,0,0,0,0,3168,3696,3696,3632,1584,16382,16382,1848,1848,1848,1848,8190,8190,792,792,792,796,924,0,0],"$":[14,0,0,0,0,0,0,0,192,192,192,992,2040,4092,1596,28,60,60,252,1008,2016,3968,3840,7680,7680,3868,4094,2044,1008,192,192],"&":[18,0,0,0,0,0,0,0,0,0,0,992,2032,4088,3640,3640,1848,2040,1008,114936,123388,58366,63454,32654,32526,65054,131070,131068,115696,0,0],"'":[8,0,0,0,0,0,0,0,0,0,28,60,60,60,60,60,28,24,24,0,0,0,0,0,0,0,0,0,0,0,0],"*":[12,0,0,0,0,0,0,0,0,64,96,96,2044,2046,1020,240,504,920,280,0,0,0,0,0,0,0,0,0,0,0,0],",":[8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,60,60,124,124,112,56],";":[8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,24,60,60,60,28,0,0,0,0,0,60,60,124,124,112,56],"<":[14,0,0,0,0,0,0,0,0,0,0,0,0,0,6144,7680,8128,4080,510,62,62,510,4080,8128,7680,6144,0,0,0,0,0],"=":[14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8190,8190,8190,0,0,0,0,8190,8190,8190,0,0,0,0,0,0],">":[14,0,0,0,0,0,0,0,0,0,0,0,0,0,6,30,254,1020,8160,7936,7936,8160,1020,254,30,6,0,0,0,0,0],"@":[24,0,0,0,0,0,0,0,0,0,0,130560,524160,1019840,1835488,3670128,3670072,7453752,7470620,7470876,7456526,7398286,7398286,3203982,3728270,1965966,2096908,495388,60,120,49648],"~":[14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,2172,7678,8174,3972,512,0,0,0,0,0,0,0,0],"·":[14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,448,480,480,480,192,0,0,0,0,0,0,0,0],"×":[24,0,0,0,0,0,0,0,0,0,0,0,262176,917616,983280,492000,246720,124800,65280,32256,15360,32256,65280,124800,246720,492000,983280,393312,0,0,0],"−":[14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8190,8190,8190,0,0,0,0,0,0,0,0,0],"고":[22,0,0,0,0,0,0,0,0,0,524280,524280,524280,458752,458752,458752,458752,458752,460544,493312,493312,493312,493312,231168,1792,1792,2097150,2097150,2097150,0,0],"관":[22,0,0,0,0,0,0,0,196608,491520,499708,507900,507900,498688,498688,2071776,4168928,4168928,491744,507104,524286,507902,491774,491520,491632,458864,112,112,524272,1048560,1048560],"권":[22,0,0,0,0,0,0,0,0,983040,999416,999416,999416,998400,990208,990208,1006592,1015806,1015806,984062,984000,1045440,1045440,1041344,983280,917616,112,112,1048560,2097136,2097136],"님":[22,0,0,0,0,0,0,0,393216,983040,983100,983100,983100,983100,983100,983100,983100,1013820,1015804,1015804,984060,458752,524256,1048560,1048560,983280,983280,983280,983280,1048560,1048560],"레":[22,0,0,0,0,0,0,0,917504,978944,978944,979966,979966,979964,979904,979904,982976,983038,983038,979454,978974,978974,978974,980990,980990,980990,978944,978944,978944,978944,942080],"무":[22,0,0,0,0,0,0,0,0,0,524280,524280,524280,491640,491640,491640,524280,524280,524280,0,0,2097150,2097150,2097150,7680,7680,7680,7680,7680,7680,7680],"물":[22,0,0,0,0,0,0,0,0,262128,524280,524280,491640,491640,524280,524280,262128,0,2097150,2097150,2097150,7680,524280,524280,524272,491520,524280,524280,120,524280,524280],"버":[22,0,0,0,0,0,0,0,393216,983040,986652,990748,990748,990748,990748,990748,991228,1048572,1048572,1048092,990748,990748,990748,991228,991228,991228,983040,983040,983040,983040,983040],"생":[22,0,0,0,0,0,0,0,917504,946176,946400,946400,946400,946400,1044704,1044976,1044976,947192,950204,950078,947742,946188,917504,130816,524224,1048544,983264,917728,1016800,524224,262016],"선":[22,0,0,0,0,0,0,0,393216,983040,983488,983488,983488,1045440,1045440,1045472,985056,985072,991096,999036,998462,989212,983044,983040,983264,393440,224,224,1048544,1048544,1048544],"성":[22,0,0,0,0,0,0,0,393216,983040,984000,984000,984000,1045440,1045440,1045472,985056,987120,999288,999038,998462,987148,393216,65280,262080,524256,983280,983280,1016288,524256,262016],"심":[22,0,0,0,0,0,0,0,393216,983488,984000,984000,984000,984000,984032,985056,987120,991096,999038,998462,997404,983040,0,1048560,1048560,1048560,983280,983280,983280,1048560,1048560],"영":[22,0,0,0,0,0,0,0,393216,983040,984048,1048568,1048572,1048094,990238,990222,990238,1048094,1048572,1048568,984048,983040,6144,130944,524256,492000,983280,983280,492000,524256,130944],"왕":[22,0,0,0,0,0,0,0,491520,492512,495608,499708,498716,498716,2071580,4169724,4165624,493536,491968,507902,524286,495614,491520,3072,131008,262128,508144,491640,508144,262128,131008],"외":[22,0,0,0,0,0,0,0,393216,983040,985056,991216,991224,998460,997436,997404,997404,998460,999416,991224,987104,984000,984000,984000,1015806,1015806,991230,983040,983040,983040,983040],"은":[22,0,0,0,0,0,0,0,0,7680,131040,262128,508152,491640,491640,508152,262128,131040,7680,0,2097150,2097150,2097150,0,48,120,120,120,524280,524280,524280],"적":[22,0,0,0,0,0,0,0,393216,983040,999420,999420,999420,984000,1041344,1041376,1042400,987120,999292,998974,998430,987148,393216,524256,1048560,1048560,983040,983040,983040,983040,983040],"직":[22,0,0,0,0,0,0,0,393216,983040,999420,999420,999420,984000,984000,985056,985056,987120,999032,1014910,997436,987148,458752,524272,1048560,1048560,983040,983040,983040,983040,983040],"차":[22,0,0,0,0,0,0,0,196608,491968,491968,491968,499710,507902,507902,491968,491968,4162016,4162528,4162528,492528,493552,495480,499260,507454,498718,497676,491520,491520,491520,491520],"폭":[22,0,0,0,0,0,0,0,0,524280,524280,524280,123360,123360,123360,123360,524280,524280,524280,7680,2097150,2097150,2097150,0,262136,524280,524280,491520,491520,491520,491520],"효":[22,0,0,0,0,0,0,0,0,7680,7680,1048572,1048572,1048572,0,32640,131040,262128,229496,491640,491640,262128,131040,65472,57792,57792,57792,2097150,2097150,2097150,0]});
+  const fmt=n=>c.fib?fibDisplay_(n):followLevelFmt(n,c.price), bars=c.bars, x=i=>38+i*23;
   const accent=c.danger?5:c.protect?7:c.target?9:c.action==='조건부 유지'?4:7;
+  const entry=c.fib&&fibEntryView_(c.fib[0]),dirColor=c.dir==='LONG'?16:5;
+  function card(x,y,w,h,r,k){
+    box(x,y+r,w,h-2*r,k);
+    for(let i=0;i<r;i++){
+      const d=Math.ceil(r-Math.sqrt(r*r-(r-i)*(r-i)));
+      box(x+d,y+i,w-2*d,1,k);box(x+d,y+h-i-1,w-2*d,1,k);
+    }
+  }
+  if(entry){
+    const name=c.symbol.replace(/USDT$/,''),badge=Math.min(365,46+name.length*40);
+    text(24,55,name,56,1,badge-32);
+    card(badge,26,170,64,32,dirColor);
+    text(badge+25,54,c.dir,36,17,125);
+    text(1056,48,c.fib.map(a=>FIB_NAMES[a.strategy]).join(' / '),30,dirColor,498,true);
+    text(1056,92,'15분봉 확정 · OKX 선물',22,2,390,true);
+    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
+    entryCards(entry,dirColor,1).forEach(([label,value,color],i)=>{
+      const cx=24+349*i;
+      card(cx,168,333,118,16,10);
+      text(cx+20,194,label,22,2,290);text(cx+20,242,value,48,color,290);
+    });
+  }else{
   text(28,42,'COIN RADAR  /  15M',26,6,430);
   text(1050,42,c.time+' KST   /   2시간 점검',26,2,480,true);
   text(28,111,c.symbol+'  '+c.dir,46,1,615);
   box(671,73,381,76,accent);text(700,110,c.action,39,0,329);
   text(28,191,'현재 '+fmt(c.price),36,1,510);
   text(1050,191,c.avg?'평균가 '+fmt(c.avg):'평균가 미확인',31,2,478,true);
-  const levels=[['손절',c.stop,5],['추천',c.entry,6],['평균',c.avg,8],['TP1',c.tp1,4],['TP2',c.tp2,4],['연장',c.target,9],['현재',c.price,1]].filter(a=>Number.isFinite(a[1])&&a[1]>0);
+  }
+  const levels=entry?[['손절 기준',c.stop,5],['진입 관심가',c.entry,7],['1차 목표',c.tp1,4],['2차 목표',c.tp2,4]]:
+[['손절',c.stop,5],['추천',c.entry,6],['평균',c.avg,8],['TP1',c.tp1,4],['TP2',c.tp2,4],['연장',c.target,9],['현재',c.price,1]].filter(a=>Number.isFinite(a[1])&&a[1]>0);
   const all=levels.map(a=>a[1]).concat(bars.map(b=>b.h),bars.map(b=>b.l),c.ema20,c.ema50);
+  if(c.fib)for(const a of c.fib)all.push(a.lo,a.hi,a.stop,a.tp1,a.tp2);
   const hi=Math.max.apply(null,all),lo=Math.min.apply(null,all);
-  const y=n=>Math.round(307+(hi-n)*506/(hi-lo||1));
+  const y=n=>Math.round((entry?335:307)+(hi-n)*(entry?555:506)/(hi-lo||1));
+  if(!entry){
   text(28,250,'EMA 20',23,7,145);text(163,250,c.ema50.length?'EMA 50':'EMA 50 -',23,8,152);
   text(1050,250,'최초 계획  /  체결 별도 확인',23,2,460,true);
+  }
   const start=c.avg||c.entry;
   for(const a of [[c.stop,11],[c.tp2||c.tp1,12]])if(a[0]&&(a[0]-start)*(c.dir==='LONG'?1:-1)*(a[1]===11?-1:1)>0)
     box(x(20),Math.min(y(start),y(a[0])),753-x(20),Math.abs(y(start)-y(a[0])),a[1]);
-  for(let j=0;j<9;j++)box(24,285+j*69,729,1,3);
+  for(let j=0;j<9;j++)box(24,(entry?317:285)+j*69,729,1,3);
   for(let j=0;j<32;j+=6)box(x(j),285,1,690,3);
+  if(c.fib)c.fib.forEach((a,i)=>{
+    box(24,y(a.hi),729,Math.max(3,y(a.lo)-y(a.hi)),i?15:13);
+    line(24,y(a.lo),751,y(a.lo),i?8:7,2);
+    line(24,y(a.hi),751,y(a.hi),i?8:7,2);
+  });
   const sorted=levels.sort((a,b)=>b[1]-a[1]);
-  let last=244;
+  const gap=entry?84:52;let last=244;
   sorted.forEach(a=>{
-    const py=y(a[1]);a[3]=Math.max(py,last+52);last=a[3];
+    const py=y(a[1]);a[3]=Math.max(py,last+gap);last=a[3];
     for(let j=24;j<754;j+=16)box(j,py,9,2,a[2]);
   });
-  last=884;
+  last=entry?990:884;
   for(let i=sorted.length-1;i>=0;i--){
-    const a=sorted[i],py=Math.min(last-52,a[3]);last=py;
+    const a=sorted[i],py=Math.min(last-gap,a[3]);last=py;
+    if(entry){
+      line(754,y(a[1]),782,py,a[2],2);
+      card(784,py-36,272,74,10,a[2]);card(786,py-34,268,70,8,0);
+      text(796,py-17,a[0],20,a[2],130);
+      if(a[1]!==c.entry)text(1044,py-17,entryReturn(entry,a[1]),22,1,110,true);
+      text(796,py+13,fmt(a[1]),26,1,245);
+      continue;
+    }
     line(754,y(a[1]),782,py,a[2],2);box(784,py-23,270,46,a[2]);
     text(794,py,a[0],26,0,68);text(1044,py,fmt(a[1]),28,0,179,true);
   }
   const maxVol=Math.max(1e-20,...bars.map(b=>b.v),...c.ma.map(v=>v||0));
-  const vy=v=>973-105*v/maxVol;
+  const bottom=entry?1050:973,vy=v=>bottom-105*v/maxVol;
   bars.forEach((b,i)=>{
-    const k=b.c>=b.o?4:5;
+    const k=entry?(b.c>=b.o?18:19):b.c>=b.o?4:5;
     box(x(i)-1,y(b.h),3,Math.max(2,y(b.l)-y(b.h)),k);
     box(x(i)-7,Math.min(y(b.o),y(b.c)),15,Math.max(3,Math.abs(y(b.c)-y(b.o))),k);
-    box(x(i)-7,vy(b.v),15,973-vy(b.v),i>=28?k:k===4?13:14);
+    box(x(i)-7,vy(b.v),15,bottom-vy(b.v),entry||i>=28?k:k===4?13:14);
   });
   function plot(arr,map,k){for(let i=1;i<arr.length;i++)if(arr[i-1]!=null&&arr[i]!=null)line(x(i-1),map(arr[i-1]),x(i),map(arr[i]),k,3);}
   plot(c.ema20,y,7);plot(c.ema50,y,8);plot(c.ma,vy,7);
-  for(let i=0;i<32;i+=6)text(x(i)-15,1000,image.labels[i],22,2,82);
-  text(789,891,'거래량',27,1,258);text(789,934,'20봉 평균',24,7,258);
+  for(let i=0;i<32;i+=6)text(x(i)-15,entry?1075:1000,image.labels[i],22,2,82);
+  text(789,entry?975:891,'거래량',27,1,258);text(789,entry?1018:934,'20봉 평균',24,7,258);
+  if(c.fib){
+    text(24,1123,'진입 근거',30,1,240);
+    text(1054,1123,c.fib.length===2?'상단 차트 가격선은 3일 기준':'진입가 기준 · 비용 제외',23,2,690,true);
+    c.fib.forEach((a,i)=>{
+      const top=1157+i*251,k=a.dir==='LONG'?16:5,long=a.dir==='LONG',ev=fibEntryView_(a);
+      card(24,top,1030,237,14,10);box(24,top+6,6,225,k);
+      text(48,top+28,FIB_NAMES[a.strategy]+' '+a.dir,28,k,485);
+      text(1024,top+28,'비용 반영 손익비 1:'+a.rr.toFixed(2),26,1,450,true);
+      text(48,top+72,a.reason+' · 거래량 ×'+a.volume.toFixed(2)+' · 지지 '+fmt(long?a.support.value:a.first.value)+' / 저항 '+fmt(long?a.first.value:a.support.value),26,1,978);
+      text(48,top+116,ev.ratios,26,1,978);
+      text(48,top+159,ev.zone+' · 진입 '+fmt(a.entry),27,7,978);
+      [['손절',a.stop,5],['1차',a.tp1,4],['2차',a.tp2,4]].forEach(([label,v,col],j)=>{
+        text(48+j*331,top+204,label+' '+fmt(v)+' ('+entryReturn(ev,v)+')',25,col,318);
+      });
+    });
+    if(c.fib.length===1){
+      const a=c.fib[0],side=a.dir==='LONG'?'저항':'지지';
+      text(32,1442,'1차 근거  '+a.first.tf+' '+side+' '+fmt(a.first.value)+' 직전',27,1,990);
+      text(32,1491,'2차 근거  '+a.second.tf+' '+side+' '+fmt(a.second.value)+' 직전',27,1,990);
+      text(32,1554,'무효화  /  손절 기준 '+fmt(a.stop)+' 도달',27,5,990);
+      text(32,1614,'판단 보조용 · 주문 권고 아님 · 왕복 비용 0.15% 가정',24,2,995);
+    }
+    return rich300PackPng_(p,W,H,palette);
+  }
   box(24,1034,1030,236,10);
   for(let i=0;i<3;i++){
     const r=c.ratios[i],left=49+340*i;
@@ -6109,6 +6613,13 @@ function rich300ChartPng_(image) {
   text(1026,1224,'CMF  '+(c.cmf==null?'-':c.cmf.toFixed(2)),25,1,296,true);
   text(28,1321,'지지  '+(c.support?fmt(c.support):'-'),30,4,482);
   text(1050,1321,'저항  '+(c.resistance?fmt(c.resistance):'-'),30,5,482,true);
+  if(c.footer&&c.footer.length){
+    box(24,1360,1030,290,10);
+    c.footer.slice(0,5).forEach((s,i)=>{
+      text(48,1390+i*53,s,29,i===2?5:i===0?accent:1,980);
+      if(i===0)box(48,1418,980,1,3);
+    });
+  }
   return rich300PackPng_(p,W,H,palette);
 }
 // Indexed PNG with fixed-Huffman DEFLATE, distance-one runs. Filter bytes are zero.

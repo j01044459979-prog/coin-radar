@@ -52,3 +52,16 @@ test('Apps Script 경로: 입력이 있으면 tg:act 에 요약만 남고(?p=tg 
   const raw = g.P.getProperty('tg:act'); assert.doesNotMatch(raw, new RegExp(String(OWNER))); assert.doesNotMatch(raw, /테스트/);
   const html = g.ctx.doGet({ parameter: { p: 'tg' } }).html.replace(/<[^>]+>/g, ' '); assert.match(html, /마지막 입력 처리: \d+분 전 · 처리 1/); assert.match(html, /버튼 응답 성공 1 \/ 만료 0 \/ 실패 0/);
 });
+
+import {storeCreate} from '../lib/store.mjs';
+test('combined fib photo keeps the unanswered strategy and independent ledger rows',()=>{
+ const x=setup(),m={chat_id:OWNER,message_id:506},caption='3일 피보 공격형 / 7일 피보 스윙형';
+ for(const strategy of ['F3','F7'])storeCreate(x.mem.env,'signal',{strategy,sid:strategy+'-BTCUSDT-123',symbolId:'BTCUSDT',signalAt:x.env.now(),entry:'100',dir:'LONG',stop:'99',tp1:'103',tp2:'105'},{actor:'fib'});
+ x.tele.click(OWNER,m,'r1:F3-BTCUSDT-123:e',{photo:true,caption});tgPoll(x.env);
+ const e=x.tele.edits.at(-1);
+ assert.equal(e.viaCaption,true);assert.match(e.caption,/3일 진입 확인/);
+ assert.equal(e.reply_markup.inline_keyboard[0][1].callback_data,'r1:F7-BTCUSDT-123:w');
+ x.tele.click(OWNER,m,'r1:F7-BTCUSDT-123:w',{photo:true,caption:e.caption});tgPoll(x.env);
+ assert.equal(x.tele.edits.at(-1).reply_markup.inline_keyboard.length,0);
+ assert.equal(count(x,'response'),2);assert.equal(count(x,'fill'),0);
+});

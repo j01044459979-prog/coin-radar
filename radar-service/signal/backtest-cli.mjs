@@ -36,7 +36,13 @@ const queue = [...ids]; await Promise.all([0, 1].map(async () => { while (queue.
 if (skipped.length) console.log('SKIPPED ' + skipped.join(' | '));
 const btc = data.BTCUSDT ?? null;
 if (!btc) { console.log('BTC 데이터가 없어 중단'); process.exit(1); }
-const result = runSignalBacktest(data, btc);
+const comparison=process.argv.includes('--structure-comparison');
+const result = runSignalBacktest(data, btc, comparison?{minRR:1.2,pairedStructure:true}:{});
+if(comparison){
+ const newModel=runSignalBacktest(data,btc,{minRR:1.2,structure:true});
+ result.structureReplay={events:newModel.events,cohorts:newModel.cohorts,stopAudit:newModel.stopAudit};
+ console.log('STRUCTURE_COMPARISON '+JSON.stringify({paired:result.structureComparison,fullReplay:result.structureReplay}));
+}
 const { raw, ...summary } = result;
 console.log(renderSignalReport(result, { note: `OKX USDT 무기한 거래대금 상위 ${Object.keys(data).length}종목, 확정 15분봉에서 1H·4H 집계 (생존 편향 있음)` }));
 console.log('JSON ' + JSON.stringify({ ...summary, coinList: Object.keys(data), skipped }));

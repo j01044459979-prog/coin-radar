@@ -13,7 +13,8 @@ import { collect15, collect5 } from './collect.mjs';
 import { evaluateMomentum5m, momentumMessage, momentumMode, allocateLongSlots, MOM5 } from './momentum5m.mjs';
 import { ema as emaSeries } from '../opportunity/indicators.mjs';
 import { evaluateSignal, M15, SIG } from './evaluate.mjs';
-import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary } from './independent-entry.mjs';
+import {structureMode,structureCohort} from './structure-targets.mjs';
+import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary, isResearchRoute, researchMode, researchGate, researchSummary } from './independent-entry.mjs';
 import { btcContext, btcContextLines } from './btc-context.mjs';
 import { briefingSymbols } from './top5-briefing.mjs';
 import { btcGate, btcGateMode, btcGateLines } from './btc-gate.mjs';
@@ -209,7 +210,7 @@ export function expandedWatchlist(state, sg, now, paper = null, marketPool = nul
 }
 
 export async function signalStep({ now, state, observeFrames = null, env = process.env, fetcher = fetch, send = null, save = async () => {}, log = () => {}, collectHour = collectOpportunity, collectM15 = collect15, collectM5 = collect5, collectDerivatives = collectBtcDerivatives, sendPhoto = null, renderChart = renderSignalChart, analyze = analyzeCoin, paperRunner = paperStep, marketScan = scanSignalMarket, force = false, gapMs = 260, budgetMs = 60000, deadline = Infinity, clock = Date.now, scanAll = false, topN = 20, checkpoint = null } = {}) {
-  const cfg = signalSettings(env), mode = cfg.mode, fibSetting = fibMode(env), emaEnabled = String(env.RADAR_EMA_PULLBACK ?? '').toLowerCase() === 'on';
+  const cfg = signalSettings(env), structure=structureMode(env), mode = cfg.mode, fibSetting = fibMode(env), emaEnabled = String(env.RADAR_EMA_PULLBACK ?? '').toLowerCase() === 'on';
   // Independent opt-in for *new live* EMA alerts. Paper tracking and prior alert invalidations stay active.
   const shortPaperOnly = String(env.RADAR_SHORT_TF_PAPER_ONLY ?? 'off').toLowerCase() === 'on';
   const compareTf = shortPaperOnly || String(env.RADAR_TF_COMPARISON ?? '').toLowerCase() === 'on';
@@ -225,7 +226,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   if (emaEnabled) sg.emaCoins ??= {};
   if (now < sg.retryAt) return { mode, skipped: 'backoff', until: sg.retryAt };
   const paperOn = cfg.paper || shortPaperOnly, paper = paperOn ? normalizePaper(sg.paper) : null;
-  const indMode=independentMode(env), indOpen=Array.isArray(paper?.independent?.open)?paper.independent.open:[];
+  const indMode=independentMode(env), pilotMode=researchMode(env), indOpen=Array.isArray(paper?.independent?.open)?paper.independent.open:[];
   const comparison = compareTf ? comparisonOpen(paper?.comparison) : [];
   const watchPaper = comparison.length || indOpen.length ? {...paper,open:[...(paper?.open??[]),...comparison,...indOpen]} : paper;                    // 모의매매 추적(기본 off)
   let saveError = null;
@@ -245,7 +246,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const watch = scanAll ? null : expandedWatchlist(state, sg, now, watchPaper, market?.symbols, coverageLimit, emaEnabled, env, market);
   if (!scanAll && !watch.length) return { mode, skipped: 'no-watchlist' };
 
-  const base = { mode, watching: watch?.length ?? 0, analyzed: 0, candidates: 0, observing: 0, invalidated: 0, pending: 0, excluded: 0,
+  const base = { mode, targetModel:structure?'structure-v1':'legacy', watching: watch?.length ?? 0, analyzed: 0, candidates: 0, observing: 0, invalidated: 0, pending: 0, excluded: 0,
     calls: market?.calls ?? 0, marketPool: market?.symbols?.length ?? 0, marketEligible: market?.eligible ?? null, marketError, coverageLimit, expandedCoverage: expandedCoverage(env),
     sendError: null, saveError: null, sentMessages: 0, held: 0, timedOut: false };
   const hourData = await collectHour({ fetcher, now, ids: watch ? watch.map(instOf) : null, topN, budgetMs, gapMs, shouldStop: () => clock() > deadline });
@@ -271,7 +272,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     if (entry.status !== 'fresh') { rows.push({ symbol, instId, why: entry.reason ?? entry.status, pending: entry.status === 'pending' }); continue; }
     rows.push({ symbol, instId, a: analyze(entry.c1h, entry.c4h, hourData.btc4h), c1h: entry.c1h,
       ...(emaEnabled ? { ema: emaSetup(entry.c1h, entry.c4h, now, track('ema')) } : {}),
-      c4h: entry.c4h, independent: indMode==='off'?[]:independentSetups(entry.c1h,entry.c4h,now,sg.accumulation?.breakouts?.[symbol]) });
+      c4h: entry.c4h, independent: indMode==='off'?[]:independentSetups(entry.c1h,entry.c4h,now,sg.accumulation?.breakouts?.[symbol],{research:pilotMode!=='off'&&paperOn,structure}) });
   }
   if (observeFrames) {
     try { observeFrames(Object.fromEntries(rows.filter(r=>r.c4h).map(r=>[r.symbol,r.c4h]))); }
@@ -285,7 +286,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
 
   // 판정·전이 (동기 계산)
   const items = [], commitNow = {}, emaCommitNow = {}, lines = [], evaluations = [], barsMap = {}, higherEvaluations = {'15m':[],'1H':[],'4H':[]};
-  const independentRows=[]; base.independent={mode:indMode,setups:rows.reduce((n,r)=>n+(r.independent?.length??0),0),candidates:0,selected:0,conflicts:0};
+  const independentRows=[]; base.independent={mode:indMode,setups:rows.reduce((n,r)=>n+(r.independent?.length??0),0),candidates:0,selected:0,conflicts:0,research:{mode:pilotMode,eligible:0,paused:0,selected:0}};
   base.emaObserved = 0; base.emaCandidates = 0; base.emaSetups = rows.filter(r => r.ema).length;
   for (const r of rows) {
     audit.rows[r.symbol] = { stage: !r.a ? 'hour-unavailable' : r.a.status !== 'ok' ? 'hour-analysis-unavailable' : 'hour-analyzed', reason: r.why ?? null, structure: r.a?.stage ?? null, direction: r.a?.dir ?? null, unmet: (r.a?.checks ?? []).filter(c => !c.ok).map(c => c.key) };
@@ -310,7 +311,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       }
       continue;
     }
-    const legacy = evaluateSignal({ a: r.a, c15: c.c15, now }, { minRR: cfg.minRR, validMin: cfg.validMin });
+    const legacy = evaluateSignal({ a: r.a, c15: c.c15, c1h:r.c1h,c4h:r.c4h,now }, { minRR: cfg.minRR, validMin: cfg.validMin,structure });
     let fib = null;
     if (fibSetting !== 'off' && ['CANDIDATE', 'OBSERVE'].includes(legacy.status)) {
       try { fib = evaluateFibPullback({ a: r.a, c1h: r.c1h, c4h: r.c4h, c15: c.c15 }); }
@@ -321,17 +322,30 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     // Add a distinct pullback alert only when the original breakout has not already qualified.
     // FIB on remains a hard gate; FIB preview is diagnostics only. No orders are placed.
     const pullback = baseSignal.status !== 'CANDIDATE' && fibSetting !== 'on'
-      ? evaluatePullback({ a: r.a, c1h: r.c1h, c15: c.c15, now }, { minRR: cfg.minRR, validMin: cfg.validMin })
+      ? evaluatePullback({ a: r.a, c1h: r.c1h,c4h:r.c4h,c15: c.c15, now }, { minRR: cfg.minRR, validMin: cfg.validMin,structure })
       : null;
     const original = pullback ?? baseSignal;
-    const alternatives=indMode==='off'?[]:independentCandidates(r.independent??[],c.c15,r.c1h,r.c4h,now,{minRR:cfg.minRR,validMin:cfg.validMin});
+    const alternatives=indMode==='off'?[]:independentCandidates(r.independent??[],c.c15,r.c1h,r.c4h,now,{minRR:cfg.minRR,validMin:cfg.validMin,structure});
     for(const ev of alternatives)independentRows.push({symbol:r.symbol,ev});
     base.independent.candidates+=alternatives.length;
-    const directions=new Set([...alternatives.map(e=>e.dir),...(original.status==='CANDIDATE'?[original.dir]:[])]);
+    // Preview/paused research routes never block the existing live strategies.
+    const oldRoutes=alternatives.filter(e=>!isResearchRoute(e.strategy));
+    const pilotRoutes=alternatives.filter(e=>isResearchRoute(e.strategy));
+    const allowedPilot=pilotRoutes.filter(e=>{
+      const gate=researchGate(paper?.independent,e.strategy,e.dir,structure?'structure-v1':null);
+      if(!gate.ok){base.independent.research.paused++;return false;}
+      base.independent.research.eligible++;
+      return pilotMode==='on'&&paperOn;
+    });
+    const liveRoutes=[...oldRoutes,...allowedPilot];
+    const directions=new Set([...oldRoutes.map(e=>e.dir),...(original.status==='CANDIDATE'?[original.dir]:[])]);
     const conflict=directions.size>1; if(conflict)base.independent.conflicts++;
     const independentLive=indMode==='on'&&fibSetting!=='on';
-    const picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?chooseIndependent(alternatives):null;
-    const ev=independentLive&&conflict?{status:'WAIT',why:'전략 방향 충돌'}:picked??original; if(picked)base.independent.selected++;
+    // Prioritize existing routes; new pilot never vetoes an existing signal.
+    const picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?
+      chooseIndependent(oldRoutes.length?oldRoutes:liveRoutes):null;
+    const ev=independentLive&&conflict?{status:'WAIT',why:'전략 방향 충돌'}:picked??original;
+    if(picked){base.independent.selected++;if(isResearchRoute(picked.strategy)){base.independent.research.selected++;picked.researchStats=structure?structureCohort(paper?.independent?.closed,picked.strategy):researchGate(paper?.independent,picked.strategy,picked.dir).all;}}
     Object.assign(audit.rows[r.symbol], { stage: '15m-evaluated', decision: ev.status, decisionReason: ev.why ?? ev.reason ?? null, signalDirection: ev.dir ?? r.a.dir ?? null });
     lines.push(summaryLine(r.symbol, ev));
     evaluations.push({ symbol: r.symbol, ev:original, a: r.a, c15: c.c15 }); barsMap[r.symbol] = c.c15;
@@ -541,7 +555,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   // 모의매매 추적: 실제 신호 경로와 완전히 격리한다(예외는 삼키고, 전송하지 않으며, state.signal.paper에만 쓴다).
   let paperChanged = false;
   if (paperOn) {
-    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); paperChanged = true;
+    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent,structure?'structure-v1':null);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); if(structure)base.structurePerformance=structureCohort([...(paper.closed??[]),...(paper.independent?.closed??[])]); paperChanged = true;
       if(compareTf) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
     catch (error) { base.paperError = String(error.message).slice(0, 80); }
   }
@@ -636,12 +650,23 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       if (x.i.event.type !== 'candidate' || expired('beforeChart')) continue;
       let timer;
       try {
-        const png = await Promise.race([renderChart(x.i.symbol, x.i.event.ev, barsMap[x.i.symbol], x.m.scale ? { plan: x.m.scale.plan, ...(x.m.scale.reference ? {reference:x.m.scale.reference}: {}) } : {}), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('chart timeout')), CHART_TIMEOUT_MS); })]);
-        const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc });
+        x.m.redrawLabel=x.i.symbol+" "+x.i.event.ev.dir;
+        const draw = () => renderChart(x.i.symbol,x.i.event.ev,barsMap[x.i.symbol],x.m.scale ?
+          {plan:x.m.scale.plan,...(x.m.scale.reference?{reference:x.m.scale.reference}:{})}:{});
+        x.m.redraw = async () => {
+          let timeout;
+          try {
+            return await Promise.race([draw(),new Promise((_,reject)=>{
+              timeout=setTimeout(()=>reject(new Error('chart timeout')),CHART_TIMEOUT_MS);
+            })]);
+          } finally { clearTimeout(timeout); }
+        };
+        const png = await x.m.redraw();
+        const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc, detailed: true });
         const gateCaption = x.gate ? baseCaption+'\n'+(gateMode==='preview'?'BTC 필터 실험 · 추천 제한 미적용':'BTC 필터 통과')+'\n'+btcGateLines(x.gate).join('\n') : baseCaption;
-        const caption = x.m.scale?.reference ? [baseCaption.split('\n').slice(0,3).join('\n'), x.gate ? `BTC 환경 ${x.gate.score}/100 · ${gateMode==='preview'?'실험':'필터 통과'}` : '', x.m.scale.compact, '※ 가격 참고 · 비용 제외'].filter(Boolean).join('\n') : scaleCaption(gateCaption, x.m, x.m.r9 ? x.m.r9.plain.length : 0);
+        const caption = x.m.scale?.reference ? [gateCaption,x.m.scale.compact].join('\n') : scaleCaption(gateCaption, x.m, x.m.r9 ? x.m.r9.plain.length : 0);
         const mergedCaption = caption===null || [...caption].length>1000 ? null : r9Caption(caption, x.m);
-        if (mergedCaption === null) { x.m.chartError = 'RICH300 button caption too long; text fallback'; x.m.photo = undefined; }
+        if (mergedCaption === null) { x.m.chartError = 'caption too long'; x.m.supplement = png; }
         else x.m.photo = { png, caption: mergedCaption };
       }
       catch (error) { x.m.chartError = String(error.message).slice(0, 80); base.chartFailed = (base.chartFailed ?? 0) + 1; }
@@ -678,7 +703,16 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     }
     checkpoint?.('afterSend');
     sg.inflight = null; onDelivered(false);
-    return (await safeSave()) ? 'sent' : 'nosave';
+    // Commit the text before supplementing it. A failed redraw must not replay the entry.
+    if (!(await safeSave())) return 'nosave';
+    if(attempts===1 && !part.photo && part.redraw && !expired('beforeChart')){
+      try {
+        const png=part.supplement || await part.redraw();
+        await guardedPhoto(png,'차트 보완 · '+part.redrawLabel);
+        base.chartRecovered=(base.chartRecovered??0)+1;
+      } catch(err){base.chartUnresolved=(base.chartUnresolved??0)+1;}
+    }
+    return 'sent';
   }
   let sent = 0;
   for (const { i, m } of msgs) {

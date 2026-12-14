@@ -65,7 +65,7 @@ export function compareExitPaths(c15,i,dir,stop,originalTarget,baseline,{horizon
 export function buildFrames(c15) { const c1h = aggregate(c15, M15, H1), c4h = aggregate(c1h); return { c1h, c4h }; }
 
 // 코인 하나의 이벤트. 반환 { events, control } — 각 항목에 신호 시점 지표와 두 무효화 모형·두 목표(T1, T2) 결과가 들어 있다.
-export function collectSignalEvents(symbol, c15, btc15 = null, { from = SBT.warm15, minRR = SBT.minRR, validMin = SBT.validMin, horizon = SBT.horizon15, control = true, P = SIG } = {}) {
+export function collectSignalEvents(symbol, c15, btc15 = null, { from = SBT.warm15, minRR = SBT.minRR, validMin = SBT.validMin, horizon = SBT.horizon15, control = true, P = SIG, structure = false, pairedStructure = false } = {}) {
   const { c1h, c4h } = buildFrames(c15), btc4 = btc15 ? buildFrames(btc15).c4h : null;
   const out = { events: [], control: [] };
   const state = { sig: null, ctl: null };
@@ -83,7 +83,8 @@ export function collectSignalEvents(symbol, c15, btc15 = null, { from = SBT.warm
     const win = c15.slice(Math.max(0, i - SBT.win15 + 1), i + 1);
     for (const [key, ignore, bucket] of [['sig', [], out.events], ['ctl', ['trigger', 'volume'], out.control]]) {
       if (key === 'ctl' && !control) continue;
-      const ev = evaluateSignal({ a, c15: win, now }, { minRR, validMin, ignore, P });
+      const input={a,c15:win,c1h:c1h.slice(Math.max(0,p1-SBT.win1h),p1),c4h:c4h.slice(Math.max(0,p4-SBT.win4h),p4),now};
+      const ev = evaluateSignal(input, { minRR, validMin, ignore, P, structure });
       const tr = signalTransition(state[key], ev, { symbol, a, c15: win, now, cooldownMs: SIG.cooldownMs });
       state[key] = tr.committed;                                                               // 알림이 전부 전달됐다고 가정
       if (tr.event?.type !== 'candidate') continue;
@@ -93,7 +94,19 @@ export function collectSignalEvents(symbol, c15, btc15 = null, { from = SBT.warm
       if (!res.wick || res.wick.skipped) continue;                                              // 다음 봉 시가가 이미 손절 기준을 넘음
       const exitComparison=compareExitPaths(c15,i,e.dir,e.stop,t1,res.wick,{horizon});
       if(exitComparison) Object.assign(res,exitComparison.alternatives);
-      bucket.push({ afterStop:exitComparison?.afterStop??null, symbol, i, t: closeT, dir: e.dir, strategy: 'S', stop: e.stop, stage: a.stage, score: a.score?.total ?? null, volRel: e.volRel, rr1: e.t1.rr, net1: e.t1.net, hasT2: Boolean(e.t2), riskPct: e.riskPct, btcAlign: a.metrics.btcAlign, res });
+      let structurePair=null;
+      if(pairedStructure&&!structure&&key==='sig'){
+        const candidate=evaluateSignal(input,{minRR,validMin,ignore,P,structure:true});
+        const future=c15.slice(i+1,i+1+horizon),complete=future.length===horizon&&future.every((b,j)=>b.t===closeT+j*M15);
+        const target=candidate.t1?.price;
+        const beforeTarget=Number.isFinite(target)&&(target-future[0]?.o)*(e.dir==='LONG'?1:-1)>0;
+        if(candidate.status==='CANDIDATE'&&complete&&beforeTarget){
+          const alt=pathOutcome(c15,i,e.dir,e.stop,target,{horizon});
+          if(alt&&!alt.skipped){res.structureWick=alt;structurePair='paired';}
+        }
+        if(!structurePair)structurePair=!complete?'missing-future':candidate.status!=='CANDIDATE'?'new-rule-rejected':'entry-past-target';
+      }
+      bucket.push({ structurePair, afterStop:exitComparison?.afterStop??null, symbol, i, t: closeT, dir: e.dir, strategy: 'S', stop: e.stop, stage: a.stage, score: a.score?.total ?? null, volRel: e.volRel, rr1: e.t1.rr, net1: e.t1.net, hasT2: Boolean(e.t2), riskPct: e.riskPct, btcAlign: a.metrics.btcAlign, res });
     }
   }
   return out;
@@ -138,7 +151,13 @@ export function runSignalBacktest(coinData, btc15, opts = {}) {
   });
   const stopped=events.filter(e=>e.afterStop), complete=stopped.filter(e=>e.afterStop.complete);
   const stopAudit={stopped:stopped.length,complete:complete.length,targetHit:complete.filter(e=>e.afterStop.originalTargetHit).length,preStopMfeR:mean(stopped.map(e=>e.afterStop.preStopMfeR)),postStopBestR:mean(complete.map(e=>e.afterStop.bestR))};
-  return { coins: n, days, events: events.length, control: control.length, midT: mid, cohorts, stopAudit, raw: { events, control } };
+  const pairs=events.filter(e=>e.structurePair==='paired');
+  const structureComparison=opts.pairedStructure?{
+    eligibleLegacy:events.length,paired:pairs.length,rejected:events.filter(e=>e.structurePair==='new-rule-rejected').length,
+    missingFuture:events.filter(e=>e.structurePair==='missing-future').length,entryPastTarget:events.filter(e=>e.structurePair==='entry-past-target').length,
+    legacy:summarizeSignals(pairs,'wick',{coins:n,days}),structure:summarizeSignals(pairs,'structureWick',{coins:n,days})
+  }:null;
+  return { coins: n, days, events: events.length, control: control.length, midT: mid, cohorts, stopAudit, ...(structureComparison?{structureComparison}:{}), raw: { events, control } };
 }
 
 const f = (x, d = 2) => (x === null || x === undefined || !Number.isFinite(x) ? '-' : x.toFixed(d));
