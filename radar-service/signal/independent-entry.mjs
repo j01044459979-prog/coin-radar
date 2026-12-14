@@ -66,7 +66,7 @@ export function independentSetups(c1,c4,now,anchor=null,{research=false,structur
     const previous=f.at(-2);
     const stop=structure?(side>0?Math.min(last.l,previous.l):Math.max(last.h,previous.h))-side*.2*a:last.c-side*1.5*source.atr;
     if(ok(stop))out.push({strategy,side,level:last.c,stop,close:last.c,asOf:source.at,atr:structure?a:source.atr,stopReason:structure?'4H 반전 봉과 직전 봉 극값 이탈':undefined,
-      facts:{indicator:name,previousClose:previous.c},evidence:['4H '+name+' 확정 반전 · 기존 연구 규칙','실험 진입 모형 · 기존 연구 승률과 별개']});
+      facts:{indicator:name,previousClose:previous.c,indicatorFacts:source.entryFacts?.[name]},evidence:['4H '+name+' 확정 반전 · 기존 연구 규칙','실험 진입 모형 · 기존 연구 승률과 별개']});
    }
   }
  }
