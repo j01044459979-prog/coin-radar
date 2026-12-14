@@ -24,7 +24,7 @@ const baseRemote = () => [
 
 const DEP = 'AKfycbxPRODDEPLOYMENTID0000000000000000000000000000000000000000';
 const URL_ = 'https://script.google.com/macros/s/' + DEP + '/exec';
-async function withServer(initial, { corruptOnPut = false, mutateBetweenGets = false, failDeploy = false, scope = 'https://www.googleapis.com/auth/script.projects https://www.googleapis.com/auth/script.deployments', deployments, staleDeployed = true } = {}, fn) {
+async function withServer(initial, { corruptOnPut = false, mutateBetweenGets = false, failDeploy = false, lagGets = 0, scope = 'https://www.googleapis.com/auth/script.projects https://www.googleapis.com/auth/script.deployments', deployments, staleDeployed = true } = {}, fn) {
   const state = { files: structuredClone(initial), puts: [], gets: 0, versions: { 7: structuredClone(initial) }, nextVer: 8, versionCalls: 0, dep: { deploymentId: DEP, updateTime: '2026-12-10T00:00:00Z', deploymentConfig: { scriptId: ID, description: '운영', manifestFileName: 'appsscript', versionNumber: 7 }, entryPoints: [{ entryPointType: 'WEB_APP', webApp: { url: URL_ } }] }, depPuts: [] };
   if (!staleDeployed) state.versions[7] = null;
   const server = http.createServer((req, res) => {
@@ -36,8 +36,8 @@ async function withServer(initial, { corruptOnPut = false, mutateBetweenGets = f
       const dm = /^\/v1\/projects\/([^/]+)\/deployments(?:\/([^/?]+))?(?:\?.*)?$/.exec(req.url);
       if (dm) {
         if (req.method === 'GET' && !dm[2]) return send(200, { deployments: deployments ? deployments(state) : [{ deploymentId: 'HEAD-DEPLOY', deploymentConfig: { scriptId: ID }, entryPoints: [{ entryPointType: 'WEB_APP', webApp: { url: 'https://script.google.com/macros/s/HEAD/dev' } }] }, state.dep] });
-        if (req.method === 'GET') return dm[2] === DEP ? send(200, state.dep) : send(404, {});
-        if (req.method === 'PUT' && dm[2] === DEP) { const cfg = JSON.parse(body).deploymentConfig; state.depPuts.push(cfg); if (failDeploy && state.depPuts.length === 1) return send(500, { error: { message: 'deploy boom' } }); state.dep = { ...state.dep, deploymentConfig: cfg }; return send(200, state.dep); }
+        if (req.method === 'GET') { if (dm[2] !== DEP) return send(404, {}); if (state.lag > 0) { state.lag--; return send(200, { ...state.dep, deploymentConfig: { ...state.dep.deploymentConfig, versionNumber: 7 } }); } return send(200, state.dep); }
+        if (req.method === 'PUT' && dm[2] === DEP) { const cfg = JSON.parse(body).deploymentConfig; state.depPuts.push(cfg); if (failDeploy && state.depPuts.length === 1) return send(500, { error: { message: 'deploy boom' } }); const prev = state.dep; state.dep = { ...state.dep, deploymentConfig: cfg }; state.lag = lagGets; return send(200, lagGets ? prev : state.dep); }
         return send(405, {});
       }
       if (req.method === 'POST' && /\/versions$/.test(req.url)) { state.versionCalls++; const n = state.nextVer++; state.versions[n] = structuredClone(state.files); return send(200, { versionNumber: n, description: JSON.parse(body).description }); }
@@ -231,4 +231,10 @@ test('최초 승인 스크립트 리허설: 점검이 실패하면 gh 를 호출
   const r = spawnSync('bash', [path.join(DEPLOY, 'clasp-authorize.sh'), '0'.repeat(40)], { encoding: 'utf8', env: { ...process.env, HOME: tmp, RICH300_CLASP: clasp, RICH300_GH: gh, RICH300_TTY_DEV: tty } });
   assert.notEqual(r.status, 0); assert.ok(!fs.existsSync(calls)); assert.ok(!fs.existsSync(path.join(tmp, '.clasprc.json')));
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('배포 연결 버전이 잠시 늦게 보여도 기다렸다가 확인하고 성공한다(롤백하지 않음)', async () => {
+  await withServer(baseRemote(), { lagGets: 3 }, async ({ state, answer, exec }) => {
+    answer('y'); assert.equal(await quiet(exec), 0); assert.equal(state.dep.deploymentConfig.versionNumber, 8); assert.equal(state.depPuts.length, 1);
+  });
 });
