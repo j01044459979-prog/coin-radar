@@ -39,6 +39,7 @@ import { studyStep } from './entry-study.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
 import { scaleDecorate, scaleCaption } from './scale-decorate.mjs';
+import {referenceLines} from './price-chart.mjs';
 import { feedEnabled, feedEntryOf, feedInvalidatedOf, feedPush } from './feed.mjs';
 
 export const SETTLE_MS = 20000;            // 15분봉 마감 직후 거래소가 확정할 시간
@@ -652,7 +653,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       try {
         x.m.redrawLabel=x.i.symbol+" "+x.i.event.ev.dir;
         const draw = () => renderChart(x.i.symbol,x.i.event.ev,barsMap[x.i.symbol],x.m.scale ?
-          {plan:x.m.scale.plan,...(x.m.scale.reference?{reference:x.m.scale.reference}:{})}:{});
+          {plan:x.m.scale.plan,...(x.m.scale.reference?{reference:x.m.scale.reference,btc:x.btc,gateLines:x.gate?btcGateLines(x.gate):[]}: {})}:{});
         x.m.redraw = async () => {
           let timeout;
           try {
@@ -662,6 +663,16 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
           } finally { clearTimeout(timeout); }
         };
         const png = await x.m.redraw();
+        if(x.m.scale?.reference){
+          const ev=x.i.event.ev, ref=x.m.scale.reference;
+          const caption=[x.i.symbol+' '+ev.dir+' · 진입 검토',
+            '3단계 분할 진입 관심가 (가격만)',
+            ...referenceLines(ref).slice(1,-1),
+            '상세 근거·유효시간은 이미지 확인 · 추격 금지',
+            '가격 도달만으로 추가 진입 금지 · 실제 체결 아님'].join('\n');
+          x.m.photo={png,caption};
+          continue;
+        }
         const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc, detailed: true });
         const gateCaption = x.gate ? baseCaption+'\n'+(gateMode==='preview'?'BTC 필터 실험 · 추천 제한 미적용':'BTC 필터 통과')+'\n'+btcGateLines(x.gate).join('\n') : baseCaption;
         const caption = x.m.scale?.reference ? [gateCaption,x.m.scale.compact].join('\n') : scaleCaption(gateCaption, x.m, x.m.r9 ? x.m.r9.plain.length : 0);
