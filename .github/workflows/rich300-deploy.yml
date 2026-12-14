@@ -23,6 +23,7 @@ on:
     paths:
       - 'rich300/apps-script/**'
       - 'rich300/deploy/update.mjs'
+      - '.github/workflows/rich300-deploy.yml'
 permissions:
   contents: read
 concurrency:
@@ -73,7 +74,6 @@ jobs:
     timeout-minutes: 20
     environment: rich300-production
     env:
-      RICH300_CLASPRC: ${{ secrets.RICH300_CLASPRC }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       MODE: ${{ needs.verify.outputs.mode }}
@@ -84,12 +84,14 @@ jobs:
           node-version: '22'
       - name: 인증 정보 확인
         id: auth
+        env:
+          RICH300_CLASPRC_JSON: ${{ secrets.RICH300_CLASPRC }}
         run: |
-          if [ -z "$RICH300_CLASPRC" ]; then
+          if [ -z "$RICH300_CLASPRC_JSON" ]; then
             echo "::warning title=최초 승인 필요::환경 Secret RICH300_CLASPRC 가 없습니다. rich300/deploy/clasp-authorize.sh 를 한 번 실행하세요(배포는 하지 않고 종료)"
             echo "ready=no" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          umask 077; printf '%s' "$RICH300_CLASPRC" > "$HOME/.clasprc.json"; echo "ready=yes" >> "$GITHUB_OUTPUT"
+          umask 077; printf '%s' "$RICH300_CLASPRC_JSON" > "$HOME/.clasprc.json"; echo "ready=yes" >> "$GITHUB_OUTPUT"
       - name: 운영 점검 또는 배포
         id: run
         if: steps.auth.outputs.ready == 'yes'
@@ -97,7 +99,7 @@ jobs:
           set +e
           ARGS=(--src rich300/apps-script --backup "$RUNNER_TEMP/rich300-backup" --yes)
           [ "$MODE" = "deploy" ] || ARGS+=(--dry-run)
-          RICH300_COMMIT="${GITHUB_SHA:0:12}" node rich300/deploy/update.mjs "${ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+          RICH300_CLASPRC="$HOME/.clasprc.json" RICH300_COMMIT="${GITHUB_SHA:0:12}" node rich300/deploy/update.mjs "${ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/deploy.log"
           RC=${PIPESTATUS[0]}
           echo "rc=$RC" >> "$GITHUB_OUTPUT"
           {
