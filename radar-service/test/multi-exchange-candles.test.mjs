@@ -31,3 +31,8 @@ test('venue routes use UTC daily bars, public GET only',async()=>{
  };
  assert.equal((await collectCandles('okx','BTCUSDT','daily',N,f)).length,1);
 });
+
+test('single exchange outage fallback samples liquid available names',()=>{
+ const top=Array.from({length:10},(_,i)=>({symbol:'X'+i+'USDT',venues:['okx']}));
+ assert.equal(sampleSymbols({top,outsideOkx:[]}).length,8);
+});
