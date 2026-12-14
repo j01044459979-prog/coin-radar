@@ -21,7 +21,7 @@ export function referenceLines(p){
   ...(p.targets.length?[]:['고정 익절폭 없음 · 채널 이탈 청산']),
   '2·3차는 구조 확인 후 검토 · 분할 성과 미검증'];
 }
-export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,strategy='',reasons=[]}={}){
+export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,strategy='',reasons=[],test=false}={}){
  if(!p||!Array.isArray(bars)||bars.length<20||!Number.isFinite(closeAt))throw Error('missing chart data');
  const a=bars.slice(-48),step=tf==='4H'?14400000:900000;
  if(a.at(-1).t+step!==closeAt||a.some((b,i)=>![b.o,b.h,b.l,b.c].every(x=>Number.isFinite(x)&&x>0)||b.h<Math.max(b.o,b.c)||b.l>Math.min(b.o,b.c)||(i&&b.t-a[i-1].t!==step)))throw Error('bad confirmed bars');
@@ -32,6 +32,7 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
  const out=[],add=x=>out.push(x),t=(x,y,v,size=26,c=C.text)=>add(`<text x="${x}" y="${y}" font-size="${size}" fill="${c}">${esc(String(v))}</text>`);
  add('<rect width="1080" height="'+height+'" fill="'+C.bg+'"/>');
  t(24,56,symbol+'  '+p.dir+'  '+tf,44,p.dir==='LONG'?C.tp:C.stop);
+ if(test)t(680,56,'TEST / NO TRADE',25,C.stop);
  const kst=x=>new Date(x+9*3600000).toISOString().slice(5,16).replace('T',' ');
  t(24,100,'KST '+kst(closeAt)+(Number.isFinite(validUntil)?' ~ '+kst(validUntil):''),26,C.muted);
  t(24,140,strategy|| (p.swing?'SWING / PAPER / PRICE ONLY':'SIGNAL / PRICE ONLY'),25,C.muted);
