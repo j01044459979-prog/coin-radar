@@ -31,13 +31,13 @@ import { renderDonchianChart, donchianCaption } from './donchian-chart.mjs';
 import { evaluatePullback } from './pullback-alert.mjs';
 import { emaSetup, evaluateEmaPullback, EMA_PRIORITY } from './ema-pullback.mjs';
 import { evaluateFibPullback, applyFibGate } from './fib-pullback.mjs';
-import { candidateMessage, summaryLine, strategyLabel } from './message.mjs';
+import { candidateMessage, summaryLine, strategyLabel, compactEntryCaption } from './message.mjs';
 import { r9Decorate, r9Caption } from './rich300.mjs';
 import { signalTransition } from './transition.mjs';
 import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
 import { studyStep } from './entry-study.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
-import { renderSignalChart, signalCaption, compactEntryReasons } from './chart.mjs';
+import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
 import { scaleDecorate, scaleCaption } from './scale-decorate.mjs';
 import { feedEnabled, feedEntryOf, feedInvalidatedOf, feedPush } from './feed.mjs';
@@ -667,20 +667,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         };
         const png = await x.m.redraw();
         if(x.m.scale?.reference){
-          const ev=x.i.event.ev;
-          const facts=compactEntryReasons(ev);
-          const head=(ev.dir==='LONG'?'🟢':'🔴')+' 진입 검토 '+ev.dir+' | '+x.i.symbol.replace(/USDT$/,'');
-          const deadline=new Date(ev.validUntil+9*3600000).toISOString().slice(5,16).replace('T',' ');
-          const rr=ev.t1.structure?ev.t1.netPayoff:ev.t1.net;
-          const lines=[head,'전략: '+strategyLabel(ev),'유효 ~'+deadline+' KST · 실시간 호가 확인',
-            ...facts.map(r=>r.label+': '+r.text),
-            ...(Number.isFinite(rr)?['1차 비용 반영 손익비 '+rr.toFixed(2)+'R']:[]),
-            ...(x.gate&&Number.isFinite(x.gate.score)?['BTC 환경 '+x.gate.score+'/100'+(gateMode==='preview'?' · 실험':'')]:[]),
-            '분할 진입·손절·목표 가격은 이미지 확인',
-            '2·3차 구조 재확인 · 추격 금지 · 실제 체결 아님'];
-          const caption=r9Caption(lines.join('\n'),x.m);
-          // Keep machine-readable R9 line with its record buttons, even under the caption budget.
-          x.m.photo={png,caption:caption??r9Caption([head,lines[1],lines[2],lines.at(-1)].join('\n'),x.m)};
+          const ev=x.i.event.ev, full=compactEntryCaption(x.i.symbol,ev,{gate:x.gate,btc:x.btc,preview:gateMode==='preview'});
+          const rows=full.split('\n'), caption=r9Caption(full,x.m);
+          // Keep machine-readable R9 line with its record buttons, even under the caption budget: fall back to the essentials.
+          x.m.photo={png,caption:caption??r9Caption([rows[0],rows[1],rows[2],rows[5]??rows[4],rows.at(-1)].filter(Boolean).join('\n'),x.m)??[rows[0],rows[1]].join('\n')};
           continue;
         }
         const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc, detailed: true });

@@ -3,7 +3,7 @@
 // 가격·거래량은 입력(확정 15분봉과 evaluateSignal 결과)만 쓴다. 값이 없으면 그리지 않으며 임의 값을 만들지 않는다. 렌더링 실패는 호출자가 텍스트 알림으로 대체한다.
 import { C, esc, renderPng, textW } from '../chart.mjs';
 import { fmtPrice, priceDecimals } from '../format.mjs';
-import { baseName, wrapEntry, signalDeadline, entryExplanation, strategyLabel, researchPerformanceLines } from './message.mjs';
+import { WHY_STOCK_PREFIX, baseName, wrapEntry, signalDeadline, entryExplanation, strategyLabel, researchPerformanceLines } from './message.mjs';
 import {buildReferenceSvg} from './price-chart.mjs';
 import {structureTargetLines} from './structure-targets.mjs';
 import { btcContextLines } from './btc-context.mjs';
@@ -117,13 +117,29 @@ function drawPlanPanel(add, pv, ev, f, { PX, PW, T, B }) {
 
 // Display recorded evidence, never invent support, resistance or retests.
 export function compactEntryReasons(ev){
- const clean=(v,max=39)=>{const s=String(v??'미확인').replace(/\s+/g,' ').trim()||'미확인';return [...s].length>max?[...s].slice(0,max-1).join('')+'…':s;};
- const entry=entryExplanation(ev),why=entry.find(x=>x.startsWith('왜 이 종목: '))?.slice('왜 이 종목: '.length);
+ const flat=v=>String(v??'미확인').replace(/\s+/g,' ').trim()||'미확인';
+ const cut=(v,max)=>{const t=flat(v);return [...t].length>max?[...t].slice(0,max-1).join('')+'…':t;};
+ // 이미지용: 단어 경계로 최대 2줄(줄당 표시폭 30), 넘치면 마지막 줄 끝에서만 생략한다(숫자 중간에서 자르지 않음).
+ const width=ch=>ch.codePointAt(0)>127?1:.56;
+ const wrap=(v,per=30,maxLines=2)=>{
+  const words=flat(v).split(' '),lines=[];let cur='',w=0,more=false;
+  for(const word of words){
+   const ww=[...word].reduce((n,c)=>n+width(c),0),add=(cur?width(' '):0)+ww;
+   if(cur&&w+add>per){if(lines.length+1>=maxLines){more=true;break;}lines.push(cur);cur=word;w=ww;}else{cur=cur?cur+' '+word:word;w+=add;}
+  }
+  if(cur)lines.push(cur);
+  let out=lines.slice(0,maxLines);
+  const last=out.length-1;
+  if(out[last]&&[...out[last]].reduce((n,c)=>n+width(c),0)>per){const arr=[...out[last]];while(arr.length>1&&arr.reduce((n,c)=>n+width(c),0)>per-1)arr.pop();out[last]=arr.join('')+'…';more=false;}
+  if(more&&out[last])out[last]=out[last].replace(/…$/,'')+'…';
+  return out;
+ };
+ const entry=entryExplanation(ev),why=entry.find(x=>x.startsWith(WHY_STOCK_PREFIX))?.slice(WHY_STOCK_PREFIX.length);
  const vol=Number.isFinite(ev.volRel)?' · 거래량 '+ev.volRel.toFixed(2)+'배':'';
- const primary=String(ev.evidence?.[0]??why??'상세 근거 미확인');
- const stop=ev.stopReason??entry.find(x=>x.startsWith('손절 근거: '))?.slice('손절 근거: '.length)??'설정 근거 미확인';
- const target='TP1 '+clean(ev.t1?.source,14)+(ev.t2?' / TP2 '+clean(ev.t2.source,14):' / TP2 미확정');
- return [{label:'진입이유',text:clean(primary,25)+vol},{label:'손절설정이유',text:clean(stop)},{label:'익절설정이유',text:target}];
+ const primary=flat(ev.evidence?.[0]??why??'상세 근거 미확인')+vol;
+ const stop=flat(ev.stopReason??entry.find(x=>x.startsWith('손절 근거: '))?.slice('손절 근거: '.length)??'설정 근거 미확인');
+ const target='TP1 '+flat(ev.t1?.source)+(ev.t2?' / TP2 '+flat(ev.t2.source):' / TP2 미확정');
+ return [{label:'진입이유',v:primary},{label:'손절설정이유',v:stop},{label:'익절설정이유',v:target}].map(r=>({label:r.label,text:cut(r.v,70),lines:wrap(r.v)}));
 }
 export const TEST_BANNER = '테스트 · 가상 데이터 · 매매 금지';
 // opts.test: 연결 확인용 가상 신호임을 이미지 상단 띠와 차트 워터마크로 표시한다(운영 신호에는 쓰지 않는다).

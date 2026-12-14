@@ -28,7 +28,7 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
  const levels=[...p.rows.map((x,i)=>({key:'E'+(i+1),v:x.price,c:C.entry})),{key:'SL',v:p.stop,c:C.stop},...p.targets.map((x,i)=>({key:'TP'+(i+1),v:x.price,c:C.tp}))];
  const high=Math.max(...a.map(b=>b.h),...levels.map(x=>x.v)),low=Math.min(...a.map(b=>b.l),...levels.map(x=>x.v)),pad=(high-low)*.08||high*.01;
  const y=v=>660-(v-low+pad)/(high-low+2*pad)*480, cw=820/a.length;
- const brief=Array.isArray(reasons)?reasons.slice(0,3):[],height=brief.length?1330:1180;
+ const brief=Array.isArray(reasons)?reasons.slice(0,3).map(r=>({label:r.label,lines:(Array.isArray(r.lines)&&r.lines.length?r.lines:[String(r.text??'미확인')]).slice(0,2)})):[],rowH=r=>r.lines.length*33+16,panelH=brief.reduce((n,r)=>n+rowH(r),0)+14,height=brief.length?1091+panelH+80:1180;
  const out=[],add=x=>out.push(x),t=(x,y,v,size=26,c=C.text)=>add(`<text x="${x}" y="${y}" font-size="${size}" fill="${c}">${esc(String(v))}</text>`);
  add('<rect width="1080" height="'+height+'" fill="'+C.bg+'"/>');
  t(24,56,symbol+'  '+p.dir+'  '+tf,44,p.dir==='LONG'?C.tp:C.stop);
@@ -47,14 +47,17 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
  p.targets.forEach((x,i)=>t(24,1009+i*43,'TP'+(i+1)+' '+priceFmt(x.price)+'  |  1차 '+signedPct(x.firstPct),28,C.tp));
  if(!p.targets.length)t(24,1009,'TP: 20-bar channel exit / no fixed %',28,C.tp);
  if(brief.length){
-  add('<rect x="20" y="1091" width="1040" height="164" rx="12" fill="'+C.panel+'"/>');
+  add('<rect x="20" y="1091" width="1040" height="'+panelH+'" rx="12" fill="'+C.panel+'"/>');
+  let yy=1091+14;
   brief.forEach((r,i)=>{
-   t(36,1129+i*49,r.label,26,i===1?C.stop:i===2?C.tp:C.entry);
-   const value=String(r.text??'미확인');
-   const units=[...value].reduce((n,c)=>n+(c.codePointAt(0)>127?1:.56),0);
-   t(232,1129+i*49,value,Math.min(26,Math.max(17,Math.floor(805/Math.max(1,units)))),C.text);
+   t(36,yy+27,r.label,25,i===1?C.stop:i===2?C.tp:C.entry);
+   r.lines.forEach((ln,j)=>{
+    const value=String(ln),units=[...value].reduce((n,c)=>n+(c.codePointAt(0)>127?1:.56),0);
+    t(232,yy+27+j*33,value,Math.min(25,Math.max(17,Math.floor(805/Math.max(1,units)))),C.text);
+   });
+   yy+=rowH(r);
   });
-  t(24,1294,'가격 기준 · 비용 제외 · 2·3차 구조 재확인 · 실제 체결 아님',23,C.muted);
+  t(24,1091+panelH+44,'가격 기준 · 비용 제외 · 2·3차 구조 재확인 · 실제 체결 아님',23,C.muted);
  }else{
   t(24,1112,'가격 기준 · 비용 제외 · 실제 체결 아님',24,C.muted);
   t(24,1152,'E2/E3: confirm structure again / no automatic add',24,C.muted);
