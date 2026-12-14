@@ -3,7 +3,7 @@
 // 가격·거래량은 입력(확정 15분봉과 evaluateSignal 결과)만 쓴다. 값이 없으면 그리지 않으며 임의 값을 만들지 않는다. 렌더링 실패는 호출자가 텍스트 알림으로 대체한다.
 import { C, esc, renderPng, textW } from '../chart.mjs';
 import { fmtPrice, priceDecimals } from '../format.mjs';
-import { baseName, signalDeadline, strategyLabel, researchPerformanceLines } from './message.mjs';
+import { baseName, signalDeadline, entryExplanation, strategyLabel, researchPerformanceLines } from './message.mjs';
 import {structureTargetLines} from './structure-targets.mjs';
 import { btcContextLines } from './btc-context.mjs';
 
@@ -60,6 +60,7 @@ export function signalCaption(symbol, ev, opts = {}) {
   const caption=entryCaption(symbol,ev,strategyLabel(ev),f,[
     ev.t1.structure?`⚖️ 1차 가격 손익비 1:${ev.t1.rr.toFixed(2)}`:`⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
     ...structureTargetLines(ev),
+    ...(ev.entryReason?entryExplanation(ev):[]),
     ...btcContextLines(opts.btc, symbol, ev.dir),
     timing.deadlineLine,
     ...(timing.remainingLine ? [timing.remainingLine] : []),
