@@ -21,14 +21,27 @@ const baseRemote = () => [
   { name: 'Quick', type: 'HTML', source: read('Quick.html') },
 ];
 
-async function withServer(initial, { corruptOnPut = false, mutateBetweenGets = false } = {}, fn) {
-  const state = { files: structuredClone(initial), puts: [], gets: 0 };
+const DEP = 'AKfycbxPRODDEPLOYMENTID0000000000000000000000000000000000000000';
+const URL_ = 'https://script.google.com/macros/s/' + DEP + '/exec';
+async function withServer(initial, { corruptOnPut = false, mutateBetweenGets = false, failDeploy = false, scope = 'https://www.googleapis.com/auth/script.projects https://www.googleapis.com/auth/script.deployments', deployments, staleDeployed = true } = {}, fn) {
+  const state = { files: structuredClone(initial), puts: [], gets: 0, versions: { 7: structuredClone(initial) }, nextVer: 8, versionCalls: 0, dep: { deploymentId: DEP, updateTime: '2026-12-10T00:00:00Z', deploymentConfig: { scriptId: ID, description: '운영', manifestFileName: 'appsscript', versionNumber: 7 }, entryPoints: [{ entryPointType: 'WEB_APP', webApp: { url: URL_ } }] }, depPuts: [] };
+  if (!staleDeployed) state.versions[7] = null;
   const server = http.createServer((req, res) => {
     const chunks = []; req.on('data', c => chunks.push(c));
     req.on('end', () => {
       const body = Buffer.concat(chunks).toString('utf8'), send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
-      if (req.url === '/token') return send(200, { access_token: 'ya29.fake-token', scope: 'https://www.googleapis.com/auth/script.projects' });
+      if (req.url === '/token') return send(200, { access_token: 'ya29.fake-token', scope });
       if (req.headers.authorization !== 'Bearer ya29.fake-token') return send(401, { error: { message: 'bad token' } });
+      const dm = /^\/v1\/projects\/([^/]+)\/deployments(?:\/([^/?]+))?(?:\?.*)?$/.exec(req.url);
+      if (dm) {
+        if (req.method === 'GET' && !dm[2]) return send(200, { deployments: deployments ? deployments(state) : [{ deploymentId: 'HEAD-DEPLOY', deploymentConfig: { scriptId: ID }, entryPoints: [{ entryPointType: 'WEB_APP', webApp: { url: 'https://script.google.com/macros/s/HEAD/dev' } }] }, state.dep] });
+        if (req.method === 'GET') return dm[2] === DEP ? send(200, state.dep) : send(404, {});
+        if (req.method === 'PUT' && dm[2] === DEP) { const cfg = JSON.parse(body).deploymentConfig; state.depPuts.push(cfg); if (failDeploy && state.depPuts.length === 1) return send(500, { error: { message: 'deploy boom' } }); state.dep = { ...state.dep, deploymentConfig: cfg }; return send(200, state.dep); }
+        return send(405, {});
+      }
+      if (req.method === 'POST' && /\/versions$/.test(req.url)) { state.versionCalls++; const n = state.nextVer++; state.versions[n] = structuredClone(state.files); return send(200, { versionNumber: n, description: JSON.parse(body).description }); }
+      const vm_ = /^\/v1\/projects\/([^/]+)\/content\?versionNumber=(\d+)$/.exec(req.url);
+      if (vm_) return state.versions[vm_[2]] ? send(200, { files: state.versions[vm_[2]] }) : send(404, {});
       const m = /^\/v1\/projects\/([^/]+)\/content$/.exec(req.url);
       if (!m) return send(404, {});
       if (m[1] !== ID) return send(404, { error: { message: 'not found' } });
@@ -86,11 +99,42 @@ test('정상 반영: 백업 → 비교 → y 승인 → Code 만 교체, 5개 �
     const backup = JSON.parse(fs.readFileSync(path.join(tmp, 'backup', 'export.json'), 'utf8'));          // 백업은 교체 전 원본
     assert.equal(buildOf(backup.files.find(f => f.name === 'Code').source), '000000000000'); assert.equal(backup.files.length, 5);
     assert.ok(!JSON.stringify(backup).includes('ya29'));                                                    // 토큰은 백업에 없다
+    // 배포: 새 버전 생성 → 기존 배포 ID 에 연결, 주소·설명 유지, 이전 배포 정보 백업
+    assert.equal(state.versionCalls, 1); assert.equal(state.depPuts.length, 1); assert.equal(state.depPuts[0].versionNumber, 8);
+    assert.equal(state.dep.deploymentId, DEP); assert.equal(state.dep.deploymentConfig.description, '운영'); assert.equal(state.dep.entryPoints[0].webApp.url, URL_);
+    assert.equal(buildOf(state.versions[8].find(f => f.name === 'Code').source), TARGET_BUILD);
+    const bd = JSON.parse(fs.readFileSync(path.join(tmp, 'backup', 'deployments.json'), 'utf8')); assert.equal(bd.find(d => d.deploymentId === DEP).deploymentConfig.versionNumber, 7);
   });
 });
-test('이미 같은 내용이면 아무것도 쓰지 않는다', async () => {
+test('소스는 이미 같고 배포 버전만 낡았으면 소스는 쓰지 않고 새 버전만 만들어 연결한다', async () => {
   const same = baseRemote(); same[1].source = repoCode;
-  await withServer(same, {}, async ({ state, answer, exec }) => { answer('y'); assert.equal(await quiet(exec), 0); assert.equal(state.puts.length, 0); });
+  await withServer(same, {}, async ({ state, answer, exec }) => { state.versions[7] = baseRemote(); answer('y'); assert.equal(await quiet(exec), 0); assert.equal(state.puts.length, 0); assert.equal(state.versionCalls, 1); assert.equal(state.dep.deploymentConfig.versionNumber, 8); });
+});
+test('배포 갱신이 실패하면 배포 버전과 소스를 모두 이전 상태로 되돌린다', async () => {
+  await withServer(baseRemote(), { failDeploy: true }, async ({ state, answer, exec }) => {
+    answer('y'); const rc = await quiet(exec);
+    assert.equal(rc, 4); assert.equal(state.dep.deploymentConfig.versionNumber, 7); assert.equal(state.dep.deploymentId, DEP);
+    assert.deepEqual(mismatches(baseRemote(), state.files), []);
+  });
+});
+test('소스 반영이 어긋나면 새 버전·배포 변경 없이 복구한다', async () => {
+  await withServer(baseRemote(), { corruptOnPut: true }, async ({ state, answer, exec }) => {
+    answer('y'); assert.equal(await quiet(exec), 4); assert.equal(state.versionCalls, 0); assert.equal(state.depPuts.length, 0); assert.equal(state.dep.deploymentConfig.versionNumber, 7);
+  });
+});
+test('웹 앱 배포가 없으면 새 배포를 만들지 않고 쓰기 전에 중단한다', async () => {
+  await withServer(baseRemote(), { deployments: () => [{ deploymentId: 'HEAD-DEPLOY', deploymentConfig: { scriptId: ID }, entryPoints: [{ entryPointType: 'WEB_APP', webApp: { url: 'https://x/dev' } }] }] }, async ({ state, answer, exec }) => {
+    answer('y'); await assert.rejects(quiet(exec), e => e.code === 2); assert.equal(state.puts.length, 0); assert.equal(state.versionCalls, 0);
+  });
+});
+test('배포 권한(script.deployments)이 없는 로그인은 쓰기 전에 코드 8 로 막는다', async () => {
+  await withServer(baseRemote(), { scope: 'https://www.googleapis.com/auth/script.projects' }, async ({ state, answer, exec }) => {
+    answer('y'); await assert.rejects(quiet(exec), e => e.code === 8); assert.equal(state.puts.length, 0);
+  });
+});
+test('소스와 배포 버전이 모두 이미 같으면 아무것도 하지 않는다', async () => {
+  const same = baseRemote(); same[1].source = repoCode;
+  await withServer(same, {}, async ({ state, answer, exec }) => { state.versions[7] = structuredClone(same); answer('y'); assert.equal(await quiet(exec), 0); assert.equal(state.puts.length, 0); assert.equal(state.versionCalls, 0); });
 });
 test('승인하지 않으면(y 아님) 쓰지 않는다', async () => {
   await withServer(baseRemote(), {}, async ({ state, answer, exec }) => { answer('n'); assert.equal(await quiet(exec), 1); assert.equal(state.puts.length, 0); });
@@ -100,7 +144,7 @@ test('승인 대기 중 운영 프로젝트가 바뀌면 덮어쓰지 않고 중
     answer('y'); await assert.rejects(quiet(exec), e => e.code === 5); assert.equal(state.puts.length, 0);
   });
 });
-test('반영 후 내용이 다르면 백업으로 자동 복구하고 실패(4)로 끝난다', async () => {
+test('(구) 반영 후 내용이 다르면 백업으로 자동 복구하고 실패(4)로 끝난다', async () => {
   await withServer(baseRemote(), { corruptOnPut: true }, async ({ state, answer, exec }) => {
     answer('y'); const rc = await quiet(exec);
     assert.equal(rc, 4); assert.equal(state.puts.length, 2);
@@ -122,6 +166,6 @@ test('프로젝트 ID 형식 오류·설치 파일 손상은 네트워크 호출
 });
 test('래퍼 스크립트: 문법·토큰 비저장·보존 원칙 점검', () => {
   const sh = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'deploy', 'clasp-update.sh'), 'utf8');
-  assert.match(sh, /set -euo pipefail/); assert.match(sh, /\$CLASP logout/); assert.match(sh, /rm -f "\$HOME\/\.clasprc\.json"/);
+  assert.match(sh, /set -euo pipefail/); assert.match(sh, /\$CLASP logout/); assert.match(sh, /rm -f "\$HOME\/\.clasprc\.json"/); assert.match(sh, /script\.deployments/);
   assert.doesNotMatch(sh, /git (push|commit)|gh secret|GITHUB_TOKEN/);                                         // 토큰·인증정보를 GitHub 에 올리지 않는다
 });
