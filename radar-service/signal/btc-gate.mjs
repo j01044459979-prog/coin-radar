@@ -49,5 +49,5 @@ export function btcGate({btc1h,btc4h,btc5m,btc15m,coin1h,derivatives,dir,at}={})
   return {score:rounded,available,grade,allow:core&&!hard.length&&rounded>=70,notes,missing,hard};
 }
 export function btcGateLines(g){
-  return ['BTC 환경 '+g.score+'/100 (확인 '+g.available+'점, '+g.grade+' · 실험)',...g.notes,...(g.missing.length?['미확인: '+g.missing.join(', ')]:[]),...(g.hard.length?['위험: '+g.hard.join(', ')]:[]),'※ 조건점수 · 승률 아님'];
+  return ['BTC 환경 '+g.score+'/100 (확인 '+g.available+'점, '+g.grade+' · 실험)',...g.notes.map(x=>/^(1H|4H) (정렬|역행|혼조)$/.test(x)?'필터 '+x+' (진입 방향 대비 EMA20/50)':x),...(g.missing.length?['미확인: '+g.missing.join(', ')]:[]),...(g.hard.length?['위험: '+g.hard.join(', ')]:[]),'※ 조건점수 · 승률 아님'];
 }
