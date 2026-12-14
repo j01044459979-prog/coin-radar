@@ -21,19 +21,20 @@ export function referenceLines(p){
   ...(p.targets.length?[]:['고정 익절폭 없음 · 채널 이탈 청산']),
   '2·3차는 구조 확인 후 검토 · 분할 성과 미검증'];
 }
-export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil}={}){
+export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,strategy='',reasons=[]}={}){
  if(!p||!Array.isArray(bars)||bars.length<20||!Number.isFinite(closeAt))throw Error('missing chart data');
  const a=bars.slice(-48),step=tf==='4H'?14400000:900000;
  if(a.at(-1).t+step!==closeAt||a.some((b,i)=>![b.o,b.h,b.l,b.c].every(x=>Number.isFinite(x)&&x>0)||b.h<Math.max(b.o,b.c)||b.l>Math.min(b.o,b.c)||(i&&b.t-a[i-1].t!==step)))throw Error('bad confirmed bars');
  const levels=[...p.rows.map((x,i)=>({key:'E'+(i+1),v:x.price,c:C.entry})),{key:'SL',v:p.stop,c:C.stop},...p.targets.map((x,i)=>({key:'TP'+(i+1),v:x.price,c:C.tp}))];
  const high=Math.max(...a.map(b=>b.h),...levels.map(x=>x.v)),low=Math.min(...a.map(b=>b.l),...levels.map(x=>x.v)),pad=(high-low)*.08||high*.01;
  const y=v=>660-(v-low+pad)/(high-low+2*pad)*480, cw=820/a.length;
+ const brief=Array.isArray(reasons)?reasons.slice(0,3):[],height=brief.length?1330:1180;
  const out=[],add=x=>out.push(x),t=(x,y,v,size=26,c=C.text)=>add(`<text x="${x}" y="${y}" font-size="${size}" fill="${c}">${esc(String(v))}</text>`);
- add('<rect width="1080" height="1180" fill="'+C.bg+'"/>');
+ add('<rect width="1080" height="'+height+'" fill="'+C.bg+'"/>');
  t(24,56,symbol+'  '+p.dir+'  '+tf,44,p.dir==='LONG'?C.tp:C.stop);
  const kst=x=>new Date(x+9*3600000).toISOString().slice(5,16).replace('T',' ');
  t(24,100,'KST '+kst(closeAt)+(Number.isFinite(validUntil)?' ~ '+kst(validUntil):''),26,C.muted);
- t(24,140,p.swing?'SWING / PAPER / PRICE ONLY':'SIGNAL / PRICE ONLY',25,C.muted);
+ t(24,140,strategy|| (p.swing?'SWING / PAPER / PRICE ONLY':'SIGNAL / PRICE ONLY'),25,C.muted);
  for(const [i,b] of a.entries()){const x=28+(i+.5)*cw,c=b.c>=b.o?C.up:C.down;add(`<line x1="${x}" x2="${x}" y1="${y(b.h)}" y2="${y(b.l)}" stroke="${c}" stroke-width="2"/><rect x="${x-cw*.3}" y="${Math.min(y(b.o),y(b.c))}" width="${cw*.6}" height="${Math.max(2,Math.abs(y(b.o)-y(b.c)))}" fill="${c}"/>`);}
  levels.sort((a,b)=>y(a.v)-y(b.v));for(let i=0;i<levels.length;i++)levels[i].ty=Math.max(y(levels[i].v),i?levels[i-1].ty+34:185);
  for(let i=levels.length-1;i>=0;i--)levels[i].ty=Math.min(levels[i].ty,i<levels.length-1?levels[i+1].ty-34:660);
@@ -44,8 +45,19 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil}={}
  t(24,965,'SL '+priceFmt(p.stop)+'  |  1차 '+signedPct(p.firstStop),28,C.stop);
  p.targets.forEach((x,i)=>t(24,1009+i*43,'TP'+(i+1)+' '+priceFmt(x.price)+'  |  1차 '+signedPct(x.firstPct),28,C.tp));
  if(!p.targets.length)t(24,1009,'TP: 20-bar channel exit / no fixed %',28,C.tp);
- t(24,1112,'가격 기준 · 비용 제외 · 실제 체결 아님',24,C.muted);
- t(24,1152,'E2/E3: confirm structure again / no automatic add',24,C.muted);
- return '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1180" viewBox="0 0 1080 1180">'+out.join('')+'</svg>';
+ if(brief.length){
+  add('<rect x="20" y="1091" width="1040" height="164" rx="12" fill="'+C.panel+'"/>');
+  brief.forEach((r,i)=>{
+   t(36,1129+i*49,r.label,26,i===1?C.stop:i===2?C.tp:C.entry);
+   const value=String(r.text??'미확인');
+   const units=[...value].reduce((n,c)=>n+(/[^\x00-\x7F]/.test(c)?1:.56),0);
+   t(232,1129+i*49,value,Math.min(26,Math.max(17,Math.floor(805/Math.max(1,units)))),C.text);
+  });
+  t(24,1294,'가격 기준 · 비용 제외 · 2·3차 구조 재확인 · 실제 체결 아님',23,C.muted);
+ }else{
+  t(24,1112,'가격 기준 · 비용 제외 · 실제 체결 아님',24,C.muted);
+  t(24,1152,'E2/E3: confirm structure again / no automatic add',24,C.muted);
+ }
+ return '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="'+height+'" viewBox="0 0 1080 '+height+'">'+out.join('')+'</svg>';
 }
 export const renderReferenceChart=(symbol,p,bars,opts)=>renderPng(buildReferenceSvg(symbol,p,bars,opts),1080);
