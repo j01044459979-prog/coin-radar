@@ -13,7 +13,7 @@ const { W, H, BARS } = SIGNAL_CHART;
 export const DIR_COLOR = Object.freeze({ LONG: '#22c55e', SHORT: '#ef4444' });
 const kst = t => new Date(t + 9 * 3600000).toISOString().slice(11, 16);
 const kstDate = t => new Date(t + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ');
-const signPct = v => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}%`;
+import {entryCaption,entryReturn,entryCards} from './entry-format.mjs';
 const fmtQ = q => (q >= 1e8 ? `${(q / 1e8).toFixed(1)}억` : q >= 1e4 ? `${Math.round(q / 1e4)}만` : `${Math.round(q)}`);
 
 // ── 3분할 진입 계획 보기 데이터(순수 함수) ──────────────────────────────────────────────────────────────
@@ -57,19 +57,7 @@ export function signalCaption(symbol, ev, opts = {}) {
   const dec = priceDecimals(ev.entry), f = v => fmtPrice(v, dec);
   const timing = signalDeadline(ev, opts.now);
   const score = Number.isFinite(ev.score) ? ` · 점수 ${Math.round(ev.score)}` : '';
-  return [
-    ...(opts.test ? [`[${TEST_BANNER}]`] : []),
-    `${ev.dir === 'LONG' ? '🟢' : '🔴'} 진입 검토 ${ev.dir} | ${baseName(symbol)}`,
-    '📌 전략: ' + strategyLabel(ev),
-    ...researchPerformanceLines(ev),
-    '🧭 지금: 조건 확정 · 호가 확인',
-    ...(ev.fib?.ok && ev.fib.fib ? [
-      `📐 FIB 0.5~0.618 · ${f(ev.fib.fib.lo)}~${f(ev.fib.fib.hi)}`,
-      `RSI14 1H ${Number(ev.fib.rsi1).toFixed(0)} · 15m ${Number(ev.fib.rsi15).toFixed(0)}`,
-    ] : []),
-    `💰 진입 관심가 ${f(ev.entry)}`,
-    `🛑 손절 기준 ${f(ev.stop)} · 가격 ${signPct((ev.stop - ev.entry) / ev.entry * 100)}`,
-    `🎯 1차 ${f(ev.t1.price)} (${signPct(ev.t1.pct)})${ev.t2 ? ` · 2차 ${f(ev.t2.price)} (${signPct(ev.t2.pct)})` : ''}`,
+  const caption=entryCaption(symbol,ev,strategyLabel(ev),f,[
     ev.t1.structure?`⚖️ 1차 가격 손익비 1:${ev.t1.rr.toFixed(2)}`:`⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
     ...structureTargetLines(ev),
     ...btcContextLines(opts.btc, symbol, ev.dir),
@@ -77,8 +65,11 @@ export function signalCaption(symbol, ev, opts = {}) {
     ...(timing.remainingLine ? [timing.remainingLine] : []),
     '⚠️ 확정 종가 · 현시세 아님 · 추격 금지',
     '※ 미검증 · 주문 권고 아님',
-    `※ 왕복 비용 ${ev.costPct.toFixed(2)}% 가정`,
-  ].join('\n');
+  ],researchPerformanceLines(ev), ev.fib?.ok && ev.fib.fib ? [
+    `📐 FIB 0.5~0.618 · ${f(ev.fib.fib.lo)}~${f(ev.fib.fib.hi)}`,
+    `RSI14 1H ${Number(ev.fib.rsi1).toFixed(0)} · 15m ${Number(ev.fib.rsi15).toFixed(0)}`,
+  ] : []);
+  return opts.test?'['+TEST_BANNER+']\n'+caption:caption;
 }
 export function validateInputs(symbol, ev, c15) {
   if (!symbol || !ev || ev.status !== 'CANDIDATE' || !ev.t1) throw new Error('신호 이미지 입력 없음');
@@ -113,7 +104,7 @@ function drawPlanPanel(add, pv, ev, f, { PX, PW, T, B }) {
   const IH = Math.min(80, Math.floor((B - yy - 8) / items.length));
   items.forEach(([k, v, col], i) => {
     const y1 = yy + i * IH;
-    add(`<text x="${PX + 18}" y="${y1 + 28}" font-size="20" fill="${C.muted}">${esc(k)}</text>`);
+    add(`<text x="${PX + 18}" y="${y1 + 28}" font-size="20" fill="${C.muted}">${esc(k)}${i ? "  "+entryReturn(ev,[null,ev.stop,ev.t1.price,ev.t2?.price][i]) : ""}</text>`);
     add(`<text x="${PX + 18}" y="${y1 + 64}" font-size="34" font-weight="700" fill="${col}">${esc(v)}</text>`);
   });
   add(`<text x="${R}" y="${B - 16}" font-size="18" text-anchor="end" fill="${C.muted}">총 증거금 ${esc(fmtUsdt(pv.totalMargin))} USDT</text>`);
@@ -144,7 +135,7 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   add(`<text x="${W - X0}" y="98" font-size="22" text-anchor="end" fill="${C.muted}">15분봉 확정 · OKX 선물</text>`);
   add(`<text x="${X0}" y="140" font-size="26" fill="${C.text}">생성 ${esc(kstDate(ev.triggerCloseT))} KST   유효 ~${esc(kst(ev.validUntil))} KST (${Math.round((ev.validUntil - ev.triggerCloseT) / 60000)}분)</text>`);
   // 핵심 수치 카드 3개: 손익비·손절폭·거래량
-  const cards = [['손익비 (비용 반영)', ev.t1.structure?`1:${ev.t1.netPayoff.toFixed(2)}`:`${ev.t1.net.toFixed(2)}R`, accent], ['손절폭', `${ev.riskPct.toFixed(2)}%`, C.text], ['거래량', `×${Number.isFinite(ev.volRel)?ev.volRel.toFixed(1):'-'}`, C.text]];
+  const cards = entryCards(ev,accent,C.text);
   cards.forEach(([k, v, col], i) => {
     const cx = X0 + i * 349, cwid = 333;
     add(`<rect x="${cx}" y="168" width="${cwid}" height="118" rx="16" fill="${C.panel}" stroke="${C.grid}"/>`);
@@ -172,10 +163,10 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   const lines = pv
     ? [...(ev.t2 ? [{ key: '목표2', v: ev.t2.price, col: C.tp, dash: '10 6' }] : []), { key: '목표1', v: ev.t1.price, col: C.tp, dash: '10 6' },
       ...pv.prices.map((p, i) => ({ key: `${i + 1}차`, v: p, col: stageCol, dash: i ? '8 5' : '0' })), { key: '손절', v: ev.stop, col: C.stop, dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }))
-    : [...(ev.t2 ? [{ key: '2차 목표', v: ev.t2.price, col: C.tp, sub: `${signPct(ev.t2.pct)} · ${ev.t2.net.toFixed(2)}R`, dash: '10 6' }] : []),
-      { key: '1차 목표', v: ev.t1.price, col: C.tp, sub: `${signPct(ev.t1.pct)} · ${ev.t1.net.toFixed(2)}R`, dash: '10 6' },
+    : [...(ev.t2 ? [{ key: '2차 목표', v: ev.t2.price, col: C.tp, sub: `${entryReturn(ev,ev.t2.price)} · ${ev.t2.net.toFixed(2)}R`, dash: '10 6' }] : []),
+      { key: '1차 목표', v: ev.t1.price, col: C.tp, sub: `${entryReturn(ev,ev.t1.price)} · ${ev.t1.net.toFixed(2)}R`, dash: '10 6' },
       { key: '진입 관심가', v: ev.entry, col: C.entry, sub: '확정 종가', dash: '0' },
-      { key: '손절 기준', v: ev.stop, col: C.stop, sub: signPct((ev.stop - ev.entry) / ev.entry * 100), dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }));
+      { key: '손절 기준', v: ev.stop, col: C.stop, sub: entryReturn(ev,ev.stop), dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }));
   lines.sort((a, b) => a.y - b.y);
   const GAP = pv ? 42 : 76;                                                                               // 가격이 가까워 겹치면 라벨을 위아래로 자동 분산
   for (let i = 0; i < lines.length; i++) lines[i].ty = Math.max(lines[i].y, i ? lines[i - 1].ty + GAP : PY0 + GAP / 2 + 4);
@@ -188,9 +179,9 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
       add(`<text x="${XT + 38}" y="${l.ty + 8}" font-size="22" font-weight="700" text-anchor="middle" fill="#0e1621">${esc(l.key)}</text>`);
     } else {
       add(`<rect x="${XT}" y="${l.ty - 33}" width="${W - XT - 14}" height="66" rx="10" fill="${C.bg}" stroke="${l.col}" stroke-width="2"/>`);
-      add(`<text x="${XT + 12}" y="${l.ty - 6}" font-size="20" fill="${l.col}">${esc(l.key)}</text>`);
-      add(`<text x="${XT + 12}" y="${l.ty + 22}" font-size="24" font-weight="700" fill="${C.text}">${esc(f(l.v))}</text>`);
-      add(`<text x="${W - 26}" y="${l.ty + 22}" font-size="17" text-anchor="end" fill="${C.muted}">${esc(l.sub)}</text>`);
+      add(`<text x="${XT + 12}" y="${l.ty - 6}" font-size="18" fill="${l.col}">${esc(l.key)}</text>`);
+      add(`<text x="${XT + 12}" y="${l.ty + 22}" font-size="${Math.min(24,Math.floor(185/f(l.v).length))}" font-weight="700" fill="${C.text}">${esc(f(l.v))}</text>`);
+      add(`<text x="${W - 26}" y="${l.ty - 6}" font-size="17" text-anchor="end" fill="${C.muted}">${esc(l.sub)}</text>`);
     }
   }
   if (pv) drawPlanPanel(add, pv, ev, f, { PX: 654, PW: W - 654 - 24, T: PY0, B: TY - 14 });

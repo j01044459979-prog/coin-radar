@@ -10,7 +10,7 @@ export const SIGNAL_DISCLAIMER = '※ 판단 보조용 · 주문 권고 아님\n
 export const displayWidth = s => [...String(s)].reduce((n, ch) => { const c = ch.codePointAt(0); return n + (c === 0xfe0f ? 0 : (c > 0x2e80 || (c >= 0x1100 && c <= 0x11ff) || c >= 0x1f000 || (c >= 0x2600 && c <= 0x27bf)) ? 2 : 1); }, 0);
 export const baseName = symbol => String(symbol).replace(/USDT$/, '');
 const kst = t => new Date(t + 9 * 3600000).toISOString().slice(11, 16);
-const pct = v => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}%`;
+import {entryReturn} from './entry-format.mjs';
 const icon = dir => (dir === 'LONG' ? '🟢' : '🔴');
 
 /** 후보 신호 종료 날짜와 분석 시각 기준 잔여시간(표시 전용). */
@@ -51,9 +51,9 @@ export function candidateMessage(symbol, ev, { now, btc } = {}) {
   const timing = signalDeadline(ev, now);
   lines.push(timing.deadlineLine);
   if (timing.remainingLine) lines.push(timing.remainingLine);
-  lines.push('', `💰 진입 관심가 ${fmtPrice(ev.entry)} (신호 당시 종가)`, `🛑 손절 기준 ${fmtPrice(ev.stop)} (${pct(-ev.riskPct * (L ? 1 : -1))})`);
-  lines.push(`🎯 1차 ${fmtPrice(ev.t1.price)} (${pct(ev.t1.pct)})`);
-  lines.push(ev.t2 ? `🎯 2차 ${fmtPrice(ev.t2.price)} (${pct(ev.t2.pct)})` : '🎯 2차 산정 불가');
+  lines.push('', `💰 진입 관심가 ${fmtPrice(ev.entry)} (신호 당시 종가)`, `🛑 손절 기준 ${fmtPrice(ev.stop)} (${entryReturn(ev,ev.stop)})`);
+  lines.push(`🎯 1차 ${fmtPrice(ev.t1.price)} (${entryReturn(ev,ev.t1.price)})`);
+  lines.push(ev.t2 ? `🎯 2차 ${fmtPrice(ev.t2.price)} (${entryReturn(ev,ev.t2.price)})` : '🎯 2차 산정 불가');
   const r = x => x.toFixed(2);
   lines.push(`⚖️ 손익비 1차 ${r(ev.t1.rr)}R${ev.t2 ? ` · 2차 ${r(ev.t2.rr)}R` : ''}`);
   if(!ev.t1.structure)lines.push(`   비용 반영 1차 ${r(ev.t1.net)}R${ev.t2 ? ` · 2차 ${r(ev.t2.net)}R` : ''}`);
@@ -63,7 +63,7 @@ export function candidateMessage(symbol, ev, { now, btc } = {}) {
   );
   if(ev.t1.structure)lines.push(...structureTargetLines(ev).map(escHtml));
   lines.push('', '📈 근거', ...ev.evidence.slice(0, 3).map(e => `• ${escHtml(e)}`));
-  lines.push('', `⚠️ 가격 손절폭 ${ev.riskPct.toFixed(2)}%`, '   실제 체결가에 따라 달라짐');
+  lines.push('', `⚠️ 가격 손절폭 ${ev.riskPct.toFixed(2)}%`, '   진입가 기준 · 실제 체결가와 다를 수 있음');
   lines.push('', ...btcContextLines(btc, symbol, ev.dir));
   // Preserve legacy BTC warning when the enriched context is missing; do not erase an existing risk flag.
   if (ev.btcAlign === '역방향' && (!btc || (!btc.trend4h && !Number.isFinite(btc.btc1hPct))))

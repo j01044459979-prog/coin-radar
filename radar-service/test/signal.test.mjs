@@ -145,7 +145,7 @@ test('메시지: 필수 8개 항목(종목·방향, 상태, 진입 관심가, �
   const m = candidateMessage('ETHUSDT', ev()), t = m.plain;
   for (const need of ['ETH', 'LONG', '진입 후보', '관찰 ▶ 진입 후보 ▶ 무효화', '진입 관심가 100.15', '손절 기준 97.50', '1차 105.00', '2차 109.00', '손익비 1차 1.83R', '비용 반영', '근거', '생성 21:15 KST', '유효 21:15~22:00 KST', '무효화 조건', '미검증', '가격 손절폭']) assert.ok(t.includes(need), `${need} 없음\n${t}`);
   assert.equal((t.match(/^• /gm) ?? []).length, 3); assert.ok(m.html && m.text.includes('<b>'));
-  const sh = candidateMessage('SOLUSDT', ev(mirrorA(mkA()), mirror15(mk15()))).plain; assert.match(sh, /SHORT/); assert.match(sh, /손절 기준 102\.50 \(\+/); assert.match(sh, /1차 95\.000 \(−/); assert.match(sh, /상향 이탈/);
+  const sh = candidateMessage('SOLUSDT', ev(mirrorA(mkA()), mirror15(mk15()))).plain; assert.match(sh, /SHORT/); assert.match(sh, /손절 기준 102\.50 \(−/); assert.match(sh, /1차 95\.000 \(\+/); assert.match(sh, /상향 이탈/);
 });
 test('메시지: 모바일 가독성(모든 줄 화면 폭 ≤ 44, 전체 ≤ 1500자, 허용 HTML은 <b>만, 금지 표현 없음) · 2차 목표 없음 표시 · 가격 손절폭만 표시', () => {
   for (const e of [ev(), ev(mkA({ obstacles: [{ price: 105, source: 'a' }] })), ev(mirrorA(mkA()), mirror15(mk15()))]) {

@@ -131,3 +131,14 @@ test('failed entry chart is regenerated once after confirmed text without replay
  const result=await signalStep(r.args);
  assert.deepEqual(order,['draw','text','draw','photo']);assert.equal(result.chartRecovered,1);assert.equal(result.sentMessages,1);
 });
+test('entry % uses signed unleveraged returns in both charts and captions, independent of raw price change',()=>{
+ for(const [ev,bars] of [[evalL(),mk15()],[evalS(),mirror15(mk15())]]){
+   const side=ev.dir==='LONG'?1:-1;
+   for(const body of [signalCaption('ETHUSDT',ev),buildSignalSvg('ETHUSDT',ev,bars)]){
+     for(const level of [ev.stop,ev.t1.price,ev.t2.price]){
+       const v=(level-ev.entry)*side/ev.entry*100;
+       assert.ok(body.includes((v<0?'−':'+')+Math.abs(v).toFixed(2)+'%'));
+     }
+   }
+ }
+});

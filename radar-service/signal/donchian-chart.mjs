@@ -1,3 +1,4 @@
+import {entryReturn} from './entry-format.mjs';
 // Image companion to independent Donchian Telegram alerts.
 // Uses the SAME confirmed 1H / 4H candles and levels that generated the text alert.
 // No exchange calls, orders, portfolio writes, or RICH300 feed entries.
@@ -42,7 +43,11 @@ export function buildDonchianSvg(symbol, signal, c1h, c4h) {
   const { bars, four } = validateDonchianChart(symbol, signal, c1h, c4h);
   const s = signal, isLong = s.dir === 'LONG', accent = isLong ? C.up : C.down;
   const f = v => fmtPrice(v, priceDecimals(s.entry));
-  const pct = v => { const p = (v / s.entry - 1) * 100; return (p > 0 ? '+' : '') + p.toFixed(2) + '%'; };
+  const pct = v => {
+    if(four)return entryReturn(s,v).replace('−','-');
+    const p=(v/s.entry-1)*100;
+    return (p>0?'+':'')+p.toFixed(2)+'%';
+  };
   const h = bars.map(c => c.h), l = bars.map(c => c.l);
   const levels = [s.upper, s.lower, s.entry, ...(four ? [s.stop] : [])];
   const hi0 = Math.max(...h, ...levels), lo0 = Math.min(...l, ...levels);

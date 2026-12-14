@@ -1,3 +1,4 @@
+import {entryReturn} from './entry-format.mjs';
 // Independent Donchian trend breakout watch on already-confirmed OKX 1H/4H candles.
 // Live Telegram alerts, NOT exchange orders or RICH300 trade/entry records.
 // Exploratory thresholds: no backtest or profitability claim.
@@ -67,10 +68,7 @@ export function evaluateDonchian(c1h, c4h, now, P = DONCHIAN, rejected = null) {
 
 export function donchianMessage(symbol, signal) {
   const s = signal, L = s.dir === 'LONG', breakout = s.stage === 'BREAKOUT';
-  const pctFromEntry = value => {
-    const pct = changePct(value, s.entry);
-    return (pct > 0 ? '+' : '') + pct.toFixed(2) + '%';
-  };
+  const pctFromEntry = value => entryReturn(s,value).replace('−','-');
   const boundary = L ? s.upper : s.lower;
   const confirm = '4H 종가 ' + fmtPrice(boundary) + (L ? ' 초과 · 양봉 · EMA200 위' : ' 미만 · 음봉 · EMA200 아래');
   const title = breakout ? '4H 확정 돌파 · 진입 관심 후보' : '1H 돌파 접근 · 사전 관찰';
@@ -96,7 +94,7 @@ export function donchianMessage(symbol, signal) {
       '⚠️ 실시간 호가·스프레드 재확인 · 자동 주문 없음');
   } else {
     lines.push('💰 현재 1H 확정 종가 ' + fmtPrice(s.entry),
-      '👀 4H 돌파 확인선 ' + fmtPrice(boundary) + ' (1H 종가 대비 ' + pctFromEntry(boundary) + ')',
+      '👀 4H 돌파 확인선 ' + fmtPrice(boundary) + ' (1H 종가 대비 ' + (changePct(boundary,s.entry)>0?'+':'') + changePct(boundary,s.entry).toFixed(2) + '%' + ')',
       '🛑 손절 / 🎯 익절: 미산정 (4H 확정 돌파 후 계산)',
       '⚠️ 확정 후 ATR 손절폭·추격 거리 검증 필요 · 진입 조건 미완성');
   }
