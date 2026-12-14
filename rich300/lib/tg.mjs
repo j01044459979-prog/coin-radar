@@ -493,6 +493,9 @@ function tgOnWatchChoice(env, ev, sid, action, cb, answer) {
   return { status: 'handled', action: current ? 'watch-duplicate' : (choice === 'interest' ? 'watch-added' : 'watch-passed'),
     replyFailed: !tgOkOrBenign(a) || !tgOkOrBenign(e) };
 }
+export function tgFibRow(sid) {
+  return tgResponseKeyboard(sid).inline_keyboard[0].map(b=>({...b,text:sid[1]+'일 '+b.text}));
+}
 function tgOnResponse(env, ev, sid, choice, cb, answer) {
   const se = env.storeEnv();
   let sg = storeGet(se, 'signal', sid);
@@ -511,9 +514,11 @@ function tgOnResponse(env, ev, sid, choice, cb, answer) {
     const e = ev.msgText ? tgEdit(env, cb, `${r9StripLine(ev.msgText)}\n→ 수신됨 · 알 수 없는 신호라 기록하지 않음`) : null;
     return { status: 'handled', action: 'unknown-signal', replyFailed: !tgOkOrBenign(a) || (e !== null && !tgOkOrBenign(e)) };
   }
-  const shown = ev.msgText && r9ParseSignal(ev.msgText) ? r9StripLine(ev.msgText) : tgSignalText(sg.data);
+  const fib=/^F[37]-/.test(sid)&&sg.data.strategy===sid.slice(0,2);
+  const shown = fib && ev.msgText ? ev.msgText : ev.msgText && r9ParseSignal(ev.msgText) ? r9StripLine(ev.msgText) : tgSignalText(sg.data);
   const r = storeCreate(se, 'response', { sid, choice, at: env.now() }, { actor: 'tg' });
   const choiceLabel = choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[choice];
+  if (fib && r.status === 'conflict') { answer('이미 응답한 전략입니다'); return {status:'handled',action:'response-conflict'}; }
   if (r.status === 'conflict') { const cur = storeGet(se, 'response', sid); answer(`이미 '${cur.data.choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[cur.data.choice]}'로 기록됨(수정은 앱에서)`); tgEdit(env, cb, shown + `\n→ ${cur.data.choice === 'watched' ? '안 했어' : RESPONSE_CHOICES[cur.data.choice]}`); return { status: 'handled', action: 'response-conflict' }; }
   // 진입 응답은 실제 체결이 아니다. 매매일지의 '진입 확인·체결 미입력'으로만 표시하며,
   // /fill 안내 메시지와 추가 알림은 보내지 않는다. 안 했어 응답은 여기서 종료한다.
@@ -521,6 +526,14 @@ function tgOnResponse(env, ev, sid, choice, cb, answer) {
   // If an opt-in state update fails after the response is stored, the response still remains recorded.
   if (choice === 'entered') followStart(env.kv, sid, env.now());
   const outcome = choice === 'entered' ? '진입 확인 · 웹앱 매매일지 기록 · 2시간 분석 등록 (실제 체결 미확인)' : choiceLabel;
+  if(fib){
+    const twin=(sid.startsWith('F3-')?'F7':'F3')+sid.slice(2);
+    const other=storeGet(se,'signal',twin);
+    const rows=other&&!other.void&&!storeGet(se,'response',twin)?[tgFibRow(twin)]:[];
+    const a=answer('기록: '+choiceLabel);
+    const e=tgEdit(env,cb,shown+'\n→ '+sid[1]+'일 '+outcome,{inline_keyboard:rows});
+    return {status:'handled',action:r.status==='added'?'response-saved':'response-duplicate',replyFailed:!tgOkOrBenign(a)||!tgOkOrBenign(e)};
+  }
   const a = answer(`기록: ${choiceLabel}`), e = tgEdit(env, cb, `${shown}\n→ ${outcome}`);
   return { status: 'handled', action: r.status === 'added' ? 'response-saved' : 'response-duplicate', replyFailed: !tgOkOrBenign(a) || !tgOkOrBenign(e) };
 }

@@ -123,3 +123,11 @@ test('strategy names distinguish entry alerts in photo captions and text', async
     assert.ok(!msg.plain.includes('실제 진입했어?'));
   }
 });
+test('failed entry chart is regenerated once after confirmed text without replaying buttons',async()=>{
+ const order=[],r=mk({sendPhoto:async()=>order.push('photo'),renderChart:async()=>{
+  order.push('draw'); if(order.length===1)throw Error('first render');return fakePng();
+ }});
+ r.args.send=async()=>order.push('text');
+ const result=await signalStep(r.args);
+ assert.deepEqual(order,['draw','text','draw','photo']);assert.equal(result.chartRecovered,1);assert.equal(result.sentMessages,1);
+});

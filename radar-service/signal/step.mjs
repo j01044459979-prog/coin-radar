@@ -650,12 +650,23 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       if (x.i.event.type !== 'candidate' || expired('beforeChart')) continue;
       let timer;
       try {
-        const png = await Promise.race([renderChart(x.i.symbol, x.i.event.ev, barsMap[x.i.symbol], x.m.scale ? { plan: x.m.scale.plan, ...(x.m.scale.reference ? {reference:x.m.scale.reference}: {}) } : {}), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('chart timeout')), CHART_TIMEOUT_MS); })]);
+        x.m.redrawLabel=x.i.symbol+" "+x.i.event.ev.dir;
+        const draw = () => renderChart(x.i.symbol,x.i.event.ev,barsMap[x.i.symbol],x.m.scale ?
+          {plan:x.m.scale.plan,...(x.m.scale.reference?{reference:x.m.scale.reference}:{})}:{});
+        x.m.redraw = async () => {
+          let timeout;
+          try {
+            return await Promise.race([draw(),new Promise((_,reject)=>{
+              timeout=setTimeout(()=>reject(new Error('chart timeout')),CHART_TIMEOUT_MS);
+            })]);
+          } finally { clearTimeout(timeout); }
+        };
+        const png = await x.m.redraw();
         const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc });
         const gateCaption = x.gate ? baseCaption+'\n'+(gateMode==='preview'?'BTC 필터 실험 · 추천 제한 미적용':'BTC 필터 통과')+'\n'+btcGateLines(x.gate).join('\n') : baseCaption;
         const caption = x.m.scale?.reference ? [baseCaption.split('\n').slice(0,3).join('\n'), x.gate ? `BTC 환경 ${x.gate.score}/100 · ${gateMode==='preview'?'실험':'필터 통과'}` : '', x.m.scale.compact, '※ 가격 참고 · 비용 제외'].filter(Boolean).join('\n') : scaleCaption(gateCaption, x.m, x.m.r9 ? x.m.r9.plain.length : 0);
         const mergedCaption = caption===null || [...caption].length>1000 ? null : r9Caption(caption, x.m);
-        if (mergedCaption === null) { x.m.chartError = 'RICH300 button caption too long; text fallback'; x.m.photo = undefined; }
+        if (mergedCaption === null) { x.m.chartError = 'caption too long'; x.m.supplement = png; }
         else x.m.photo = { png, caption: mergedCaption };
       }
       catch (error) { x.m.chartError = String(error.message).slice(0, 80); base.chartFailed = (base.chartFailed ?? 0) + 1; }
@@ -692,7 +703,16 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     }
     checkpoint?.('afterSend');
     sg.inflight = null; onDelivered(false);
-    return (await safeSave()) ? 'sent' : 'nosave';
+    // Commit the text before supplementing it. A failed redraw must not replay the entry.
+    if (!(await safeSave())) return 'nosave';
+    if(attempts===1 && !part.photo && part.redraw && !expired('beforeChart')){
+      try {
+        const png=part.supplement || await part.redraw();
+        await guardedPhoto(png,'차트 보완 · '+part.redrawLabel);
+        base.chartRecovered=(base.chartRecovered??0)+1;
+      } catch(err){base.chartUnresolved=(base.chartUnresolved??0)+1;}
+    }
+    return 'sent';
   }
   let sent = 0;
   for (const { i, m } of msgs) {
