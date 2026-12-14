@@ -61,7 +61,7 @@ export function signalCaption(symbol, ev, opts = {}) {
     ...structureTargetLines(ev),
     ev.t1.structure?`⚖️ 1차 가격 손익비 1:${ev.t1.rr.toFixed(2)}`:`⚖️ 1차 순손익비 ${ev.t1.net.toFixed(2)}R(비용 후)${score}`,
 
-    ...(opts.detailed||ev.entryReason||ev.emaFacts?entryExplanation(ev).flatMap(wrapEntry):[]),
+    ...(ev.entryReason||ev.emaFacts?entryExplanation(ev).flatMap(wrapEntry):[]),
     ...btcContextLines(opts.btc, symbol, ev.dir),
     timing.deadlineLine,
     ...(timing.remainingLine ? [timing.remainingLine] : []),
@@ -71,6 +71,8 @@ export function signalCaption(symbol, ev, opts = {}) {
     `📐 FIB 0.5~0.618 · ${f(ev.fib.fib.lo)}~${f(ev.fib.fib.hi)}`,
     `RSI14 1H ${Number(ev.fib.rsi1).toFixed(0)} · 15m ${Number(ev.fib.rsi15).toFixed(0)}`,
   ] : []);
+  if(!opts.test&&opts.detailed&&!ev.entryReason&&!ev.emaFacts)
+    return [caption,...entryExplanation(ev).flatMap(wrapEntry)].join('\n');
   return opts.test?'['+TEST_BANNER+']\n'+caption:caption;
 }
 export function validateInputs(symbol, ev, c15) {
