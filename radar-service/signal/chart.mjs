@@ -4,6 +4,7 @@
 import { C, esc, renderPng, textW } from '../chart.mjs';
 import { fmtPrice, priceDecimals } from '../format.mjs';
 import { baseName, wrapEntry, signalDeadline, entryExplanation, strategyLabel, researchPerformanceLines } from './message.mjs';
+import {referenceLines} from './price-chart.mjs';
 import {structureTargetLines} from './structure-targets.mjs';
 import { btcContextLines } from './btc-context.mjs';
 
@@ -117,11 +118,14 @@ function drawPlanPanel(add, pv, ev, f, { PX, PW, T, B }) {
 export const TEST_BANNER = '테스트 · 가상 데이터 · 매매 금지';
 // opts.test: 연결 확인용 가상 신호임을 이미지 상단 띠와 차트 워터마크로 표시한다(운영 신호에는 쓰지 않는다).
 export function buildSignalSvg(symbol, ev, c15, opts = {}) {
-  const height=opts.reference?H+100:H;
+  const reference=opts.reference;
+  const detailRows=reference?[...entryExplanation(ev),...structureTargetLines(ev),...researchPerformanceLines(ev),...btcContextLines(opts.btc,symbol,ev.dir),...(opts.gateLines??[])].flatMap(wrapEntry):[];
+  const refRows=reference?referenceLines(reference).flatMap(wrapEntry):[];
+  const height=reference?H+92+44*refRows.length+96+42*detailRows.length+48:H;
   const bars = validateInputs(symbol, ev, c15), n = bars.length;
   const L = ev.dir === 'LONG', accent = DIR_COLOR[ev.dir], dec = priceDecimals(ev.entry), f = v => fmtPrice(v, dec);
   const pv = opts.plan ? planView(opts.plan, ev) : null;                                       // 분할 계획이 없거나 검증 실패 → 기존 차트
-  const levels = [ev.entry, ev.stop, ev.t1.price, ...(ev.t2 ? [ev.t2.price] : []), ...(pv ? pv.prices : [])];
+  const levels = [ev.entry, ev.stop, ev.t1.price, ...(ev.t2 ? [ev.t2.price] : []), ...(pv ? pv.prices : []), ...(reference ? reference.rows.map(r=>r.price) : [])];
   const hi0 = Math.max(...bars.map(c => c.h), ...levels), lo0 = Math.min(...bars.map(c => c.l), ...levels), pad = (hi0 - lo0) * 0.06 || hi0 * 0.01;
   const hi = hi0 + pad, lo = lo0 - pad;
   const X0 = 24, X1 = pv ? 560 : 800, XT = pv ? 570 : 812, PY0 = 330, PY1 = 960, VY0 = 984, VY1 = 1090, TY = 1118, GUT = 64;
@@ -174,7 +178,7 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
       ...pv.prices.map((p, i) => ({ key: `${i + 1}차`, v: p, col: stageCol, dash: i ? '8 5' : '0' })), { key: '손절', v: ev.stop, col: C.stop, dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }))
     : [...(ev.t2 ? [{ key: '2차 목표', v: ev.t2.price, col: C.tp, sub: `${entryReturn(ev,ev.t2.price)} · ${(ev.t2.structure?ev.t2.netPayoff:ev.t2.net).toFixed(2)}R`, dash: '10 6' }] : []),
       { key: '1차 목표', v: ev.t1.price, col: C.tp, sub: `${entryReturn(ev,ev.t1.price)} · ${(ev.t1.structure?ev.t1.netPayoff:ev.t1.net).toFixed(2)}R`, dash: '10 6' },
-      { key: '진입 관심가', v: ev.entry, col: C.entry, sub: '확정 종가', dash: '0' },
+      ...(reference ? reference.rows.map((r,i)=>({key:(i+1)+'차 진입',v:r.price,col:C.entry,sub:i?'구조 재확인':'확정 종가',dash:i?'8 5':'0'})) : [{ key: '진입 관심가', v: ev.entry, col: C.entry, sub: '확정 종가', dash: '0' }]),
       { key: '손절 기준', v: ev.stop, col: C.stop, sub: entryReturn(ev,ev.stop), dash: '10 6' }].map(l => ({ ...l, y: y(l.v) }));
   lines.sort((a, b) => a.y - b.y);
   const GAP = pv ? 42 : 76;                                                                               // 가격이 가까워 겹치면 라벨을 위아래로 자동 분산
@@ -210,9 +214,14 @@ export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   const support=Math.min(...range.map(b=>b.l)), resistance=Math.max(...range.map(b=>b.h));
   const band=level=>f(level);
   add(`<text x="${W-X0}" y="1176" text-anchor="end" font-size="24" fill="${C.text}">24봉 지지 ${esc(band(support))} · 저항 ${esc(band(resistance))}${ev.t2?'':' · TP2 미확정'}</text>`);
-  if(opts.reference){
-    add(`<rect x="24" y="1552" width="1032" height="84" rx="12" fill="${C.panel}"/>`);
-    add(`<text x="48" y="1606" font-size="26" fill="${C.entry}">3단계 분할 진입 관심가   ${opts.reference.rows.map((r,i)=>'E'+(i+1)+' '+esc(f(r.price))).join('   /   ')}</text>`);
+  if(reference){
+    const top=H+12, detailTop=top+80+44*refRows.length;
+    add(`<rect x="24" y="${top}" width="1032" height="${68+44*refRows.length}" rx="16" fill="${C.panel}" stroke="${C.grid}"/>`);
+    add(`<text x="48" y="${top+44}" font-size="32" font-weight="700" fill="${C.entry}">3단계 분할 진입 관심가</text>`);
+    refRows.forEach((r,i)=>add(`<text x="48" y="${top+86+i*44}" font-size="28" fill="${C.text}">${esc(r)}</text>`));
+    add(`<rect x="24" y="${detailTop}" width="1032" height="${76+42*detailRows.length}" rx="16" fill="${C.panel}" stroke="${C.grid}"/>`);
+    add(`<text x="48" y="${detailTop+44}" font-size="32" font-weight="700" fill="${C.text}">상세 진입 판단</text>`);
+    detailRows.forEach((r,i)=>add(`<text x="48" y="${detailTop+84+i*42}" font-size="26" fill="${C.text}">${esc(r)}</text>`));
   }
   // 진입 근거 3줄
   add(`<text x="${X0}" y="1176" font-size="30" font-weight="700" fill="${C.text}">진입 근거</text>`);
