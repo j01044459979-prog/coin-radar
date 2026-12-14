@@ -1,0 +1,39 @@
+name: aggregate-market-research
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'radar-service/aggregate-market.mjs'
+      - 'radar-service/test/aggregate-market.test.mjs'
+      - 'radar-service/research/**'
+      - '.github/workflows/aggregate-market-research.yml'
+  schedule:
+    - cron: '23,53 * * * *'
+    - cron: '41 3 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: aggregate-market-research-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  discovery:
+    if: github.repository == 'j01044459979-prog/coin-radar' && github.event.schedule != '41 3 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test radar-service/test/aggregate-market.test.mjs
+      - name: Personal-use provider connectivity and aggregate counts
+        run: |
+          node --input-type=module -e "import {discoverMarket} from './radar-service/aggregate-market.mjs'; const r=await discoverMarket(); const {gainers,losers,turnover,...safe}=r; console.log(JSON.stringify(safe)); if(!r.source)process.exitCode=1"
+  archive:
+    if: github.repository == 'j01044459979-prog/coin-radar' && (github.event_name != 'schedule' || github.event.schedule == '41 3 * * *')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s radar-service/research -p 'test_binance_archive.py'
+      - run: python3 radar-service/research/binance_archive.py
