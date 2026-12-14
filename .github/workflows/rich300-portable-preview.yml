@@ -1,0 +1,21 @@
+name: rich300-portable-preview
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'rich300/portable/**'
+      - 'rich300/test/portable-follow.test.mjs'
+      - '.github/workflows/rich300-portable-preview.yml'
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test rich300/test/portable-follow.test.mjs
+      - run: node rich300/portable/smoke.mjs
