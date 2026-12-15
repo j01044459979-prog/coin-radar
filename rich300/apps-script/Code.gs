@@ -4993,7 +4993,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = '64a6df0571ed';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = 'bc0f68efb310';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
@@ -6390,24 +6390,54 @@ function fibCaption_(symbol,plans) {
     return index===0?caption:caption.split('\n').filter(line=>!/^🧭|^※|^⚠/.test(line)).join('\n');
   }).join('\n\n');
 }
-// A render failure is safe to retry. An uncertain network delivery is not.
+// A transport error may mean Telegram already accepted the photo.
 function fibNotify_(env,chat,caption,keyboard,makeImage){
-  const ok=r=>r&&r.status===200&&r.body&&r.body.ok&&r.body.result&&r.body.result.message_id;
-  const photo=(text,keys)=>env.http.call('sendPhoto',{chat_id:chat,photo:makeImage(),caption:text,reply_markup:keys});
   let blob;
   try{blob=makeImage();}catch(err){blob=null;}
-  if(blob&&caption.length<=1024){
-    const r=env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption,reply_markup:keyboard});
-    if(ok(r))return {ok:true,photo:true,result:r.body.result};
-    if(![400,413,415].includes(r.status)||!r.body||r.body.ok!==false)return {ok:false};
+  const message=caption.slice(0,700);
+  const r=env.http.call(blob?'sendPhoto':'sendMessage',{chat_id:chat,reply_markup:keyboard,
+    ...(blob?{photo:blob,caption:message}:{text:message})});
+  if(!(r&&r.status===200&&r.body&&r.body.ok&&r.body.result&&r.body.result.message_id))return {ok:false};
+  return {ok:true,photo:!!blob,fallback:!blob,result:r.body.result};
+}
+function fibQuote_(symbol){
+  const get=path=>{
+    const r=UrlFetchApp.fetch('https://fapi.binance.com/fapi/v1/'+path,{muteHttpExceptions:true});
+    return r.getResponseCode()===200?JSON.parse(r.getContentText()):null;
+  };
+  const info=get('exchangeInfo');
+  const c=info&&info.symbols.find(v=>v.symbol===symbol&&v.contractType==='PERPETUAL'&&v.status==='TRADING'&&v.quoteAsset==='USDT');
+  if(!c)return null;
+  const q=get('ticker/bookTicker?symbol='+symbol);
+  if(!q||q.symbol!==symbol)return null;
+  return {bid:+q.bidPrice,ask:+q.askPrice,at:+q.time,tick:+c.filters.find(v=>v.filterType==='PRICE_FILTER').tickSize};
+}
+function fibVerified_(symbol,plans,bars,otherAt){
+  const market=rich300WatchMarket_(symbol),q=fibQuote_(symbol),now=Date.now();
+  if(!market.ok||!watchAssessMarket(market,now).ok||!q||!(q.tick>0&&q.bid>0&&q.ask>=q.bid)||
+     ![q.at,otherAt].every(t=>Number.isFinite(t)&&now-t<=30000&&now-t>=-5000))return [];
+  const a=watchTrend(market.bars1h),b=watchTrend(market.bars4h);
+  if([a.state,b.state].includes('unknown'))return [];
+  const labels={up:'UP',down:'DOWN',flat:'FLAT'};
+  const out=[];
+  for(const p of plans){
+    const s=splanSign(p.dir),mid=(q.bid+q.ask)/2;
+    if(Math.abs(p.entry/mid-1)>.003)continue;
+    if(wAgainst(a,p.dir)&&wAgainst(b,p.dir)){
+      const prev=bars.slice(-21,-1),last=bars[bars.length-1];
+      if(p.volume<1.5||!prev.every(x=>s*(last.c-(s>0?x.h:x.l))>0))continue;
+    }
+    const round=(v,d)=>Number(((d===0?Math.round:d>0?Math.ceil:Math.floor)(v/q.tick-d*1e-8)*q.tick).toPrecision(12));
+    const entry=round(p.entry,0),stop=round(p.stop,s),tp1=round(p.tp1,-s),tp2=round(p.tp2,-s);
+    if(entry<p.lo||entry>p.hi||(entry-stop)*s<=0||(tp2-tp1)*s<=0||(tp1-mid)*s<=0||(s>0?q.bid<=stop:q.ask>=stop))continue;
+    const rr=sgyTargetNetR({dir:p.dir,stop,params:SPLAN,stages:[{execPrice:splanExec(p.dir,entry,SPLAN.entrySlipBps)}]},tp1);
+    if(!(rr>=1.2))continue;
+    const score=Math.min(100,40+10*p.density+Math.floor(10*p.volume));
+    out.push({...p,entry,stop,tp1,tp2,rr,score,structure:'1H '+labels[a.state]+' / 4H '+labels[b.state],
+      limit:(s>0?entry>=q.ask:entry<=q.bid)?'즉시 체결 가능':'대기 지정가',
+      until:new Date(bars[bars.length-1].t+4*FIB_MS+32400000).toISOString().slice(11,16)});
   }
-  const text=env.http.call('sendMessage',{chat_id:chat,text:caption,reply_markup:keyboard});
-  if(!ok(text))return {ok:false};
-  try{
-    const label='차트 보완 · '+caption.split('\n')[0];
-    const retry=blob&&caption.length>1024?env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption:label,reply_markup:{inline_keyboard:[]}}):photo(label,{inline_keyboard:[]});
-    return {ok:true,photo:!!ok(retry),fallback:true};
-  }catch(err){return {ok:true,photo:false,fallback:true};}
+  return out;
 }
 function fibDeliver_(env,chat,symbol,plans,now,bars){
   if(!fibHoursOpen_(Date.now()))return 'held';
@@ -6419,7 +6449,7 @@ function fibDeliver_(env,chat,symbol,plans,now,bars){
     summary:FIB_NAMES[p.strategy]+' '+p.reason+' '+p.volume.toFixed(2)+'배 / '+p.threshold+'배 · '+fibPrice_(p.lo)+' ~ '+fibPrice_(p.hi)
   }));
   const keyboard={inline_keyboard:signals.map(s=>tgFibRow(s.sid))};
-  const caption=fibCaption_(symbol,fresh);
+  const caption=symbol+' · 가상 검토 · 실제 체결 아님'+fresh.map(p=>'\n'+FIB_NAMES[p.strategy]+' '+p.dir+' · '+p.limit+' · 진입 '+fibDisplay_(p.entry)+' / 손절 '+fibDisplay_(p.stop)+' / TP '+fibDisplay_(p.tp1)+' / '+fibDisplay_(p.tp2)+' · '+p.rr.toFixed(2)+'R · '+p.until+' KST까지').join('');
   const report=fibNotify_(env,chat,caption,keyboard,()=>Utilities.newBlob(
     rich300ChartPng_(fibImage_(symbol,fresh,bars,now)),'image/png','fib.png'));
   if(!report.ok)return 'failed';
@@ -6453,7 +6483,11 @@ function fibScan_(live){
     }
     report.matched+=plans.length;
     if(live&&plans.length){
-      try{report[fibDeliver_(env,pair.chatId,symbol,plans,Date.now(),bars)]++;}
+      try{
+        const verified=fibVerified_(symbol,plans,bars,Number(x.ts));
+        if(!verified.length){report.held++;continue;}
+        report[fibDeliver_(env,pair.chatId,symbol,verified,Date.now(),bars)]++;
+      }
       catch(err){report.failed++;}
     }
   }
@@ -6595,7 +6629,7 @@ function rich300ChartPng_(image) {
     text(badge+25,54,c.dir,36,17,125);
     text(1056,48,c.fib.map(a=>FIB_NAMES[a.strategy]).join(' / '),30,dirColor,498,true);
     text(1056,92,'15분봉 확정 · OKX 선물',22,2,390,true);
-    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
+    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':c.fib[0].until?'KST ~'+c.fib[0].until+' / SL INVALID / '+c.fib[0].structure:'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
     entryCards(entry,dirColor,1).forEach(([label,value,color],i)=>{
       const cx=24+349*i;
       card(cx,168,333,118,16,10);
@@ -6667,7 +6701,7 @@ function rich300ChartPng_(image) {
     c.fib.forEach((a,i)=>{
       const top=1157+i*251,k=a.dir==='LONG'?16:5,long=a.dir==='LONG',ev=fibEntryView_(a);
       card(24,top,1030,237,14,10);box(24,top+6,6,225,k);
-      text(48,top+28,FIB_NAMES[a.strategy]+' '+a.dir,28,k,485);
+      text(48,top+28,FIB_NAMES[a.strategy]+' '+a.dir+(a.score?' / '+a.score+' PT':''),28,k,485);
       text(1024,top+28,'비용 반영 손익비 1:'+a.rr.toFixed(2),26,1,450,true);
       text(48,top+72,a.reason+' · 거래량 ×'+a.volume.toFixed(2)+' · 지지 '+fmt(long?a.support.value:a.first.value)+' / 저항 '+fmt(long?a.first.value:a.support.value),26,1,978);
       text(48,top+116,ev.ratios,26,1,978);
@@ -6681,7 +6715,7 @@ function rich300ChartPng_(image) {
       text(32,1442,'1차 근거  '+a.first.tf+' '+side+' '+fmt(a.first.value)+' 직전',27,1,990);
       text(32,1491,'2차 근거  '+a.second.tf+' '+side+' '+fmt(a.second.value)+' 직전',27,1,990);
       text(32,1554,'무효화  /  손절 기준 '+fmt(a.stop)+' 도달',27,5,990);
-      text(32,1614,'판단 보조용 · 주문 권고 아님 · 왕복 비용 0.15% 가정',24,2,995);
+      text(32,1614,'판단 보조용 · 주문 권고 아님',24,2,995);
     }
     return rich300PackPng_(p,W,H,palette);
   }

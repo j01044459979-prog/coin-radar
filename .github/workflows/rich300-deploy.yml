@@ -88,7 +88,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ''
           TELEGRAM_CHAT_ID: ''
         run: |
-          if grep -qx 'build bcb6e8e4c777' rich300/apps-script/MANIFEST.txt; then
+          if grep -qx 'build bc0f68efb310' rich300/apps-script/MANIFEST.txt; then
             npm ci --prefix radar-service --ignore-scripts --no-audit --no-fund
             node radar-service/signal/stx-check.mjs "$RUNNER_TEMP/STX-test.png"
             sha256sum "$RUNNER_TEMP/STX-test.png"

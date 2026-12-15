@@ -229,24 +229,54 @@ function fibCaption_(symbol,plans) {
     return index===0?caption:caption.split('\n').filter(line=>!/^🧭|^※|^⚠/.test(line)).join('\n');
   }).join('\n\n');
 }
-// A render failure is safe to retry. An uncertain network delivery is not.
+// A transport error may mean Telegram already accepted the photo.
 function fibNotify_(env,chat,caption,keyboard,makeImage){
-  const ok=r=>r&&r.status===200&&r.body&&r.body.ok&&r.body.result&&r.body.result.message_id;
-  const photo=(text,keys)=>env.http.call('sendPhoto',{chat_id:chat,photo:makeImage(),caption:text,reply_markup:keys});
   let blob;
   try{blob=makeImage();}catch(err){blob=null;}
-  if(blob&&caption.length<=1024){
-    const r=env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption,reply_markup:keyboard});
-    if(ok(r))return {ok:true,photo:true,result:r.body.result};
-    if(![400,413,415].includes(r.status)||!r.body||r.body.ok!==false)return {ok:false};
+  const message=caption.slice(0,700);
+  const r=env.http.call(blob?'sendPhoto':'sendMessage',{chat_id:chat,reply_markup:keyboard,
+    ...(blob?{photo:blob,caption:message}:{text:message})});
+  if(!(r&&r.status===200&&r.body&&r.body.ok&&r.body.result&&r.body.result.message_id))return {ok:false};
+  return {ok:true,photo:!!blob,fallback:!blob,result:r.body.result};
+}
+function fibQuote_(symbol){
+  const get=path=>{
+    const r=UrlFetchApp.fetch('https://fapi.binance.com/fapi/v1/'+path,{muteHttpExceptions:true});
+    return r.getResponseCode()===200?JSON.parse(r.getContentText()):null;
+  };
+  const info=get('exchangeInfo');
+  const c=info&&info.symbols.find(v=>v.symbol===symbol&&v.contractType==='PERPETUAL'&&v.status==='TRADING'&&v.quoteAsset==='USDT');
+  if(!c)return null;
+  const q=get('ticker/bookTicker?symbol='+symbol);
+  if(!q||q.symbol!==symbol)return null;
+  return {bid:+q.bidPrice,ask:+q.askPrice,at:+q.time,tick:+c.filters.find(v=>v.filterType==='PRICE_FILTER').tickSize};
+}
+function fibVerified_(symbol,plans,bars,otherAt){
+  const market=rich300WatchMarket_(symbol),q=fibQuote_(symbol),now=Date.now();
+  if(!market.ok||!watchAssessMarket(market,now).ok||!q||!(q.tick>0&&q.bid>0&&q.ask>=q.bid)||
+     ![q.at,otherAt].every(t=>Number.isFinite(t)&&now-t<=30000&&now-t>=-5000))return [];
+  const a=watchTrend(market.bars1h),b=watchTrend(market.bars4h);
+  if([a.state,b.state].includes('unknown'))return [];
+  const labels={up:'UP',down:'DOWN',flat:'FLAT'};
+  const out=[];
+  for(const p of plans){
+    const s=splanSign(p.dir),mid=(q.bid+q.ask)/2;
+    if(Math.abs(p.entry/mid-1)>.003)continue;
+    if(wAgainst(a,p.dir)&&wAgainst(b,p.dir)){
+      const prev=bars.slice(-21,-1),last=bars[bars.length-1];
+      if(p.volume<1.5||!prev.every(x=>s*(last.c-(s>0?x.h:x.l))>0))continue;
+    }
+    const round=(v,d)=>Number(((d===0?Math.round:d>0?Math.ceil:Math.floor)(v/q.tick-d*1e-8)*q.tick).toPrecision(12));
+    const entry=round(p.entry,0),stop=round(p.stop,s),tp1=round(p.tp1,-s),tp2=round(p.tp2,-s);
+    if(entry<p.lo||entry>p.hi||(entry-stop)*s<=0||(tp2-tp1)*s<=0||(tp1-mid)*s<=0||(s>0?q.bid<=stop:q.ask>=stop))continue;
+    const rr=sgyTargetNetR({dir:p.dir,stop,params:SPLAN,stages:[{execPrice:splanExec(p.dir,entry,SPLAN.entrySlipBps)}]},tp1);
+    if(!(rr>=1.2))continue;
+    const score=Math.min(100,40+10*p.density+Math.floor(10*p.volume));
+    out.push({...p,entry,stop,tp1,tp2,rr,score,structure:'1H '+labels[a.state]+' / 4H '+labels[b.state],
+      limit:(s>0?entry>=q.ask:entry<=q.bid)?'즉시 체결 가능':'대기 지정가',
+      until:new Date(bars[bars.length-1].t+4*FIB_MS+32400000).toISOString().slice(11,16)});
   }
-  const text=env.http.call('sendMessage',{chat_id:chat,text:caption,reply_markup:keyboard});
-  if(!ok(text))return {ok:false};
-  try{
-    const label='차트 보완 · '+caption.split('\n')[0];
-    const retry=blob&&caption.length>1024?env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption:label,reply_markup:{inline_keyboard:[]}}):photo(label,{inline_keyboard:[]});
-    return {ok:true,photo:!!ok(retry),fallback:true};
-  }catch(err){return {ok:true,photo:false,fallback:true};}
+  return out;
 }
 function fibDeliver_(env,chat,symbol,plans,now,bars){
   if(!fibHoursOpen_(Date.now()))return 'held';
@@ -258,7 +288,7 @@ function fibDeliver_(env,chat,symbol,plans,now,bars){
     summary:FIB_NAMES[p.strategy]+' '+p.reason+' '+p.volume.toFixed(2)+'배 / '+p.threshold+'배 · '+fibPrice_(p.lo)+' ~ '+fibPrice_(p.hi)
   }));
   const keyboard={inline_keyboard:signals.map(s=>tgFibRow(s.sid))};
-  const caption=fibCaption_(symbol,fresh);
+  const caption=symbol+' · 가상 검토 · 실제 체결 아님'+fresh.map(p=>'\n'+FIB_NAMES[p.strategy]+' '+p.dir+' · '+p.limit+' · 진입 '+fibDisplay_(p.entry)+' / 손절 '+fibDisplay_(p.stop)+' / TP '+fibDisplay_(p.tp1)+' / '+fibDisplay_(p.tp2)+' · '+p.rr.toFixed(2)+'R · '+p.until+' KST까지').join('');
   const report=fibNotify_(env,chat,caption,keyboard,()=>Utilities.newBlob(
     rich300ChartPng_(fibImage_(symbol,fresh,bars,now)),'image/png','fib.png'));
   if(!report.ok)return 'failed';
@@ -292,7 +322,11 @@ function fibScan_(live){
     }
     report.matched+=plans.length;
     if(live&&plans.length){
-      try{report[fibDeliver_(env,pair.chatId,symbol,plans,Date.now(),bars)]++;}
+      try{
+        const verified=fibVerified_(symbol,plans,bars,Number(x.ts));
+        if(!verified.length){report.held++;continue;}
+        report[fibDeliver_(env,pair.chatId,symbol,verified,Date.now(),bars)]++;
+      }
       catch(err){report.failed++;}
     }
   }

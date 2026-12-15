@@ -16,7 +16,7 @@ export function verifyEntry(symbol,ev,extras,m15,h1,h4,quote,now){
  const atr=ev.riskAbs/ev.riskAtr;
  if(!s||!((rawEntry-rawStop)*s>0&&rawStop>0&&rawEntry>0&&at<=now&&now<ev.validUntil)||!Number.isFinite(ev.score)||!ev.stopReason)return null;
  const a=structureState(h1,60*minute,at),b=structureState(h4,240*minute,at);
- const bars=m15?.filter(x=>x.t+15*minute<=at).slice(-21),last=bars?.at(-1);
+ const bars=m15?.filter(x=>x.t+15*minute<=at).slice(-21).map(x=>({...x,v:x.q??x.v})),last=bars?.at(-1);
  if(!a||!b||bars?.length!==21||last.t+15*minute!==at||bars.some((x,i)=>!(x.h>=x.c&&x.c>=x.l&&x.l>0&&x.v>=0)||(i&&x.t-bars[i-1].t!==900000)))return null;
  const prior=bars.slice(0,-1),v=prior.reduce((sum,x)=>sum+x.v,0)/20;
  const breaks=s>0?last.c>Math.max(...prior.map(x=>x.h)):last.c<Math.min(...prior.map(x=>x.l));

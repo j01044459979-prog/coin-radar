@@ -29,12 +29,34 @@ function gas({ key = KEY, raw = null } = {}) {
 const publish = (st, { now = NOW + 4 * 60000, key = KEY, run = RUN, env = ENVA } = {}) => { const a = feedArtifactOf(st, env, now - 60000); return a.ok ? buildFeedFile(a.artifact, { key, run, now }) : a; };
 const bar = (k, o, h, l, c) => ({ t: Math.ceil((NOW + 6 * 60000) / M) * M + k * M, o, h, l, c });
 
+async function verifiedRadar(options={}){
+  const hist=ms=>Array.from({length:80},(_,i)=>({t:Math.floor(NOW/ms)*ms-(80-i)*ms,o:99,c:99,h:99.4,l:98.7,q:100}));
+  const fetcher=async url=>({ok:true,json:async()=>url.includes('exchangeInfo')?
+    {symbols:[{symbol:'ETHUSDT',quoteAsset:'USDT',status:'TRADING',contractType:'PERPETUAL',filters:[{filterType:'PRICE_FILTER',tickSize:'0.01'}]}]}:
+    url.includes('bookTicker')?{symbol:'ETHUSDT',time:NOW,bidPrice:'100.14',askPrice:'100.16'}:
+    {data:[{instId:'ETH-USDT-SWAP',ts:NOW,last:'100.15'}]}});
+  const photos=[];
+  const r=await radar({clock:()=>NOW,fetcher,getScope:async()=>new Set(['ETHUSDT']),
+    collectHour:async({ids})=>({calls:2,universe:ids,coins:{'ETH-USDT-SWAP':{symbol:'ETHUSDT',status:'fresh',c1h:hist(H),c4h:hist(4*H)}}}),
+    renderChart:async()=>Buffer.from('mock'),sendPhoto:async(p,c)=>photos.push(c),...options},
+    {env:{RADAR_BINANCE_ONLY:'on',RADAR_STRUCTURE_TARGETS:'on'}});
+  return {...r,photos};
+}
+test('verified delivery only falls back for a confirmed render failure',async()=>{
+  const failed=await verifiedRadar({sendPhoto:async()=>{throw Error('network');}});
+  assert.equal(failed.sd.sent.length,0);assert.equal(failed.out.sentMessages,0);
+  const fallback=await verifiedRadar({renderChart:async()=>{throw Error('broken renderer');}});
+  assert.equal(fallback.sd.sent.length,1);assert.equal(fallback.photos.length,0);
+  assert.doesNotMatch(fallback.sd.sent[0].text,/수량|증거금|비중/);
+});
 test('통합: radar 후보 전달 → 산출물 → 서명 → 공개 피드 → Apps Script 검증 → 전략 생성 → 진입·TP1·손절 가상 추적 · 알림 각 1회 · 수동 등록 없음', async () => {
-  const r = await radar(); assert.equal(r.out.sentMessages, 1); const f = publish(r.st); assert.equal(f.ok, true, JSON.stringify(f)); assert.equal(f.count, 1);
-  const w = gas({ raw: f.raw }); const fills0 = w.g.rows('fill').length; const t1 = w.at(6 * 60000); assert.equal(w.g.rows('strategy').length, 1, JSON.stringify(t1)); assert.match(w.sent()[0], /^\[RICH300 매매 전략\]\n🟢 ETH \/ LONG[\s\S]*✅ 신규 · 실행 가능 전략/); assert.match(w.sent()[0], /ETH \/ LONG \/ 추천 점수 80 \(강한 조건: 위험 1\.5%\)/);
-  assert.match(w.sent()[0], /지연 \d+분/); assert.match(w.sent()[0], /2차 진입: [\d.]+ \/ \d+% \/ 수량 [\d.]+ \/ 증거금 [\d.]+ USDT\n   근거: .*(1H 지지 구간|스윙 저점)/); assert.match(w.sent()[0], /전체 예상 최대 손실: −/);       // 구조 정보(피드)로 2차 가격 산출 assert.equal(w.g.rows('strategy')[0].state, 'WAIT_ENTRY'); w.at(11 * 60000); assert.equal(w.sent().length, 1);                    // 같은 피드를 다시 읽어도 중복 없음
+  const r = await verifiedRadar(); assert.equal(r.out.sentMessages, 1,JSON.stringify(r.out)); assert.equal(r.photos.length,1); assert.equal(r.sd.sent.length,0); const f = publish(r.st); assert.equal(f.ok, true, JSON.stringify(f)); assert.equal(f.count, 1);
+  const w = gas({ raw: f.raw }); const fills0 = w.g.rows('fill').length; const t1 = w.at(6 * 60000); assert.equal(w.g.rows('strategy').length, 1, JSON.stringify(t1));
+  assert.equal(w.sent().length,0);assert.equal(w.g.rows('strategy')[0].state,'WAIT_ENTRY');
+  w.at(11*60000);assert.equal(w.sent().length,0);
+  assert.equal(w.g.rows('strategy')[0].x.plan.tps[0].price,Number(r.st.signal.feed[0].ref1));
   const start = Math.ceil((NOW + 6 * 60000) / M) * M; assert.equal(w.g.rows('strategy')[0].x.startT, start);
-  w.bars15 = [bar(0, 100.4, 100.5, 100.1, 100.3)]; w.price = 100.3; w.at(start - NOW + M + 60000); w.bars15.push(bar(1, 100.3, 104.4, 100.2, 104.2)); w.price = 104.2; w.at(start - NOW + 2 * M + 60000);
+  w.bars15 = [bar(0, 100.4, 100.5, 100.1, 100.3)]; w.price = 100.3; w.at(start - NOW + M + 60000); w.bars15.push(bar(1, 100.3, 105.4, 100.2, 104.2)); w.price = 104.2; w.at(start - NOW + 2 * M + 60000);
   w.bars15.push(bar(2, 104.2, 104.3, 100.0, 100.05)); w.price = 100.05; w.at(start - NOW + 3 * M + 60000);
   const heads = w.sent().map(t => t.split('\n')[0]); assert.ok(heads.some(h => /진입 조건 충족/.test(h))); assert.ok(heads.some(h => /TP1 도달/.test(h))); assert.ok(heads.some(h => /손절 조건 충족/.test(h))); assert.equal(w.g.rows('strategy')[0].state, 'STOP'); assert.match(w.sent().at(-1), /최종 가상 성적/);
   assert.equal(new Set(w.sent()).size, w.sent().length); assert.equal(w.g.rows('fill').length, fills0); assert.equal(w.g.rows('manualpos').length, 0);
@@ -44,7 +66,7 @@ test('잘못된 키: 서명에 쓴 키와 Apps Script 키가 다르면 피드 �
   const nokey = gas({ key: null, raw: publish(r.st).raw }); nokey.at(6 * 60000); assert.equal(nokey.g.rows('strategy').length, 0); assert.equal(JSON.parse(nokey.g.P.getProperty('strategy:last')).feed.code, 'no-key');
 });
 test('오래된 데이터: 40분 뒤에 읽으면 거부(stale) · 이미 만든 전략은 계속 추적', async () => {
-  const r = await radar(); const w = gas({ raw: publish(r.st).raw }); w.at(6 * 60000); assert.equal(w.g.rows('strategy').length, 1);
+  const r = await verifiedRadar(); const w = gas({ raw: publish(r.st).raw }); w.at(6 * 60000); assert.equal(w.g.rows('strategy').length, 1);
   const r2 = await radar({}, { env: {} }); r2.st.signal.feed[0] = { ...r2.st.signal.feed[0], sid: 'SG-ETH-L-newone' }; w.raw = publish(r2.st).raw; w.at(46 * 60000); assert.equal(JSON.parse(w.g.P.getProperty('strategy:last')).feed.code, 'stale'); assert.equal(w.g.rows('strategy').length, 1);
 });
 test('실패한 실행·미리보기·다른 브랜치·push 실행은 피드가 만들어지지 않는다', async () => {
