@@ -82,7 +82,36 @@ function fibPlan_(raw,now,days,entry,minRR=1.2) {
 }
 function fibPrice_(v){return v.toFixed(12).replace(/\.?0+$/,'');}
 function fibHoursOpen_(now){return new Date(now+9*3600000).getUTCHours()>=6;}
-function fibUniverse_(now) {
+// 신규 분석은 CoinGecko 가 보고한 Binance USDT 무기한 선물 상장 종목에만 한다(radar-service/binance-universe.mjs 와 같은 규칙).
+// 확인 실패 시 마지막 정상 목록을 30분까지만 쓰고, 그 이후에는 빈 목록(신규 분석 중단)을 돌려준다. 기존 포지션 추적은 이 함수와 무관하다.
+function fibBinanceSymbols_(doc,now){
+  if(!doc||doc.name!=='Binance (Futures)'||!Array.isArray(doc.tickers))return null;
+  const out={},bad={};
+  doc.tickers.forEach(function(x){
+    const t=Number(x.last_traded)*1000;
+    if(typeof x.base!=='string'||!/^[A-Z0-9]{1,30}$/.test(x.base)||x.symbol!==x.base+'USDT'||x.target!=='USDT'||x.contract_type!=='perpetual'||x.expired_at!==null||typeof x.coin_id!=='string'||!x.coin_id||(x.rwa_id!=null)||!isFinite(t)||t>now+60000||now-t>3600000||!(Number(x.last)>0))return;
+    if(out[x.symbol]&&out[x.symbol]!==x.coin_id)bad[x.symbol]=1;
+    out[x.symbol]=x.coin_id;
+  });
+  Object.keys(bad).forEach(function(k){delete out[k];});
+  if(out.BTCUSDT!=='bitcoin'||out.ETHUSDT!=='ethereum')return null;
+  return Object.keys(out);
+}
+function fibBinanceScope_(now){
+  const props=PropertiesService.getScriptProperties(),KEY='fib:binscope';
+  let c=null;try{c=JSON.parse(props.getProperty(KEY)||'null');}catch(err){c=null;}
+  const cached=c&&c.v===1&&typeof c.symbols==='string'&&c.symbols&&c.at<=now&&now-c.at<=1800000?c.symbols.split(','):null;
+  if(cached&&now-c.at<900000)return cached;
+  try{
+    const r=UrlFetchApp.fetch('https://api.coingecko.com/api/v3/derivatives/exchanges/binance_futures?include_tickers=unexpired',{muteHttpExceptions:true});
+    if(r.getResponseCode()===200){
+      const syms=fibBinanceSymbols_(JSON.parse(r.getContentText()),now);
+      if(syms&&syms.length){props.setProperty(KEY,JSON.stringify({v:1,at:now,symbols:syms.join(',')}));return syms;}
+    }
+  }catch(err){/* 확인 실패 → 아래에서 캐시 또는 빈 목록 */}
+  return cached||[];
+}
+function fibUniverse_(now,scope) {
   const cache=CacheService.getScriptCache(),key='fib:crypto';
   let ids=JSON.parse(cache.get(key)||'null');
   if(!ids){
@@ -93,7 +122,8 @@ function fibUniverse_(now) {
   }
   const res=rich300WatchJson_(UrlFetchApp.fetch('https://www.okx.com/api/v5/market/tickers?instType=SWAP',{muteHttpExceptions:true}));
   if(!res||res.code!=='0')throw Error('tickers');
-  return res.data.filter(x=>ids.includes(x.instId)&&/^[A-Z0-9]{2,20}-USDT-SWAP$/.test(x.instId)&&Number(x.last)>0&&Number(x.volCcy24h)>0&&
+  const allow={};(scope||[]).forEach(function(k){allow[k]=1;});
+  return res.data.filter(x=>ids.includes(x.instId)&&/^[A-Z0-9]{2,20}-USDT-SWAP$/.test(x.instId)&&allow[x.instId.replace('-USDT-SWAP','USDT')]===1&&Number(x.last)>0&&Number(x.volCcy24h)>0&&
     now-Number(x.ts)<90000&&Number(x.ts)<=Date.now()+2000)
     .sort((a,b)=>b.last*b.volCcy24h-a.last*a.volCcy24h).slice(0,40);
 }
@@ -239,7 +269,10 @@ function fibScan_(live){
   const now=Date.now(),env=rich300TgEnv_(),pair=RICH300_ENGINE.tgPairedUser(env);
   const report={build:RICH300_BUILD,at:now,F3:0,F7:0,matched:0,textOnly:0,sent:0,held:0,failed:0};
   if(live&&(!fibHoursOpen_(now)||!pair||!rich300WatchCanSend_()))return {...report,blocked:true};
-  const ticks=fibUniverse_(now),data=fibHistory_(ticks,now);
+  const scope=fibBinanceScope_(now);
+  if(!scope.length)return {...report,blocked:true,scope:'unverified'};   // Binance 선물 상장을 확인하지 못하면 신규 분석을 하지 않는다
+  report.scope=scope.length;
+  const ticks=fibUniverse_(now,scope),data=fibHistory_(ticks,now);
   report.tickers=ticks.length;
   for(const x of ticks){
     if(Date.now()-Number(x.ts)>90000||Math.floor(Date.now()/FIB_MS)!==Math.floor(now/FIB_MS))continue;

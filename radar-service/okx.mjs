@@ -4,6 +4,7 @@ import { enrich, preliminary } from './enrich.mjs';
 import { TF_MS, trendOf } from './indicators.mjs';
 import { jsonRequest, RESTRICTED, waitMs } from './service.mjs';
 import { parseCandleVolume } from './volume.mjs';
+import {restrictMarket} from './binance-scope.mjs';
 import { scanMarket, selectTargets, recordRotation, TARGET_CONFIG } from './universe.mjs';
 
 export const SOURCE = { name: 'OKX', label: 'OKX USDT 무기한(SWAP)', url: 'https://www.okx.com/api/v5' };
@@ -19,7 +20,7 @@ function okData(body, what) {
 export const internalSymbol = instId => instId.replace(/-USDT-SWAP$/, 'USDT');
 
 // config: max(정밀 분석 상한), topTurnover, movers, rotation, minTurnover / budgetMs: 종목 수집 시간 예산 / mtfTop: 상위 시간대 조회 후보 수
-export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, config = {}, budgetMs = 150000, mtfTop = 6, btcDirection = true, priceZones = false } = {}) {
+export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, config = {}, budgetMs = 150000, mtfTop = 6, btcDirection = true, priceZones = false, getScope = async()=>null } = {}) {
   const stats = { calls: 0 };
   const get = async path => { stats.calls++; const body = await jsonRequest(base + path, {}, fetcher); if (gapMs) await pause(gapMs); return body; };
   // 상위 시간대: OKX 확정(confirm=1) 캔들만 사용. 실패는 해당 시간대만 '미확인' 처리하고 5분 레이더는 계속 동작한다.
@@ -45,7 +46,7 @@ export function createOkxCollector(fetcher = fetch, { gapMs = 260, priority, con
     const started = Date.now();
     const instruments = okData(await get('/public/instruments?instType=SWAP'), '계약 목록');
     const tickers = okData(await get('/market/tickers?instType=SWAP'), '티커');
-    const market = scanMarket({ instruments, tickers });
+    const market = restrictMarket(scanMarket({ instruments, tickers }),await getScope());
     const sel = selectTargets({ market, priority, config, rotation: ctx.rotation, now });
     const ids = sel.ids;
     const turn24 = Object.fromEntries(market.eligible.map(e => [e.instId, e.turnover]));

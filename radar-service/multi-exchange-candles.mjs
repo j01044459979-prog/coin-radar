@@ -2,7 +2,7 @@
 import {request} from './multi-exchange.mjs';
 const DAY=86400000,M15=900000;
 const num=x=>x===null||x===undefined||x===''?NaN:Number(x);
-const cfg={daily:{ms:DAY,count:180,binance:'1d',bybit:'D',okx:'1Dutc'},intraday:{ms:M15,count:120,binance:'15m',bybit:'15',okx:'15m'}};
+const cfg={daily:{ms:DAY,count:365,binance:'1d',bybit:'D',okx:'1Dutc'},intraday:{ms:M15,count:120,binance:'15m',bybit:'15',okx:'15m'}};
 export function normalizeCandles(venue,rows,frame,now){
  const c=cfg[frame],end=Math.floor(now/c.ms)*c.ms;
  if(!Array.isArray(rows))throw Error('invalid candles');
@@ -18,17 +18,33 @@ export function normalizeCandles(venue,rows,frame,now){
 }
 export async function collectCandles(venue,symbol,frame,now,fetcher=fetch){
  if(!/^[A-Z0-9]+USDT$/.test(symbol)||!Object.hasOwn(cfg,frame))throw Error('invalid request');
- const c=cfg[frame],limit=c.count+1;
+ const c=cfg[frame],limit=venue==='okx'?Math.min(300,c.count+1):c.count+1;
  const path=venue==='okx'?'/market/candles?instId='+symbol.slice(0,-4)+'-USDT-SWAP&bar='+c.okx+'&limit='+limit:venue==='binance'?'/klines?symbol='+symbol+'&interval='+c.binance+'&limit='+limit:venue==='bybit'?'/kline?category=linear&symbol='+symbol+'&interval='+c.bybit+'&limit='+limit:null;
  if(!path)throw Error('unknown venue');
  const j=await request(venue,path,fetcher);
- return normalizeCandles(venue,venue==='okx'?j.data:venue==='bybit'?j.result?.list:j,frame,now);
+ let rows=venue==='okx'?j.data:venue==='bybit'?j.result?.list:j;
+ if(venue==='okx'&&frame==='daily'){
+  if(!Array.isArray(rows))throw Error('invalid candles');
+  // Older pages use exclusive timestamp; retain unique rows and require continuity.
+  const map=new Map(rows.map(r=>[Number(r[0]),r]));
+  for(let page=0;page<3&&map.size<c.count+1&&map.size>0;page++){
+   const oldest=Math.min(...map.keys());
+   const next=await request('okx','/market/history-candles?instId='+symbol.slice(0,-4)+'-USDT-SWAP&bar=1Dutc&limit=100&after='+oldest,fetcher);
+   if(!Array.isArray(next.data))throw Error('invalid history page');
+   if(!next.data.length)break;
+   let added=0;
+   for(const r of next.data){const t=Number(r[0]);if(t<oldest&&!map.has(t)){map.set(t,r);added++;}}
+   if(!added)throw Error('history pagination stalled');
+  }
+  rows=[...map.values()];
+ }
+ return normalizeCandles(venue,rows,frame,now);
 }
 export function candleFacts(bars,frame){
  const latest=bars.at(-1),n=bars.length,c=cfg[frame],window=bars.slice(-21,-1),mean=window.length===20?window.reduce((s,b)=>s+b.q,0)/20:null;
  const range=days=>{const a=bars.slice(-days);return a.length===days?{low:Math.min(...a.map(b=>b.l)),high:Math.max(...a.map(b=>b.h))}:null;};
  return {bars:n,requested:c.count,asOf:latest.t+c.ms,close:latest.c,changePct:n>1?(latest.c/bars.at(-2).c-1)*100:null,relativeTurnover:mean>0?latest.q/mean:null,
- ...(frame==='daily'?{range30:range(30),range90:range(90),range180:range(180)}:{}),
+ ...(frame==='daily'?{range30:range(30),range90:range(90),range180:range(180),range365:range(365)}:{}),
  ...(Number.isFinite(latest.takerBuyQuote)&&latest.q>0?{takerBuyShare:latest.takerBuyQuote/latest.q}: {})};
 }
 export function sampleSymbols(report){

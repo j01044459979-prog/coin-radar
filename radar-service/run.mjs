@@ -2,6 +2,8 @@ import { mkdir, readFile, writeFile, rename, appendFile } from 'node:fs/promises
 import { evaluate, slotOfTime } from './gate.mjs';
 import { createCollector, cycle, telegramPhotoSender, telegramSender } from './service.mjs';
 import { buildSvg, chartCaption, chartPlan, renderChart, renderPng } from './chart.mjs';
+import {refreshScope} from './binance-scope.mjs';
+import {collectOpportunity} from './opportunity/collect.mjs';
 import { createOkxCollector } from './okx.mjs';
 import { fullReportParts, reportParts } from './report.mjs';
 import { visibleLength } from './format.mjs';
@@ -42,14 +44,15 @@ const save = async data => {
   await rename(`${directory}/state.tmp`, `${directory}/state.json`);
 };
 // 기본 출처는 OKX. Binance 선택은 접근 가능한 네트워크에서만 쓰며 다른 거래소 가격을 대신 쓰지 않는다.
-const collect = process.env.RADAR_SOURCE === 'binance' ? createCollector() : createOkxCollector(fetch, {btcDirection:false,priceZones:process.env.RADAR_PRICE_ZONES!=='off'});
+const getScope=()=>process.env.RADAR_BINANCE_ONLY==='on'?refreshScope(state):Promise.resolve(null);
+const collect = process.env.RADAR_SOURCE === 'binance' ? createCollector() : createOkxCollector(fetch, {btcDirection:false,priceZones:process.env.RADAR_PRICE_ZONES!=='off',getScope});
 const news = (st, now) => refreshNews(st, now);
 const tokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
 // Opportunity radar runs after the regular cycle and never throws; it is a no-op unless RADAR_OPPORTUNITY=preview|on.
 const focus = focusAlerts(process.env), quiet = focus || quietMode(process.env), muted = mutedSender();   // 조용한 모드: OPPORTUNITY 는 분석·상태 갱신을 그대로 하고 Telegram 전송만 무음 처리한다
-const opportunity = options => runAfterCycle({ state, save, env: process.env, ...options, ...(quiet ? { send: muted.send } : {}) }).catch(() => null);
+const opportunity = options => runAfterCycle({ state, save, env: process.env, collect:async args=>collectOpportunity({...args,scope:await getScope()}), ...options, ...(quiet ? { send: muted.send } : {}) }).catch(() => null);
 // Signal (15m trigger) runs after the opportunity radar and never throws; it is a no-op unless RADAR_SIGNAL=preview|on.
-const signal = options => runSignalAfterCycle({ state, save, env: { ...process.env, RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: process.env.RADAR_SHORT_TF_PAPER_ONLY || 'off', RADAR_TF_COMPARISON: 'on' }, ...options }).catch(() => null);
+const signal = options => runSignalAfterCycle({ state, save, getScope, env: { ...process.env, RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: process.env.RADAR_SHORT_TF_PAPER_ONLY || 'off', RADAR_TF_COMPARISON: 'on' }, ...options }).catch(() => null);
 
 if (args.has('--gate')) {
   const { signalSettings } = await import('./signal/config.mjs');

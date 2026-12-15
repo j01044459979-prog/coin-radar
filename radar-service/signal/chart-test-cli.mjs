@@ -1,13 +1,13 @@
 // 3분할 진입 차트 "테스트·가상" 이미지 1장 발송(수동 워크플로 telegram-chart-test 전용).
 //  · 실제 신호 경로와 같은 렌더러(renderSignalChart)·같은 분할 계산(scalePlanFor)·같은 캡션 조립(signalCaption + scaleCaption)·같은 전송기(telegramPhotoSender)를 쓴다.
 //  · 데이터는 합성(가상)이고 이미지 상단 띠와 캡션에 '테스트 · 가상 데이터 · 매매 금지'가 표시된다. 장부·상태·주문 없음.
-//  · 버튼은 실제 신호가 아닌 테스트 ID(SG-TESTBTN-…)라 앱은 눌러도 "알 수 없는 신호"로만 응답하고 아무것도 기록하지 않는다(R9 줄 없음).
+//  · 버튼은 실제 신호가 아닌 테스트 ID(SG-TESTBTN-…)라 앱은 눌러도 "알 수 없는 신호"로만 응답하고 아무것도 기록하지 않는다(R9 줄 없음). 전송 후 Telegram message_id 를 출력한다.
 //  · --dry 는 Telegram 호출 없이 PNG 를 파일로 저장한다(검증용). 토큰·채팅 ID 는 출력하지 않는다.
 import { writeFileSync } from 'node:fs';
 import { evaluateSignal, M15 } from './evaluate.mjs';
-import { renderSignalChart, signalCaption, TEST_BANNER } from './chart.mjs';
-import { scalePlanFor, scaleDecorate, scaleCaption } from './scale-decorate.mjs';
-import { candidateMessage } from './message.mjs';
+import { renderSignalChart, TEST_BANNER } from './chart.mjs';
+import { scaleDecorate } from './scale-decorate.mjs';
+import { candidateMessage, compactEntryCaption } from './message.mjs';
 import { r9Keyboard } from './rich300.mjs';
 import { telegramPhotoSender } from '../service.mjs';
 import { mkA, mirrorA, mk15, mirror15 } from '../test/signal-fixture.mjs';
@@ -24,16 +24,18 @@ const ev0 = evaluateSignal({ a, c15: c0, now }, { minRR: 1.5, validMin: 45 });
 if (ev0.status !== 'CANDIDATE') { console.error('가상 신호 생성 실패'); process.exit(1); }
 const ev = { ...ev0, entry: ev0.entry * K, stop: ev0.stop * K, level: ev0.level * K, zone: { ...ev0.zone, lo: ev0.zone.lo * K, hi: ev0.zone.hi * K }, t1: { ...ev0.t1, price: ev0.t1.price * K }, t2: ev0.t2 && { ...ev0.t2, price: ev0.t2.price * K } };
 const c15 = c0.map(c => ({ ...c, o: c.o * K, h: c.h * K, l: c.l * K, c: c.c * K }));
-const env = { RADAR_SCALE_PLAN: 'on', RADAR_PLAN_EQUITY: process.env.RADAR_PLAN_EQUITY || '300' };
-const plan = scalePlanFor(symbol, ev, env);
-if (!plan || plan.status !== 'ok') { console.error(`분할 계획 없음(${plan ? plan.reason : 'error'}) — 이미지에 계획을 그릴 수 없습니다`); process.exit(1); }
-const part = scaleDecorate(candidateMessage(symbol, ev, { now }), symbol, ev, env);
-const caption = scaleCaption(signalCaption(symbol, ev, { now, test: true }), part, 0);
-const png = await renderSignalChart(symbol, ev, c15, { test: true, plan });
-console.log(`계획 ${plan.stagesCount}단계 · 격리 ${plan.lev}배 · 총 증거금 ${plan.totalMargin.toFixed(2)} USDT · 이미지 ${png.length} bytes · ${dir} ${symbol} · ${TEST_BANNER}`);
-if (dry) { writeFileSync(out, png); console.log(`저장: ${out}`); process.exit(0); }
+// 운영과 같은 '가격 전용 3단계 분할 + 이유 3줄' 이미지·본문 경로를 쓴다(금액·비중·레버리지 없음).
+const env = { RADAR_PRICE_ONLY: 'on' };
+const part = scaleDecorate(candidateMessage(symbol, ev, { now }), symbol, ev, env), reference = part.scale?.reference;
+if (!reference) { console.error('분할 진입 관심가를 만들 수 없습니다'); process.exit(1); }
+const png = await renderSignalChart(symbol, ev, c15, { test: true, reference });
+const sid = `SG-TESTBTN-${dir === 'LONG' ? 'L' : 'S'}-zz0002`;
+const caption = [TEST_BANNER, compactEntryCaption(symbol, ev, { gate: null, btc: null })].join('\n');
+if ([...caption].length > 1000) { console.error('본문이 길어 테스트를 중단합니다'); process.exit(1); }
+console.log(`분할 진입 ${reference.rows.length}단계(가격만) · 이미지 ${png.length} bytes · 본문 ${[...caption].length}자 · ${dir} ${symbol} · ${TEST_BANNER}`);
+if (dry) { writeFileSync(out, png); writeFileSync(out + '.caption.txt', caption); console.log(`저장: ${out}`); process.exit(0); }
 const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
 if (!token || !chat) { console.error('Telegram 비밀값이 없습니다(값은 출력하지 않습니다)'); process.exit(1); }
-const send = telegramPhotoSender(token, chat), sid = `SG-TESTBTN-${dir === 'LONG' ? 'L' : 'S'}-zz0002`;
-await send(png, caption, { markup: r9Keyboard(sid) });
-console.log('테스트 이미지 1건 전송 확인');
+const send = telegramPhotoSender(token, chat);
+const id = await send(png, caption, { markup: r9Keyboard(sid) });
+console.log(`테스트 이미지 1건 전송 확인 — message_id=${id}`);
