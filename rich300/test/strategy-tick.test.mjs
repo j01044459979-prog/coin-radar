@@ -193,3 +193,11 @@ test('LONG/SHORT 1–3 stages, cost, opposing trends, missing data, divergence a
  assert.equal(fixture({second:{price:.2}}).plan.ev.t2,null);
  assert.equal(fixture({second:{structure:true,price:.2,source:'4H'}}).plan.ev.t2.price,.2);
 });
+
+test('Binance futures recent trades are references only, never reported as a resting book',()=>{
+ const q={source:'coingecko-binance-futures',last:.1888,time:stxAt-60000};
+ assert.match(fixture({quote:q}).plan.ref.limit,/호가 확인 필요/);
+ assert.match(fixture({quote:{...q,last:.1886}}).plan.ref.limit,/즉시 체결 가능/);
+ assert.equal(fixture({quote:{...q,time:stxAt-300001}}).plan,null);
+ assert.equal(fixture({quote:{...q,last:.1901}}).plan,null);
+});

@@ -101,7 +101,9 @@ function sgyFinish(s, state, at, reason, markPrice) {
     const open = sgyOpenOf(x);
     if (open > 1e-12 && markPrice !== undefined) { x.timeExit = { at, price: markPrice, qty: open }; gross += (markPrice - avg) * sg * open; fee += f * markPrice * open; }
     const net = gross - fee;
-    x.result = { usdt: net, gross, fee, pct: net / plan.equity, r: net / (plan.R * entered), entered, avgEntry: avg };
+    const initialExit=splanStopExec(plan.dir,plan.stop,plan.params.stopSlipBps);
+    const initialRisk=x.snapshot?(avg-initialExit)*sg+f*(avg+initialExit):plan.R;
+    x.result = { usdt: net, gross, fee, pct: net / plan.equity, r: net / (initialRisk * entered), entered, avgEntry: avg };
   } else x.result = null;
   return s;
 }
@@ -293,12 +295,13 @@ function sgyFillState(s, ev, F) {
 const SGY_INV_WHY = { 'radar-invalidated': 'COIN RADAR 가 이 추천을 무효화(구조 이탈·손절 기준 이탈)', 'tp1-before-entry': '진입 전에 TP1 가격이 먼저 닿음(추격 금지)', '4h-trend-flip': '4시간 추세가 전략 방향과 반대로 전환' };
 export function sgyResultLines(s) {
   const r = s.x.result, plan = s.x.plan; if (!r) return ['최종 가상 성적: 진입 없음(손익 0)'];
+  if(s.x.snapshot)return ['최종 가상 성적: '+(r.r>=0?'+':'')+r.r.toFixed(2)+'R · 비용 반영'];
   return [`최종 가상 성적: ${r.usdt >= 0 ? '+' : '−'}${Math.abs(r.usdt).toFixed(2)} USDT (${r.pct >= 0 ? '+' : '−'}${Math.abs(r.pct * 100).toFixed(2)}% · ${r.r >= 0 ? '+' : '−'}${Math.abs(r.r).toFixed(2)}R) · 평균 진입 ${sgyF(r.avgEntry, plan)} · 수수료·슬리피지 반영`];
 }
 export function sgyEventMessage(s, ev, { price, now, snap }) {
   const x = s.x, plan = x.plan, F = v => sgyF(v, plan), L = [`[RICH300 전략] ${sgyBase(s.symbolId)} ${s.dir} · ${SGY_HEAD[ev.type] || ev.type}${ev.coarse ? ' (시세 공백 구간: 1시간봉 기준)' : ''}`];
   const sg = splanSign(s.dir), open = sgyOpenOf(x), avg = sgyAvgExec(x);
-  if(x.snapshot && ['ENTRY','ADD','TP1','TP2'].includes(ev.type))return L[0]+' · '+F(ev.price)+' · 가상 추적 전용';
+  if(x.snapshot && ['ENTRY','ADD','ADD_CANCEL','TP1','TP2'].includes(ev.type))return L[0]+' · '+F(ev.price)+' · 가상 추적 전용';
   switch (ev.type) {
     case 'ENTRY_NEAR': L.push(`현재가 ${F(price)} → 1차 진입가 ${F(plan.stages[0].price)} 근처(유효 ~${sgyHm(x.validUntil)} KST)`); break;
     case 'ENTRY': L.push(`전략 기준 1차 가상 진입 ${F(ev.price)} · 수량 ${splanQty(plan.stages[0].qty, plan.spec)}`, ...sgyFillState(s, ev, F), '실제 Binance 주문이 체결됐다는 뜻이 아닙니다.'); break;

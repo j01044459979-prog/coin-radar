@@ -8,9 +8,10 @@ export const at=Date.UTC(2026,11,15,13);
 export function fixture({dir='LONG',adds=[],opposed=false,volume=200,missing=false,quote={},target=.196,second=null}={}){
  const sign=dir==='LONG'?1:-1,entry=.1887,price=p=>Number((entry+sign*(p-entry)).toFixed(6));
  const bars=ms=>Array.from({length:60},(_,i)=>{
-  const c=entry-(59-i)*.0001*sign*(opposed&&ms>900000?-1:1);
-  const o=c-.00002*sign;
-  return {o,c,l:Math.min(o,c)-.00004,h:Math.max(o,c)+.00004,v:i===59?volume:100,t:Math.floor(at/ms)*ms-(60-i)*ms};
+  const point=k=>entry-sign*((59-k)*.000065+(k===59?0:.001+(.00072*Math.sin(k*.52)+.00031*Math.cos(k*1.53))*Math.min(1,(59-k)/12)));
+  const c=ms===900000?point(i):entry-(59-i)*.0001*sign*(opposed?-1:1);
+  const o=ms===900000?point(i-1):c-.00002*sign;
+  return {o,c,l:Math.min(o,c)-.00015,h:Math.max(o,c)+.00012,v:i===59?volume:100,t:Math.floor(at/ms)*ms-(60-i)*ms};
  });
  const m=bars(900000);
  const ev={status:'CANDIDATE',strategy:'ind-squeeze',dir,score:60,entry,stop:price(.1846),riskAbs:.0041,riskAtr:4.1,

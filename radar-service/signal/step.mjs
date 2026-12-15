@@ -41,6 +41,7 @@ import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
 import { scaleDecorate, scaleCaption } from './scale-decorate.mjs';
 import { buildEntryPlan } from './entry-plan.mjs';
+import {discoverBinance} from '../binance-universe.mjs';
 import {verifyEntry,executableQuote} from './verified.mjs';
 import { feedEnabled, feedEntryOf, feedInvalidatedOf, feedPush } from './feed.mjs';
 
@@ -527,6 +528,8 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   });
   // Focus mode keeps the analysis/automatic interests above; observation-only events never reach Telegram.
   if(live && env.RADAR_BINANCE_ONLY==='on'){
+    let vendor;
+    const backup=()=>vendor??=(discoverBinance({fetcher,clock}));
     const seen=new Set();
     sg.entryReceipts=Object.fromEntries(Object.entries(sg.entryReceipts??{}).filter(([,t])=>now-t<86400000));
     for(const x of [...msgs]){
@@ -534,7 +537,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       let plan=null;
       try {
         if(sendPhoto && scope?.has(symbol) && !expired('beforeChart')){
-          const quote=await executableQuote(symbol,fetcher);
+          const quote=await executableQuote(symbol,fetcher,backup);
           plan=verifyEntry(symbol,event.ev,x.entryPlan.extras,barsMap[symbol],row.c1h,row.c4h,quote,clock());
         }
       } catch { base.quoteFailed=(base.quoteFailed??0)+1; }

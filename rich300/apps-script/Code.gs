@@ -3669,7 +3669,9 @@ function sgyFinish(s, state, at, reason, markPrice) {
     const open = sgyOpenOf(x);
     if (open > 1e-12 && markPrice !== undefined) { x.timeExit = { at, price: markPrice, qty: open }; gross += (markPrice - avg) * sg * open; fee += f * markPrice * open; }
     const net = gross - fee;
-    x.result = { usdt: net, gross, fee, pct: net / plan.equity, r: net / (plan.R * entered), entered, avgEntry: avg };
+    const initialExit=splanStopExec(plan.dir,plan.stop,plan.params.stopSlipBps);
+    const initialRisk=x.snapshot?(avg-initialExit)*sg+f*(avg+initialExit):plan.R;
+    x.result = { usdt: net, gross, fee, pct: net / plan.equity, r: net / (initialRisk * entered), entered, avgEntry: avg };
   } else x.result = null;
   return s;
 }
@@ -3861,12 +3863,13 @@ function sgyFillState(s, ev, F) {
 const SGY_INV_WHY = { 'radar-invalidated': 'COIN RADAR 가 이 추천을 무효화(구조 이탈·손절 기준 이탈)', 'tp1-before-entry': '진입 전에 TP1 가격이 먼저 닿음(추격 금지)', '4h-trend-flip': '4시간 추세가 전략 방향과 반대로 전환' };
 function sgyResultLines(s) {
   const r = s.x.result, plan = s.x.plan; if (!r) return ['최종 가상 성적: 진입 없음(손익 0)'];
+  if(s.x.snapshot)return ['최종 가상 성적: '+(r.r>=0?'+':'')+r.r.toFixed(2)+'R · 비용 반영'];
   return [`최종 가상 성적: ${r.usdt >= 0 ? '+' : '−'}${Math.abs(r.usdt).toFixed(2)} USDT (${r.pct >= 0 ? '+' : '−'}${Math.abs(r.pct * 100).toFixed(2)}% · ${r.r >= 0 ? '+' : '−'}${Math.abs(r.r).toFixed(2)}R) · 평균 진입 ${sgyF(r.avgEntry, plan)} · 수수료·슬리피지 반영`];
 }
 function sgyEventMessage(s, ev, { price, now, snap }) {
   const x = s.x, plan = x.plan, F = v => sgyF(v, plan), L = [`[RICH300 전략] ${sgyBase(s.symbolId)} ${s.dir} · ${SGY_HEAD[ev.type] || ev.type}${ev.coarse ? ' (시세 공백 구간: 1시간봉 기준)' : ''}`];
   const sg = splanSign(s.dir), open = sgyOpenOf(x), avg = sgyAvgExec(x);
-  if(x.snapshot && ['ENTRY','ADD','TP1','TP2'].includes(ev.type))return L[0]+' · '+F(ev.price)+' · 가상 추적 전용';
+  if(x.snapshot && ['ENTRY','ADD','ADD_CANCEL','TP1','TP2'].includes(ev.type))return L[0]+' · '+F(ev.price)+' · 가상 추적 전용';
   switch (ev.type) {
     case 'ENTRY_NEAR': L.push(`현재가 ${F(price)} → 1차 진입가 ${F(plan.stages[0].price)} 근처(유효 ~${sgyHm(x.validUntil)} KST)`); break;
     case 'ENTRY': L.push(`전략 기준 1차 가상 진입 ${F(ev.price)} · 수량 ${splanQty(plan.stages[0].qty, plan.spec)}`, ...sgyFillState(s, ev, F), '실제 Binance 주문이 체결됐다는 뜻이 아닙니다.'); break;
@@ -4993,7 +4996,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = 'bc0f68efb310';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = 'cc257c44fa65';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
@@ -6406,6 +6409,16 @@ function fibQuote_(symbol){
     return r.getResponseCode()===200?JSON.parse(r.getContentText()):null;
   };
   const info=get('exchangeInfo');
+  if(!info){
+    const res=UrlFetchApp.fetch('https://api.coingecko.com/api/v3/derivatives/exchanges/binance_futures?include_tickers=unexpired',{muteHttpExceptions:true});
+    if(res.getResponseCode()!==200)return null;
+    const doc=JSON.parse(res.getContentText()),symbols=fibBinanceSymbols_(doc,Date.now());
+    if(!symbols||!symbols.includes(symbol))return null;
+    const row=doc.tickers.find(v=>v.symbol===symbol&&v.base+'USDT'===symbol&&v.target==='USDT'&&v.contract_type==='perpetual'&&v.expired_at===null&&v.converted_volume&&Number(v.converted_volume.usd)>0);
+    if(!row||!(Number(row.last)>0))return null;
+    const last=Number(row.last);
+    return {reference:true,bid:last,ask:last,at:Number(row.last_traded)*1000,tick:Math.pow(10,Math.floor(Math.log10(last))-8)};
+  }
   const c=info&&info.symbols.find(v=>v.symbol===symbol&&v.contractType==='PERPETUAL'&&v.status==='TRADING'&&v.quoteAsset==='USDT');
   if(!c)return null;
   const q=get('ticker/bookTicker?symbol='+symbol);
@@ -6415,7 +6428,7 @@ function fibQuote_(symbol){
 function fibVerified_(symbol,plans,bars,otherAt){
   const market=rich300WatchMarket_(symbol),q=fibQuote_(symbol),now=Date.now();
   if(!market.ok||!watchAssessMarket(market,now).ok||!q||!(q.tick>0&&q.bid>0&&q.ask>=q.bid)||
-     ![q.at,otherAt].every(t=>Number.isFinite(t)&&now-t<=30000&&now-t>=-5000))return [];
+     ![q.at,otherAt].every((t,i)=>Number.isFinite(t)&&now-t<=(!i&&q.reference?300000:30000)&&now-t>=-5000))return [];
   const a=watchTrend(market.bars1h),b=watchTrend(market.bars4h);
   if([a.state,b.state].includes('unknown'))return [];
   const labels={up:'UP',down:'DOWN',flat:'FLAT'};
@@ -6434,7 +6447,7 @@ function fibVerified_(symbol,plans,bars,otherAt){
     if(!(rr>=1.2))continue;
     const score=Math.min(100,40+10*p.density+Math.floor(10*p.volume));
     out.push({...p,entry,stop,tp1,tp2,rr,score,structure:'1H '+labels[a.state]+' / 4H '+labels[b.state],
-      limit:(s>0?entry>=q.ask:entry<=q.bid)?'즉시 체결 가능':'대기 지정가',
+      limit:(q.reference?'최근가 기준 · ':'')+((s>0?entry>=q.ask:entry<=q.bid)?'즉시 체결 가능':q.reference?'호가 확인 필요':'대기 지정가'),
       until:new Date(bars[bars.length-1].t+4*FIB_MS+32400000).toISOString().slice(11,16)});
   }
   return out;
@@ -6629,7 +6642,7 @@ function rich300ChartPng_(image) {
     text(badge+25,54,c.dir,36,17,125);
     text(1056,48,c.fib.map(a=>FIB_NAMES[a.strategy]).join(' / '),30,dirColor,498,true);
     text(1056,92,'15분봉 확정 · OKX 선물',22,2,390,true);
-    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':c.fib[0].until?'KST ~'+c.fib[0].until+' / SL INVALID / '+c.fib[0].structure:'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
+    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':c.fib[0].until?'~'+c.fib[0].until+' / SL INVALID / '+c.fib[0].structure:'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
     entryCards(entry,dirColor,1).forEach(([label,value,color],i)=>{
       const cx=24+349*i;
       card(cx,168,333,118,16,10);

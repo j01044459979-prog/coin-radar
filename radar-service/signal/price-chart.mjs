@@ -72,7 +72,7 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
    });
    yy+=rowH(r);
   });
-  t(24,topY+panelH+44,p.net?'손절선 도달 또는 기한 경과 시 무효 · '+p.limit+' · 가상 추적 전용':'가격 기준 · 비용 제외 · '+(nRows>1?'추가 진입 구조 재확인 · ':'')+'실제 체결 아님',23,C.muted);
+  t(24,topY+panelH+44,p.net?'손절선 도달 또는 기한 경과 시 무효 · '+(nRows>1?p.limit+' · ':'')+'가상 추적 전용':'가격 기준 · 비용 제외 · '+(nRows>1?'추가 진입 구조 재확인 · ':'')+'실제 체결 아님',23,C.muted);
  }else{
   t(24,topY+40,'가격 기준 · 비용 제외 · 실제 체결 아님',24,C.muted);
  }

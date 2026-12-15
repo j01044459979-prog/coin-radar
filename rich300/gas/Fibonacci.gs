@@ -245,6 +245,16 @@ function fibQuote_(symbol){
     return r.getResponseCode()===200?JSON.parse(r.getContentText()):null;
   };
   const info=get('exchangeInfo');
+  if(!info){
+    const res=UrlFetchApp.fetch('https://api.coingecko.com/api/v3/derivatives/exchanges/binance_futures?include_tickers=unexpired',{muteHttpExceptions:true});
+    if(res.getResponseCode()!==200)return null;
+    const doc=JSON.parse(res.getContentText()),symbols=fibBinanceSymbols_(doc,Date.now());
+    if(!symbols||!symbols.includes(symbol))return null;
+    const row=doc.tickers.find(v=>v.symbol===symbol&&v.base+'USDT'===symbol&&v.target==='USDT'&&v.contract_type==='perpetual'&&v.expired_at===null&&v.converted_volume&&Number(v.converted_volume.usd)>0);
+    if(!row||!(Number(row.last)>0))return null;
+    const last=Number(row.last);
+    return {reference:true,bid:last,ask:last,at:Number(row.last_traded)*1000,tick:Math.pow(10,Math.floor(Math.log10(last))-8)};
+  }
   const c=info&&info.symbols.find(v=>v.symbol===symbol&&v.contractType==='PERPETUAL'&&v.status==='TRADING'&&v.quoteAsset==='USDT');
   if(!c)return null;
   const q=get('ticker/bookTicker?symbol='+symbol);
@@ -254,7 +264,7 @@ function fibQuote_(symbol){
 function fibVerified_(symbol,plans,bars,otherAt){
   const market=rich300WatchMarket_(symbol),q=fibQuote_(symbol),now=Date.now();
   if(!market.ok||!watchAssessMarket(market,now).ok||!q||!(q.tick>0&&q.bid>0&&q.ask>=q.bid)||
-     ![q.at,otherAt].every(t=>Number.isFinite(t)&&now-t<=30000&&now-t>=-5000))return [];
+     ![q.at,otherAt].every((t,i)=>Number.isFinite(t)&&now-t<=(!i&&q.reference?300000:30000)&&now-t>=-5000))return [];
   const a=watchTrend(market.bars1h),b=watchTrend(market.bars4h);
   if([a.state,b.state].includes('unknown'))return [];
   const labels={up:'UP',down:'DOWN',flat:'FLAT'};
@@ -273,7 +283,7 @@ function fibVerified_(symbol,plans,bars,otherAt){
     if(!(rr>=1.2))continue;
     const score=Math.min(100,40+10*p.density+Math.floor(10*p.volume));
     out.push({...p,entry,stop,tp1,tp2,rr,score,structure:'1H '+labels[a.state]+' / 4H '+labels[b.state],
-      limit:(s>0?entry>=q.ask:entry<=q.bid)?'즉시 체결 가능':'대기 지정가',
+      limit:(q.reference?'최근가 기준 · ':'')+((s>0?entry>=q.ask:entry<=q.bid)?'즉시 체결 가능':q.reference?'호가 확인 필요':'대기 지정가'),
       until:new Date(bars[bars.length-1].t+4*FIB_MS+32400000).toISOString().slice(11,16)});
   }
   return out;

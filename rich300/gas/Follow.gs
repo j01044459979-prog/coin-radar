@@ -125,7 +125,7 @@ function rich300ChartPng_(image) {
     text(badge+25,54,c.dir,36,17,125);
     text(1056,48,c.fib.map(a=>FIB_NAMES[a.strategy]).join(' / '),30,dirColor,498,true);
     text(1056,92,'15분봉 확정 · OKX 선물',22,2,390,true);
-    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':c.fib[0].until?'KST ~'+c.fib[0].until+' / SL INVALID / '+c.fib[0].structure:'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
+    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':c.fib[0].until?'~'+c.fib[0].until+' / SL INVALID / '+c.fib[0].structure:'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
     entryCards(entry,dirColor,1).forEach(([label,value,color],i)=>{
       const cx=24+349*i;
       card(cx,168,333,118,16,10);
