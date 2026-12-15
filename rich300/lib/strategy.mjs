@@ -211,6 +211,15 @@ export function sgyStageLines(s, now) {
   }
   return lines;
 }
+// Net target RR for the first entry alone: same simulated execution and fee rules as sgyFinish/sgyScenarios.
+export function sgyTargetNetR(plan, targetPrice) {
+  const sg = splanSign(plan.dir), e = plan.stages[0].execPrice;
+  const stop = splanStopExec(plan.dir, plan.stop, plan.params.stopSlipBps);
+  const fee = plan.params.feeBps / 10000;
+  const risk = (e - stop) * sg + fee * (e + stop);
+  const gain = (targetPrice - e) * sg - fee * (e + targetPrice);
+  return risk > 0 && Number.isFinite(gain) ? gain / risk : null;
+}
 export function sgyNewMessage(s, { price, priceAt, source, now }) {
   const x = s.x, plan = x.plan, F = v => sgyF(v, plan), icon = s.dir === 'LONG' ? '🟢' : '🔴', L = s.dir === 'LONG', side = L ? '매수' : '매도', info = x.stageInfo || { stages: [], notes: [], trends: null }, addUntil = x.closeT + plan.add.window * STRAT.barMs;
   const sc = sgyScenarios(plan), all = sc[sc.length - 1], out = [];
@@ -227,13 +236,13 @@ export function sgyNewMessage(s, { price, priceAt, source, now }) {
   { const left = Math.round((x.validUntil - now) / 60000); out.push(`추천 유효시간: 1차 ~${sgyHm(x.validUntil)} KST(남은 ${Math.max(0, left)}분)${plan.stagesCount > 1 ? ` · 2·3차 ~${sgyHm(addUntil)} KST` : ''}`); }
   out.push(...sgyTimingLines(x, now));
   out.push('');
-  if (x.evidence && x.evidence.length) { out.push('📈 진입 근거'); for (const e of x.evidence) out.push(`• ${e}`); }
+  if (x.evidence && x.evidence.length) { out.push('📈 진입 근거'); for (const e of x.evidence) { if (/^\s*(?:1차|2차)\s/.test(e)) continue; out.push(`• ${e}`); } }
   if (info.trends) out.push(`🧭 시장 구조: 15분 ${info.trends.m15} · 1시간 ${info.trends.h1} · 4시간 ${info.trends.h4}${info.atr ? ` · 1H ATR ${F(info.atr)}(손절 거리 ${(plan.R / info.atr).toFixed(1)} ATR)` : ''}${x.volRel ? ` · 15분 거래량 ×${x.volRel.toFixed(1)}` : ''}${x.btcAlign ? ` · BTC 4H ${x.btcAlign}` : ''}`);
   for (const n of info.notes || []) out.push(`ℹ️ ${n}`);
   if (info.source === 'fixed') out.push('ℹ️ 분할 가격은 시장 구조 대신 고정 간격입니다(구조 정보 없음).');
   out.push(`💵 현재가 ${F(price)} (${source || '시세'} ${sgyHm(priceAt)} KST) · 추천 기준가 ${F(plan.entry)}`);
   out.push(`📊 주문 안내: 위 가격을 Binance 선물 ${side} 지정가(Limit)로 직접 설정하세요. 수량 단위 ${plan.spec.step} · 최소 ${plan.spec.minQty}(참고값, 거래소 화면에서 확인) · 가격 단위는 거래소 기준에 맞추세요.`);
-  out.push(`⚖️ TP 손익비 ${plan.tps[0].r}R/${plan.tps[1].r}R${x.rr1 ? ` · 비용 반영 1차 ${x.rr1.toFixed(2)}R(참고)` : ''} · 예상 수수료 −${plan.worstFee.toFixed(2)} · 슬리피지 −${plan.worstSlip.toFixed(2)} USDT · 청산가(근사) ${F(plan.liqPrice)}`);
+  out.push(`⚖️ TP 손익비 ${plan.tps[0].r}R/${plan.tps[1].r}R${plan.tps.map((t, i) => { const rr = sgyTargetNetR(plan, t.price); return ` · 1차 진입 기준 TP${i + 1} 비용 반영 ${rr === null ? '산출 불가' : rr.toFixed(2) + 'R'}`; }).join('')} · 예상 수수료 −${plan.worstFee.toFixed(2)} · 슬리피지 −${plan.worstSlip.toFixed(2)} USDT · 청산가(근사) ${F(plan.liqPrice)}`);
   out.push('🚫 무효화: 15분 봉이 손절가를 터치 · 진입 전 TP1 선도달 · 4시간 추세 반전 · 유효시간 경과');
   out.push('📌 지정가에 가격이 닿았다는 알림은 \'전략 기준 가상 체결\'입니다. 실제 체결은 Binance 주문 내역에서 직접 확인하세요.', SGY_FOOT);
   return out.join('\n');
