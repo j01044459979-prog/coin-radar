@@ -48,15 +48,16 @@ export function verifyEntry(symbol,ev,extras,m15,h1,h4,quote,now){
   if(adds.length===2)break;
  }
  const addR=adds.map(z=>(entry-z.price)*s/risk);
- const plan=splanBuild({dir,symbol,entry,stop,equity:300,params:{riskPct:ev.score>=80?.015:.01,addR,maxStages:1+adds.length,structureR:0.1}});
+ const plan=splanBuild({dir,symbol,entry,stop,equity:300,params:{riskPct:ev.score>=80 ? .015 : .01,addR,maxStages:1+adds.length,structureR:0.1}});
  const used=plan.status==='ok'?adds.slice(0,plan.stages.length-1):[];
+ if(plan.status==='ok' && plan.stages.some((z,i)=>z.price!==(i?used[i-1].price:entry)))return null;
  const structure='15분 '+(breaks?(s>0?'상단 돌파':'하단 이탈'):last.c>prior.at(-1).c?'상승':'하락')+' · 1H '+a+' · 4H '+b;
  const limit=(s>0?entry>=ask:entry<=bid)?'즉시 체결 가능':'대기 지정가';
  const targets=[t1,t2].filter(Boolean);
  const ref=referencePlan({dir,entry,stop,extras:used,targets:targets.map(t=>t.price)});
  Object.assign(ref,{score:ev.score,structure,limit,net:targets.map(t=>t.net)});
- const snapshot={structure,limit,sources:targets.map(t=>t.source.slice(0,64)),adds:used.map(z=>({price:z.price,basis:z.basis.slice(0,64)})),rr:ref.net,stopReason:ev.stopReason,strategy:ev.strategy||'breakout'};
- return {sid:feedSid(symbol,ev),ref,ev:{...ev,entry,stop,riskAbs:risk,t1,t2,snapshot},summary:[symbol+' '+dir+' · '+ev.score+'점',ref.rows.map((z,i)=>'E'+(i+1)+' '+z.price).join(' · ')+' · SL '+stop,targets.map((t,i)=>'TP'+(i+1)+' '+t.price+' ('+t.net.toFixed(2)+'R)').join(' · '),structure+' · '+limit,'KST '+new Date(ev.validUntil+9*3600000).toISOString().slice(11,16)+'까지 · 손절선 도달 시 무효 · 가상 추적'].join('\n')};
+ const snapshot={opposing4h:b===(s>0?'하락':'상승'),structure,limit,sources:targets.map(t=>t.source.slice(0,64)),adds:used.map(z=>({price:z.price,basis:z.basis.slice(0,64)})),rr:ref.net,stopReason:ev.stopReason,strategy:ev.strategy||'breakout'};
+ return {quoteUntil:Math.min(time,otherAt)+30000,sid:feedSid(symbol,ev),ref,ev:{...ev,entry,stop,riskAbs:risk,t1,t2,snapshot},summary:[symbol+' '+dir+' · '+ev.score+'점',ref.rows.map((z,i)=>'E'+(i+1)+' '+z.price).join(' · ')+' · SL '+stop,targets.map((t,i)=>'TP'+(i+1)+' '+t.price+' ('+t.net.toFixed(2)+'R)').join(' · '),structure+' · '+limit,'KST '+new Date(ev.validUntil+9*3600000).toISOString().slice(11,16)+'까지 · 손절선 도달 시 무효 · 가상 추적'].join('\n')};
 }
 
 export async function executableQuote(symbol,fetcher){

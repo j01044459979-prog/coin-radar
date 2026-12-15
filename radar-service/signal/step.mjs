@@ -526,7 +526,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     return { i, btc, gate:g, entryPlan, m: r9Decorate(scaleDecorate(part,i.symbol,i.event.ev,env,{entryPlan}),i.symbol,i.event.ev,env) };
   });
   // Focus mode keeps the analysis/automatic interests above; observation-only events never reach Telegram.
-  if(live && env.RADAR_VERIFIED_ENTRY==='on'){
+  if(live && env.RADAR_BINANCE_ONLY==='on'){
     const seen=new Set();
     sg.entryReceipts=Object.fromEntries(Object.entries(sg.entryReceipts??{}).filter(([,t])=>now-t<86400000));
     for(const x of [...msgs]){
@@ -542,8 +542,13 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         msgs.splice(msgs.indexOf(x),1);base.held++;continue;
       }
       seen.add(plan.sid);
-      x.i={...x.i,event:{...event,ev:plan.ev}};
-      x.m={kind:'candidate',verified:plan.sid,text:plan.summary,plain:plan.summary,
+      const {entry,stop,t1,t2}=plan.ev;
+      x.i={...x.i,event:{...event,ev:plan.ev},committed:{...x.i.committed,entry,stop,t1:t1.price,t2:t2?.price??null}};
+      for(const record of [...evaluations,...independentRows]){
+        if(record.symbol===symbol && record.ev?.triggerT===plan.ev.triggerT && record.ev.dir===plan.ev.dir &&
+           record.ev.strategy===plan.ev.strategy)record.ev=plan.ev;
+      }
+      x.m={kind:'candidate',quoteUntil:plan.quoteUntil,verified:plan.sid,text:plan.summary,plain:plan.summary,
         scale:{priceOnly:true,reference:plan.ref}};
     }
   }
@@ -767,7 +772,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   let sent = 0;
   for (const { i, m } of msgs) {
-    if(m.verified && clock()>=i.event.ev.validUntil)continue;
+    if(m.verified && clock()>=Math.min(m.quoteUntil,i.event.ev.validUntil))continue;
     const key = `${i.event.id}:${i.event.type}`;
     const out = await deliver(m, key, assumed => {
       if (i.channel === 'accumulation') {

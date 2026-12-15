@@ -68,8 +68,8 @@ export function sgyBuild(fe, { now, activeMargin = 0, dayPnl = 0, activeCount = 
        prices.some((p,i)=>!(p>0&&Number.isFinite(p)&&snap.sources[i]&&Number.isFinite(snap.rr[i])&&
         (p-(i?prices[0]:fe.entry))*sign>0&&sgyTargetNetR(plan,p)>=1.2&&Math.abs(sgyTargetNetR(plan,p)-snap.rr[i])<1e-9))||
        !Number.isFinite(fe.rr1)||Math.abs(fe.rr1-snap.rr[0])>1e-9)return cancel('snapshot-mismatch',false);
-    plan.tps=prices.map((price,i)=>({n:i+1,price,r:(price-fe.entry)*sign/plan.R,net:snap.rr[i],source:snap.sources[i],w:i?.3:.5}));
-    plan.runnerWeight=prices.length===1?.5:.2;
+    plan.tps=prices.map((price,i)=>({n:i+1,price,r:(price-fe.entry)*sign/plan.R,net:snap.rr[i],source:snap.sources[i],w:i ? .3 : .5}));
+    plan.runnerWeight=prices.length===1 ? .5 : .2;
     x0.snapshot=snap;
     x0.startT=Math.ceil(now/STRAT.barMs)*STRAT.barMs;
     x0.sentAt=x0.recAt;
@@ -198,7 +198,8 @@ export function sgyNotes(s, { price, market, now }, ns) {
     else if (d > STRAT.nearEntryR * R) armed.entryNear = true;
     if (d >= 0 && d <= STRAT.nearEntryR * R && armed.entryNear !== false) { armed.entryNear = false; out.push({ type: 'ENTRY_NEAR', key: `ENTRY_NEAR:${s.sid}`, level: 'info', price }); }
     const t4 = market ? watchTrend(market.bars4h) : { state: 'unknown' };
-    if (wAgainst(t4, s.dir)) out.push({ type: 'TREND_INVALID', key: `TREND_INVALID:${s.sid}`, level: 'warn', price, terminal: true, reason: '4h-trend-flip' });
+    if(x.snapshot && !wAgainst(t4,s.dir) && t4.state!=='unknown')ns.trendRecovered=true;
+    if (wAgainst(t4, s.dir) && (!(x.snapshot && x.snapshot.opposing4h)||ns.trendRecovered)) out.push({ type: 'TREND_INVALID', key: `TREND_INVALID:${s.sid}`, level: 'warn', price, terminal: true, reason: '4h-trend-flip' });
   } else if (['ENTRY_TRIGGERED', 'TRACKING', 'TP1', 'TP2', 'TRAILING'].includes(s.state)) {
     const dStop = (price - x.stopPrice) * sg;
     if (dStop > STRAT.stopNearRearmR * R) armed.stopNear = true;
@@ -247,6 +248,7 @@ export function sgyTargetNetR(plan, targetPrice) {
   return risk > 0 && Number.isFinite(gain) ? gain / risk : null;
 }
 export function sgyNewMessage(s, { price, priceAt, source, now }) {
+  if(s.x.snapshot)return [sgyBase(s.symbolId),s.dir,'가상 추적',s.x.plan.tps.map(t=>'TP'+t.n+' '+t.price+' ('+t.net.toFixed(2)+'R)').join(' · ')].join(' · ');
   const x = s.x, plan = x.plan, F = v => sgyF(v, plan), icon = s.dir === 'LONG' ? '🟢' : '🔴', L = s.dir === 'LONG', side = L ? '매수' : '매도', info = x.stageInfo || { stages: [], notes: [], trends: null }, addUntil = x.closeT + plan.add.window * STRAT.barMs;
   const sc = sgyScenarios(plan), all = sc[sc.length - 1], out = [];
   out.push('[RICH300 매매 전략]', `${icon} ${sgyBase(s.symbolId)} / ${s.dir}${s.score !== undefined ? ` / 추천 점수 ${s.score}` : ''}${x.riskLabel === 'strong' ? ' (강한 조건: 위험 1.5%)' : ' (기본 위험 1%)'}`, '✅ 신규 · 실행 가능 전략 — COIN RADAR 관찰 후보가 RICH300 위험 한도 검증을 통과했습니다', '');
