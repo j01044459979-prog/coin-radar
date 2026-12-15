@@ -12,7 +12,7 @@ if(res.code!=='0'||!Number.isFinite(p)||!Number.isFinite(ts)||at-ts>120000||ts>a
 if(sig.strategy!=='DONCHIAN'&&((sig.target-p)*s-p*.006)/((p-sig.stop)*s)<1.5)process.exit(0);
 if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.TELEGRAM_CHAT_ID)throw Error('Telegram not configured');
 const text=row.text.replace(/^현재가 .*$/m,'발송 직전 확인가 '+Number(p.toPrecision(8)));
-const plan=referencePlan({dir:sig.dir,entry:sig.entry,stop:sig.stop,targets:sig.strategy==='DONCHIAN'?[]:[sig.target],swing:true});
+const plan=referencePlan({dir:sig.dir,entry:sig.entry,stop:sig.stop,targets:sig.strategy==='DONCHIAN'?[]:[sig.target]});
 let png=null;try{png=await renderReferenceChart(row.symbol,plan,row.bars,{tf:'4H',closeAt:sig.signalAt,validUntil:sig.signalAt+MAX_AGE});}catch{console.log('Chart unavailable; text fallback');}
 if(Date.now()-data.slot>MAX_AGE)process.exit(0);
 if(png&&text.length<=1024)await telegramPhotoSender(process.env.TELEGRAM_BOT_TOKEN,process.env.TELEGRAM_CHAT_ID)(png,text);

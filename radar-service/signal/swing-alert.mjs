@@ -39,7 +39,7 @@ export function selectSwingCandidates(rows,cohorts,now,limit=1){
 }
 export function swingAlertText(x){
   const s=x.signal,f=n=>Number(n.toPrecision(8)).toString(),names={EMA:'EMA 눌림목',DONCHIAN:'돈치안 터틀',SQUEEZE:'압축 리테스트'};
-  const plan=referencePlan({dir:s.dir,entry:s.entry,stop:s.stop,targets:x.target===null?[]:[x.target],swing:true});
+  const plan=referencePlan({dir:s.dir,entry:s.entry,stop:s.stop,targets:x.target===null?[]:[x.target]});
   return [`${s.dir==='LONG'?'🟢':'🔴'} RICH300 스윙 ${x.score.forward?'실시간 검증 후보 (미검증)':'진입 검토 (모의 검증)'}`,x.symbol.replace('-USDT-SWAP','USDT')+' '+s.dir+' · '+names[s.strategy],
     '일봉·4H / BTC 방향 일치','현재가 '+f(x.price),'검토 범위 '+f(x.low)+' ~ '+f(x.high),'무효화 '+f(s.stop),
     x.target===null?'청산 기준: 반대 20봉 채널 종가 이탈':'목표 참고가 '+f(x.target),

@@ -26,13 +26,16 @@ const ev = { ...ev0, entry: ev0.entry * K, stop: ev0.stop * K, level: ev0.level 
 const c15 = c0.map(c => ({ ...c, o: c.o * K, h: c.h * K, l: c.l * K, c: c.c * K }));
 // 운영과 같은 '가격 전용 3단계 분할 + 이유 3줄' 이미지·본문 경로를 쓴다(금액·비중·레버리지 없음).
 const env = { RADAR_PRICE_ONLY: 'on' };
-const part = scaleDecorate(candidateMessage(symbol, ev, { now }), symbol, ev, env), reference = part.scale?.reference;
+// 단계 수(1·2·3)는 --stages 로 고른다. 테스트용 가상 구간이며 실제 분석 결과가 아니다(근거 문구에 '테스트 가상 구간'을 명시).
+const stages = Math.min(3, Math.max(1, Number(arg('stages', 3)) || 3)), sgn = dir === 'LONG' ? 1 : -1, riskAbs = Math.abs(ev.entry - ev.stop);
+const extras = [0.35, 0.7].slice(0, stages - 1).map((k, i) => ({ price: ev.entry - sgn * riskAbs * k, basis: `테스트 가상 구간 ${i + 2}`, tfs: ['1H'], kinds: ['test'], conf: [], touches: 2 }));
+const part = scaleDecorate(candidateMessage(symbol, ev, { now }), symbol, ev, env, { entryPlan: { extras } }), reference = part.scale?.reference;
 if (!reference) { console.error('분할 진입 관심가를 만들 수 없습니다'); process.exit(1); }
 const png = await renderSignalChart(symbol, ev, c15, { test: true, reference });
 const sid = `SG-TESTBTN-${dir === 'LONG' ? 'L' : 'S'}-zz0002`;
-const caption = [TEST_BANNER, compactEntryCaption(symbol, ev, { gate: null, btc: null })].join('\n');
+const caption = [TEST_BANNER, compactEntryCaption(symbol, ev, { gate: null, btc: null, reference })].join('\n');
 if ([...caption].length > 1000) { console.error('본문이 길어 테스트를 중단합니다'); process.exit(1); }
-console.log(`분할 진입 ${reference.rows.length}단계(가격만) · 이미지 ${png.length} bytes · 본문 ${[...caption].length}자 · ${dir} ${symbol} · ${TEST_BANNER}`);
+console.log(`진입 ${reference.rows.length}단계(가격만·구조 기반) · 이미지 ${png.length} bytes · 본문 ${[...caption].length}자 · ${dir} ${symbol} · ${TEST_BANNER}`);
 if (dry) { writeFileSync(out, png); writeFileSync(out + '.caption.txt', caption); console.log(`저장: ${out}`); process.exit(0); }
 const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
 if (!token || !chat) { console.error('Telegram 비밀값이 없습니다(값은 출력하지 않습니다)'); process.exit(1); }
