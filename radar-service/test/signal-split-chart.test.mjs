@@ -122,12 +122,13 @@ test('발송 경로: 계획 계산 불가(예: 평가액 설정이 비정상 →
   await signalStep(r.args); assert.equal(seen.length, 1); assert.ok(seen[0][3].plan === undefined || seen[0][3].plan.status === 'ok');
 });
 
-test('테스트 발송 CLI(--dry): LONG·SHORT 모두 3단계 계획 PNG 를 만들고 Telegram 을 호출하지 않는다', needPng, async () => {
+test('테스트 발송 CLI(--dry): LONG·SHORT 모두 가격 전용 3단계 PNG·본문을 만들고 Telegram 을 호출하지 않는다', needPng, async () => {
   const { execFileSync } = await import('node:child_process'), { mkdtempSync, readFileSync } = await import('node:fs'), { tmpdir } = await import('node:os');
   const dir = mkdtempSync(`${tmpdir()}/chart-`);
   for (const d of ['LONG', 'SHORT']) {
     const out = `${dir}/${d}.png`, log = execFileSync(process.execPath, [new URL('../signal/chart-test-cli.mjs', import.meta.url).pathname, '--dir', d, '--dry', '--out', out], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
-    assert.match(log, /계획 3단계/); assert.match(log, /테스트 · 가상 데이터 · 매매 금지/); const png = readFileSync(out); assert.deepEqual([...png.subarray(0, 4)], PNG); assert.equal(png.readUInt32BE(20), SIGNAL_CHART.H);
+    assert.match(log, /분할 진입 3단계\(가격만\)/); assert.match(log, /테스트 · 가상 데이터 · 매매 금지/); const png = readFileSync(out); assert.deepEqual([...png.subarray(0, 4)], PNG); assert.ok(png.readUInt32BE(20) >= 1320);
+    const cap = readFileSync(out + '.caption.txt', 'utf8'); assert.ok([...cap].length <= 1000); assert.match(cap, new RegExp('진입 검토 ' + d)); assert.match(cap, /테스트 · 가상 데이터 · 매매 금지/); assert.doesNotMatch(cap, /평가액|증거금|비중|레버리지/);
   }
 });
 
