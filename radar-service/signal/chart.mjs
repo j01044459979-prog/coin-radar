@@ -138,7 +138,7 @@ export function compactEntryReasons(ev,reference=null){
  const vol=Number.isFinite(ev.volRel)?' · 거래량 '+ev.volRel.toFixed(2)+'배':'';
  const primary=flat(ev.evidence?.[0]??why??'상세 근거 미확인')+vol;
  const stop=flat(ev.stopReason??entry.find(x=>x.startsWith('손절 근거: '))?.slice('손절 근거: '.length)??'설정 근거 미확인');
- const target='TP1 '+flat(ev.t1?.source)+(ev.t2?' / TP2 '+flat(ev.t2.source):' / TP2 미확정');
+ const target='TP1 '+flat(ev.t1?.source)+(ev.t2?' / TP2 '+flat(ev.t2.source):ev.snapshot?'':' / TP2 미확정');
  const extra=reference&&reference.rows.length>1?reference.rows.slice(1).map((x,i)=>({key:'E'+(i+2),text:'E'+(i+2)+' '+flat(x.basis)})):[];
  const rows=[{label:'진입이유',v:primary,lines:wrap(primary)},...(extra.length?[{label:'추가진입이유',v:extra.map(x=>x.text).join(' / '),lines:extra.map(x=>wrap(x.text,30,1)[0])}]:[]),{label:'손절설정이유',v:stop,lines:wrap(stop)},{label:'익절설정이유',v:target,lines:wrap(target)}];
  return rows.map(r=>({label:r.label,text:cut(r.v,90),lines:r.lines}));

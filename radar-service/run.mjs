@@ -52,7 +52,7 @@ const tokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TE
 const focus = focusAlerts(process.env), quiet = focus || quietMode(process.env), muted = mutedSender();   // 조용한 모드: OPPORTUNITY 는 분석·상태 갱신을 그대로 하고 Telegram 전송만 무음 처리한다
 const opportunity = options => runAfterCycle({ state, save, env: process.env, collect:async args=>collectOpportunity({...args,scope:await getScope()}), ...options, ...(quiet ? { send: muted.send } : {}) }).catch(() => null);
 // Signal (15m trigger) runs after the opportunity radar and never throws; it is a no-op unless RADAR_SIGNAL=preview|on.
-const signal = options => runSignalAfterCycle({ state, save, getScope, env: { ...process.env, RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: process.env.RADAR_SHORT_TF_PAPER_ONLY || 'off', RADAR_TF_COMPARISON: 'on' }, ...options }).catch(() => null);
+const signal = options => runSignalAfterCycle({ state, save, getScope, env: { ...process.env, RADAR_VERIFIED_ENTRY: 'on', RADAR_BTC_GATE: 'preview', RADAR_SIGNAL_PAPER: 'on', RADAR_SHORT_TF_PAPER_ONLY: process.env.RADAR_SHORT_TF_PAPER_ONLY || 'off', RADAR_TF_COMPARISON: 'on' }, ...options }).catch(() => null);
 
 if (args.has('--gate')) {
   const { signalSettings } = await import('./signal/config.mjs');

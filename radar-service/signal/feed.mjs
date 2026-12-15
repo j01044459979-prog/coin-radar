@@ -28,6 +28,12 @@ export function feedEntryOf(symbol, ev, { now, sid = feedSid(symbol, ev) } = {})
   if (ev.zone && num(ev.zone.lo) && num(ev.zone.hi)) { e.zlo = num(ev.zone.lo); e.zhi = num(ev.zone.hi); }
   if (num(ev.level)) e.lvl = num(ev.level);
   if (Number.isFinite(ev.riskAbs) && Number.isFinite(ev.riskAtr) && ev.riskAtr > 0 && num(ev.riskAbs / ev.riskAtr)) e.atr = num(ev.riskAbs / ev.riskAtr);
+  if(ev.snapshot){
+    e.snapshot=JSON.stringify(ev.snapshot);
+    e.entry=String(ev.entry); e.stop=String(ev.stop); e.ref1=String(ev.t1.price);
+    if(ev.t2)e.ref2=String(ev.t2.price);
+    e.rr1=String(ev.t1.net);
+  }
   return e;
 }
 export function feedInvalidatedOf(symbol, event, { now }) {

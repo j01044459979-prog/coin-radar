@@ -152,3 +152,44 @@ test('긴 메시지는 잘리지 않고 전송되며(재시도 본문 포함), �
   w.bars15 = [b(0, 2010, 2012, 1999.5, 2005), b(1, 2005, 2006, 1985, 1992), b(2, 1992, 1993, 1979, 1980), b(3, 1980, 1981, 1965, 1968)]; for (const m of [31, 46, 61, 76]) w.at(m); assert.ok(w.kv.get(k).length < 4000, String(w.kv.get(k).length));
   assert.ok(w.texts().filter(t => /추가 진입 조건 충족/.test(t)).every(t => /현재 체결 [23]\/3단계 · 평균 진입가/.test(t))); assert.equal(w.rows()[0].state, 'STOP');
 });
+
+import {fixture,stxSvg,at as stxAt} from '../../radar-service/signal/stx-check.mjs';
+import {feedEntryOf} from '../../radar-service/signal/feed.mjs';
+import {sgyBuild,sgyTargetNetR} from '../lib/strategy.mjs';
+test('STX signed snapshot → silent WAIT_ENTRY, replay safe, no fixed target or sizing',()=>{
+ const {plan}=fixture(),w=world();
+ w.env.radarDelivered=true;
+ w.now=stxAt+60000;
+ const row=feedEntryOf('STXUSDT',plan.ev,{now:w.now});
+ w.feedRaw=signFeed([row],{ts:w.now});
+ w.mkFail=true;
+ assert.equal(w.tick().created,1);
+ assert.equal(w.tick().created,0);
+ assert.equal(w.sends.length,0);
+ const [r]=w.rows();
+ assert.equal(r.state,'WAIT_ENTRY');
+ assert.deepEqual(r.x.plan.tps.map(t=>t.price),[.196]);
+ const svg=stxSvg();
+ for(const k of ['0.1887','0.1846','0.196','비용 반영','추천 60점','15분','1H','4H','무효','가상 추적'])assert.ok(svg.includes(k),k);
+ assert.doesNotMatch(svg,/USDT 300|수량|증거금|비중|TP2|레버리지/);
+ assert.equal(sgyBuild(feedParseEntry({...row,rr1:'9'}),{now:w.now}).ok,false);
+});
+test('LONG/SHORT 1–3 stages, cost, opposing trends, missing data, divergence and marketability',()=>{
+ for(const dir of ['LONG','SHORT'])for(const n of [0,1,2]){
+  const adds=[1,2].slice(0,n).map(k=>({price:.1887+(dir==='LONG'?-1:1)*k*.001,basis:'1H 스윙'}));
+  const {plan}=fixture({dir,adds});
+  const r=sgyBuild(feedParseEntry(feedEntryOf('STXUSDT',plan.ev,{now:stxAt})),{now:stxAt});
+  assert.ok(r.ok,r.reason);
+  const p=r.s.x.plan;
+  assert.equal(p.stages.length,n+1);
+  assert.equal(sgyTargetNetR(p,p.tps[0].price),plan.ref.net[0]);
+  assert.ok(plan.ref.net[0]<p.tps[0].r);
+  assert.equal(fixture({dir,opposed:true,volume:100}).plan,null);
+  assert.equal(fixture({dir,opposed:true,adds}).plan.ref.rows.length,1);
+ }
+ for(const opts of [{missing:true},{target:.1928},{quote:{other:.19}},{quote:{status:'HALT'}},{quote:{time:stxAt-31000}}])assert.equal(fixture(opts).plan,null);
+ assert.equal(fixture({quote:{ask:.1887}}).plan.ref.limit,'즉시 체결 가능');
+ assert.equal(fixture({adds:[{price:.187,basis:''}],second:{price:.2}}).plan.ref.rows.length,1);
+ assert.equal(fixture({second:{price:.2}}).plan.ev.t2,null);
+ assert.equal(fixture({second:{structure:true,price:.2,source:'4H'}}).plan.ev.t2.price,.2);
+});

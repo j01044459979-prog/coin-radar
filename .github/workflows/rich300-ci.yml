@@ -39,3 +39,13 @@ jobs:
         run: node --test radar-service/test/*.test.mjs
       - name: RICH300 전체 시험(번들 일치 포함)
         run: node --test --test-timeout=180000 rich300/test/*.test.mjs
+      - name: STX 가상 신호 PNG 검수
+        run: |
+          npm ci --prefix radar-service --ignore-scripts --no-audit --no-fund
+          node radar-service/signal/stx-check.mjs "$RUNNER_TEMP/STX-test.png"
+          sha256sum "$RUNNER_TEMP/STX-test.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STX-test
+          path: ${{ runner.temp }}/STX-test.png
+          retention-days: 3
