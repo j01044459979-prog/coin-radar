@@ -40,7 +40,8 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
  if(test)t(680,56,'TEST / NO TRADE',25,C.stop);
  const kst=x=>new Date(x+9*3600000).toISOString().slice(5,16).replace('T',' ');
  t(24,100,'KST '+kst(closeAt)+(Number.isFinite(validUntil)?' ~ '+kst(validUntil):''),26,C.muted);
- t(24,140,strategy|| (p.swing?'SWING / PAPER / PRICE ONLY':'SIGNAL / PRICE ONLY'),25,C.muted);
+ if(p.net)t(24,140,strategy+' · 추천 '+p.score+'점   |   '+p.structure,25,C.text);
+ else t(24,140,strategy|| (p.swing?'SWING / PAPER / PRICE ONLY':'SIGNAL / PRICE ONLY'),25,C.muted);
  for(const [i,b] of a.entries()){const x=28+(i+.5)*cw,c=b.c>=b.o?C.up:C.down;add(`<line x1="${x}" x2="${x}" y1="${y(b.h)}" y2="${y(b.l)}" stroke="${c}" stroke-width="2"/><rect x="${x-cw*.3}" y="${Math.min(y(b.o),y(b.c))}" width="${cw*.6}" height="${Math.max(2,Math.abs(y(b.o)-y(b.c)))}" fill="${c}"/>`);}
  levels.sort((a,b)=>y(a.v)-y(b.v));for(let i=0;i<levels.length;i++)levels[i].ty=Math.max(y(levels[i].v),i?levels[i-1].ty+34:185);
  for(let i=levels.length-1;i>=0;i--)levels[i].ty=Math.min(levels[i].ty,i<levels.length-1?levels[i+1].ty-34:660);
@@ -50,14 +51,15 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
  t(24,cy,'매매 방식: '+modeText(p),33);cy+=46;
  if(n===1){
   t(24,cy,'1차 진입 '+priceFmt(p.rows[0].price),28,C.entry);cy+=44;
-  t(24,cy,'추가 진입: 유효한 '+(p.dir==='LONG'?'지지':'저항')+' 구간 미확인',26,C.muted);cy+=46;
+  if(p.net)t(24,cy,'바이낸스 선물 · '+p.limit,26,C.muted);
+  else t(24,cy,'추가 진입: 유효한 '+(p.dir==='LONG'?'지지':'저항')+' 구간 미확인',26,C.muted);cy+=46;
  }else{
   t(24,cy,'단계',24,C.muted);t(180,cy,'진입가',24,C.muted);t(500,cy,'손절 기준',24,C.muted);t(825,cy,'손절폭',24,C.muted);cy+=45;
   p.rows.forEach((x,i)=>{t(24,cy,'E'+(i+1),28,C.entry);t(180,cy,priceFmt(x.price),28);t(500,cy,priceFmt(p.stop),28);t(825,cy,signedPct((p.stop-x.price)*(p.dir==='LONG'?1:-1)/x.price*100),28,C.stop);cy+=48;});
   cy+=2;
  }
  t(24,cy,'SL '+priceFmt(p.stop)+'  |  1차 '+signedPct(p.firstStop),28,C.stop);cy+=44;
- p.targets.forEach((x,i)=>{t(24,cy,'TP'+(i+1)+' '+priceFmt(x.price)+'  |  1차 '+signedPct(x.firstPct),28,C.tp);cy+=44;});
+ p.targets.forEach((x,i)=>{t(24,cy,'TP'+(i+1)+' '+priceFmt(x.price)+'  |  1차 '+signedPct(x.firstPct)+(p.net?'   |   비용 반영 '+p.net[i].toFixed(2)+'R':''),28,C.tp);cy+=44;});
  if(!p.targets.length){t(24,cy,'TP: 20-bar channel exit / no fixed %',28,C.tp);cy+=44;}
  if(brief.length){
   add('<rect x="20" y="'+topY+'" width="1040" height="'+panelH+'" rx="12" fill="'+C.panel+'"/>');
@@ -70,7 +72,7 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
    });
    yy+=rowH(r);
   });
-  t(24,topY+panelH+44,'가격 기준 · 비용 제외 · '+(nRows>1?'추가 진입 구조 재확인 · ':'')+'실제 체결 아님',23,C.muted);
+  t(24,topY+panelH+44,p.net?'손절선 도달 또는 기한 경과 시 무효 · '+(nRows>1?p.limit+' · ':'')+'가상 추적 전용':'가격 기준 · 비용 제외 · '+(nRows>1?'추가 진입 구조 재확인 · ':'')+'실제 체결 아님',23,C.muted);
  }else{
   t(24,topY+40,'가격 기준 · 비용 제외 · 실제 체결 아님',24,C.muted);
  }

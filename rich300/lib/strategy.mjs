@@ -46,13 +46,39 @@ export function sgyBuild(fe, { now, activeMargin = 0, dayPnl = 0, activeCount = 
   const riskPct = sgyRiskPct(fe.score), params = { riskPct };
   // 분할 가격: 시장 구조에서 찾은 값(stage)을 쓴다. 구조 정보가 없으면(시험·구버전) 고정 −0.3R/−0.6R(기본값)을 쓰고 그렇게 표시한다. 찾지 못한 단계는 만들지 않는다(1차 단독 또는 2차까지).
   if (stage && stage.ok) { params.addR = stage.addR; params.maxStages = 1 + stage.addR.length; if (stage.addR.length) params.structureR = Math.max(0.1, Math.min(0.25, 1 - stage.addR[stage.addR.length - 1] - 0.05)); }
+  const snap=fe.snapshot;
+  if(snap){
+    const sign=splanSign(fe.dir),risk=sign*(fe.entry-fe.stop);
+    let prev=fe.entry;
+    for(const z of snap.adds){
+      if(!z||!z.basis||!Number.isFinite(z.price)||(prev-z.price)*sign<=0||(z.price-fe.stop)*sign<=0)return cancel('bad-stage',false);
+      prev=z.price;
+    }
+    params.addR=snap.adds.map(z=>(fe.entry-z.price)*sign/risk);
+    params.maxStages=1+params.addR.length;
+    params.structureR=0.1;
+    stage={ok:true,stages:snap.adds,notes:[],trends:null,atr:fe.atr};
+  }
   const plan = splanBuild({ symbol: fe.symbolId, dir: fe.dir, entry: fe.entry, stop: fe.stop, equity: STRAT.equity, params });
   if (plan.status !== 'ok') return cancel(`plan-${plan.reason}`, true);
+  if(snap){
+    const prices=fe.ref2==null?[fe.ref1]:[fe.ref1,fe.ref2],sign=splanSign(fe.dir);
+    if(!snap.structure||!snap.stopReason||snap.sources.length!==prices.length||snap.rr.length!==prices.length||
+       plan.stages.length!==params.maxStages||plan.stages.some((z,i)=>z.price!==(i?snap.adds[i-1].price:fe.entry))||
+       prices.some((p,i)=>!(p>0&&Number.isFinite(p)&&snap.sources[i]&&Number.isFinite(snap.rr[i])&&
+        (p-(i?prices[0]:fe.entry))*sign>0&&sgyTargetNetR(plan,p)>=1.2&&Math.abs(sgyTargetNetR(plan,p)-snap.rr[i])<1e-9))||
+       !Number.isFinite(fe.rr1)||Math.abs(fe.rr1-snap.rr[0])>1e-9)return cancel('snapshot-mismatch',false);
+    plan.tps=prices.map((price,i)=>({n:i+1,price,r:(price-fe.entry)*sign/plan.R,net:snap.rr[i],source:snap.sources[i],w:i ? .3 : .5}));
+    plan.runnerWeight=prices.length===1 ? .5 : .2;
+    x0.snapshot=snap;
+    x0.startT=Math.ceil(now/STRAT.barMs)*STRAT.barMs;
+    x0.sentAt=x0.recAt;
+  }
   if (plan.lev > 3) return cancel('leverage-over-3x', true);
   if (!(plan.worstLoss <= plan.riskBudget * 1.000001)) return cancel('risk-over-budget', true, plan);           // 모든 분할이 체결된 뒤 손절돼도 위험 예산 이내여야 한다(검증)
   if (activeMargin + plan.totalMargin > STRAT.maxMarginUsage * STRAT.equity + 1e-9) return cancel('margin-cap-total', true, plan);
   const stageInfo = stage && stage.ok ? { source: 'structure', stages: stage.stages.slice(0, plan.stagesCount - 1), notes: stage.notes, trends: stage.trends, atr: stage.atr, requested: stage.stages.length } : { source: 'fixed', stages: [], notes: ['구조 정보 없음 — 고정 간격(−0.3R/−0.6R)'], trends: null, atr: null, requested: 0 };
-  return { ok: true, s: { ...base, state: 'CANDIDATE', x: { ...x0, plan, stageInfo, riskLabel: riskPct === STRAT.riskStrong ? 'strong' : 'base', riskPct } } };
+  return { ok: true, s: { ...base, state: snap?'WAIT_ENTRY':'CANDIDATE', x: { ...x0, plan, stageInfo, riskLabel: riskPct === STRAT.riskStrong ? 'strong' : 'base', riskPct } } };
 }
 // 체결 단계별 시나리오: k 단계까지만 체결된 뒤 최초 손절가에서 청산될 때의 평균 진입가·수량·손실(수수료·슬리피지 포함). k=전체 단계면 plan.worstLoss 와 같다.
 export function sgyScenarios(plan) {
@@ -75,7 +101,9 @@ function sgyFinish(s, state, at, reason, markPrice) {
     const open = sgyOpenOf(x);
     if (open > 1e-12 && markPrice !== undefined) { x.timeExit = { at, price: markPrice, qty: open }; gross += (markPrice - avg) * sg * open; fee += f * markPrice * open; }
     const net = gross - fee;
-    x.result = { usdt: net, gross, fee, pct: net / plan.equity, r: net / (plan.R * entered), entered, avgEntry: avg };
+    const initialExit=splanStopExec(plan.dir,plan.stop,plan.params.stopSlipBps);
+    const initialRisk=x.snapshot?(avg-initialExit)*sg+f*(avg+initialExit):plan.R;
+    x.result = { usdt: net, gross, fee, pct: net / plan.equity, r: net / (initialRisk * entered), entered, avgEntry: avg };
   } else x.result = null;
   return s;
 }
@@ -142,7 +170,7 @@ export function sgyRunBars(s0, bars, now) {
     // 다음 봉부터 적용되는 손절 이동: TP1 후 본전, TP2 후 최고(최저)−1R(본전 아래로 내리지 않음)
     const avg = sgyAvgExec(x), be = splanBreakEven(plan, avg);
     if (tp1Done && x.stopKind === 'initial') { x.stopPrice = be; x.stopKind = 'breakeven'; events.push(sgyEv(x, 'BE', b.t, be)); }
-    if (tp2Done) {
+    if (tp2Done || (tp1Done && plan.tps.length===1)) {
       x.ext = x.ext === undefined ? (sg > 0 ? b.h : b.l) : (sg > 0 ? Math.max(x.ext, b.h) : Math.min(x.ext, b.l));
       const trail = x.ext - sg * plan.params.trailR * R, want = sg > 0 ? Math.max(be, trail) : Math.min(be, trail);
       if ((want - x.stopPrice) * sg > 0) { const step = (want - x.stopPrice) * sg; x.stopKind = 'trailing'; x.stopPrice = want; if (step >= STRAT.trailStepR * R || !x.trailAnnounced) { x.trailAnnounced = true; events.push(sgyEv(x, 'TRAIL', b.t, want)); } }
@@ -172,7 +200,8 @@ export function sgyNotes(s, { price, market, now }, ns) {
     else if (d > STRAT.nearEntryR * R) armed.entryNear = true;
     if (d >= 0 && d <= STRAT.nearEntryR * R && armed.entryNear !== false) { armed.entryNear = false; out.push({ type: 'ENTRY_NEAR', key: `ENTRY_NEAR:${s.sid}`, level: 'info', price }); }
     const t4 = market ? watchTrend(market.bars4h) : { state: 'unknown' };
-    if (wAgainst(t4, s.dir)) out.push({ type: 'TREND_INVALID', key: `TREND_INVALID:${s.sid}`, level: 'warn', price, terminal: true, reason: '4h-trend-flip' });
+    if(x.snapshot && !wAgainst(t4,s.dir) && t4.state!=='unknown')ns.trendRecovered=true;
+    if (wAgainst(t4, s.dir) && (!(x.snapshot && x.snapshot.opposing4h)||ns.trendRecovered)) out.push({ type: 'TREND_INVALID', key: `TREND_INVALID:${s.sid}`, level: 'warn', price, terminal: true, reason: '4h-trend-flip' });
   } else if (['ENTRY_TRIGGERED', 'TRACKING', 'TP1', 'TP2', 'TRAILING'].includes(s.state)) {
     const dStop = (price - x.stopPrice) * sg;
     if (dStop > STRAT.stopNearRearmR * R) armed.stopNear = true;
@@ -211,7 +240,17 @@ export function sgyStageLines(s, now) {
   }
   return lines;
 }
+// Net target RR for the first entry alone: same simulated execution and fee rules as sgyFinish/sgyScenarios.
+export function sgyTargetNetR(plan, targetPrice) {
+  const sg = splanSign(plan.dir), e = plan.stages[0].execPrice;
+  const stop = splanStopExec(plan.dir, plan.stop, plan.params.stopSlipBps);
+  const fee = plan.params.feeBps / 10000;
+  const risk = (e - stop) * sg + fee * (e + stop);
+  const gain = (targetPrice - e) * sg - fee * (e + targetPrice);
+  return risk > 0 && Number.isFinite(gain) ? gain / risk : null;
+}
 export function sgyNewMessage(s, { price, priceAt, source, now }) {
+  if(s.x.snapshot)return [sgyBase(s.symbolId),s.dir,'가상 추적',s.x.plan.tps.map(t=>'TP'+t.n+' '+t.price+' ('+t.net.toFixed(2)+'R)').join(' · ')].join(' · ');
   const x = s.x, plan = x.plan, F = v => sgyF(v, plan), icon = s.dir === 'LONG' ? '🟢' : '🔴', L = s.dir === 'LONG', side = L ? '매수' : '매도', info = x.stageInfo || { stages: [], notes: [], trends: null }, addUntil = x.closeT + plan.add.window * STRAT.barMs;
   const sc = sgyScenarios(plan), all = sc[sc.length - 1], out = [];
   out.push('[RICH300 매매 전략]', `${icon} ${sgyBase(s.symbolId)} / ${s.dir}${s.score !== undefined ? ` / 추천 점수 ${s.score}` : ''}${x.riskLabel === 'strong' ? ' (강한 조건: 위험 1.5%)' : ' (기본 위험 1%)'}`, '✅ 신규 · 실행 가능 전략 — COIN RADAR 관찰 후보가 RICH300 위험 한도 검증을 통과했습니다', '');
@@ -227,13 +266,13 @@ export function sgyNewMessage(s, { price, priceAt, source, now }) {
   { const left = Math.round((x.validUntil - now) / 60000); out.push(`추천 유효시간: 1차 ~${sgyHm(x.validUntil)} KST(남은 ${Math.max(0, left)}분)${plan.stagesCount > 1 ? ` · 2·3차 ~${sgyHm(addUntil)} KST` : ''}`); }
   out.push(...sgyTimingLines(x, now));
   out.push('');
-  if (x.evidence && x.evidence.length) { out.push('📈 진입 근거'); for (const e of x.evidence) out.push(`• ${e}`); }
+  if (x.evidence && x.evidence.length) { out.push('📈 진입 근거'); for (const e of x.evidence) { if (/^\s*(?:1차|2차)\s/.test(e)) continue; out.push(`• ${e}`); } }
   if (info.trends) out.push(`🧭 시장 구조: 15분 ${info.trends.m15} · 1시간 ${info.trends.h1} · 4시간 ${info.trends.h4}${info.atr ? ` · 1H ATR ${F(info.atr)}(손절 거리 ${(plan.R / info.atr).toFixed(1)} ATR)` : ''}${x.volRel ? ` · 15분 거래량 ×${x.volRel.toFixed(1)}` : ''}${x.btcAlign ? ` · BTC 4H ${x.btcAlign}` : ''}`);
   for (const n of info.notes || []) out.push(`ℹ️ ${n}`);
   if (info.source === 'fixed') out.push('ℹ️ 분할 가격은 시장 구조 대신 고정 간격입니다(구조 정보 없음).');
   out.push(`💵 현재가 ${F(price)} (${source || '시세'} ${sgyHm(priceAt)} KST) · 추천 기준가 ${F(plan.entry)}`);
   out.push(`📊 주문 안내: 위 가격을 Binance 선물 ${side} 지정가(Limit)로 직접 설정하세요. 수량 단위 ${plan.spec.step} · 최소 ${plan.spec.minQty}(참고값, 거래소 화면에서 확인) · 가격 단위는 거래소 기준에 맞추세요.`);
-  out.push(`⚖️ TP 손익비 ${plan.tps[0].r}R/${plan.tps[1].r}R${x.rr1 ? ` · 비용 반영 1차 ${x.rr1.toFixed(2)}R(참고)` : ''} · 예상 수수료 −${plan.worstFee.toFixed(2)} · 슬리피지 −${plan.worstSlip.toFixed(2)} USDT · 청산가(근사) ${F(plan.liqPrice)}`);
+  out.push(`⚖️ TP 손익비 ${plan.tps[0].r}R/${plan.tps[1].r}R${plan.tps.map((t, i) => { const rr = sgyTargetNetR(plan, t.price); return ` · 1차 진입 기준 TP${i + 1} 비용 반영 ${rr === null ? '산출 불가' : rr.toFixed(2) + 'R'}`; }).join('')} · 예상 수수료 −${plan.worstFee.toFixed(2)} · 슬리피지 −${plan.worstSlip.toFixed(2)} USDT · 청산가(근사) ${F(plan.liqPrice)}`);
   out.push('🚫 무효화: 15분 봉이 손절가를 터치 · 진입 전 TP1 선도달 · 4시간 추세 반전 · 유효시간 경과');
   out.push('📌 지정가에 가격이 닿았다는 알림은 \'전략 기준 가상 체결\'입니다. 실제 체결은 Binance 주문 내역에서 직접 확인하세요.', SGY_FOOT);
   return out.join('\n');
@@ -256,11 +295,13 @@ function sgyFillState(s, ev, F) {
 const SGY_INV_WHY = { 'radar-invalidated': 'COIN RADAR 가 이 추천을 무효화(구조 이탈·손절 기준 이탈)', 'tp1-before-entry': '진입 전에 TP1 가격이 먼저 닿음(추격 금지)', '4h-trend-flip': '4시간 추세가 전략 방향과 반대로 전환' };
 export function sgyResultLines(s) {
   const r = s.x.result, plan = s.x.plan; if (!r) return ['최종 가상 성적: 진입 없음(손익 0)'];
+  if(s.x.snapshot)return ['최종 가상 성적: '+(r.r>=0?'+':'')+r.r.toFixed(2)+'R · 비용 반영'];
   return [`최종 가상 성적: ${r.usdt >= 0 ? '+' : '−'}${Math.abs(r.usdt).toFixed(2)} USDT (${r.pct >= 0 ? '+' : '−'}${Math.abs(r.pct * 100).toFixed(2)}% · ${r.r >= 0 ? '+' : '−'}${Math.abs(r.r).toFixed(2)}R) · 평균 진입 ${sgyF(r.avgEntry, plan)} · 수수료·슬리피지 반영`];
 }
 export function sgyEventMessage(s, ev, { price, now, snap }) {
   const x = s.x, plan = x.plan, F = v => sgyF(v, plan), L = [`[RICH300 전략] ${sgyBase(s.symbolId)} ${s.dir} · ${SGY_HEAD[ev.type] || ev.type}${ev.coarse ? ' (시세 공백 구간: 1시간봉 기준)' : ''}`];
   const sg = splanSign(s.dir), open = sgyOpenOf(x), avg = sgyAvgExec(x);
+  if(x.snapshot && ['ENTRY','ADD','ADD_CANCEL','TP1','TP2'].includes(ev.type))return L[0]+' · '+F(ev.price)+' · 가상 추적 전용';
   switch (ev.type) {
     case 'ENTRY_NEAR': L.push(`현재가 ${F(price)} → 1차 진입가 ${F(plan.stages[0].price)} 근처(유효 ~${sgyHm(x.validUntil)} KST)`); break;
     case 'ENTRY': L.push(`전략 기준 1차 가상 진입 ${F(ev.price)} · 수량 ${splanQty(plan.stages[0].qty, plan.spec)}`, ...sgyFillState(s, ev, F), '실제 Binance 주문이 체결됐다는 뜻이 아닙니다.'); break;
@@ -331,14 +372,14 @@ export function strategyTick(env) {
         out.autoInterest.existing = watchResult.existing;
       } else if (live) out.autoInterest.store = 'unavailable';
       const parsed = v.entries.map(feedParseEntry); for (const e of parsed) if (e.ok && e.kind === 'invalidated') radarInv.add(e.sid);
-      const cands = parsed.filter(e => { if (!e.ok) out.skippedFeed++; return e.ok && e.kind === 'candidate'; }).sort((a, b) => a.triggerT - b.triggerT);
+      const cands = parsed.filter(e => { if (!e.ok) out.skippedFeed++; return e.ok && e.kind === 'candidate' && (!env.radarDelivered || e.snapshot); }).sort((a, b) => a.triggerT - b.triggerT);
       const day = kstDayOf(now); let activeRows = [...rows.values()].filter(r => sgyIsActive(r.state));
       let dayPnl = [...rows.values()].filter(r => STRAT_ENDED.includes(r.state) && r.x.result && kstDayOf(r.endedAt) === day).reduce((a, r) => a + r.x.result.usdt, 0);
       for (const fe of cands) {
         if (rows.has(fe.sid)) continue; if (out.created + out.cancelled >= STRAT.maxNewPerTick) break;
         const margin = activeRows.reduce((a, r) => a + (r.x.plan ? r.x.plan.totalMargin : 0), 0), expiredNow = now > fe.validUntil;
         let stage = null;
-        if (!expiredNow) {                                                                                  // 분할 가격은 시장 구조로 산출·검증한다 — 시세를 못 받으면 만들지 않고 다음 실행으로 미룬다(구조 검증 없는 분할 금지)
+        if (!expiredNow && !fe.snapshot) {                                                                                  // 분할 가격은 시장 구조로 산출·검증한다 — 시세를 못 받으면 만들지 않고 다음 실행으로 미룬다(구조 검증 없는 분할 금지)
           const m = getMarket(fe.symbolId); if (!m) { out.deferred = (out.deferred || 0) + 1; continue; }
           stage = stgPlan({ dir: fe.dir, entry: fe.entry, stop: fe.stop, atr1: fe.atr, zone: Number.isFinite(fe.zlo) && Number.isFinite(fe.zhi) ? { lo: fe.zlo, hi: fe.zhi } : null, level: fe.lvl, bars1h: m.bars1h, bars4h: m.bars4h, bars15m: m.bars15m });
         }
@@ -355,6 +396,10 @@ export function strategyTick(env) {
     // 차단은 발송·재발송 경로 이전에 적용한다. 이전 실패 알림도 사용자에게 보내지 않는다.
     if (s0.state === 'CANCELLED' && sgyVirtualCapitalOnly(s0.x.reason)) continue;
     const ns = wLoadState(kv, s0.sid), nsRaw = JSON.stringify(ns), msgs = [];
+    if(env.radarDelivered || s0.x.snapshot){
+      for(const key of Object.keys(ns.sent))if(/^(NEW|CANCEL):/.test(key))delete ns.sent[key];
+      if(s0.state==='CANCELLED'){if(live && JSON.stringify(ns)!==nsRaw)wSaveState(kv,s0.sid,ns);continue;}
+    }
     const push = (ev, text, level) => msgs.push({ key: ev.key || `${ev.type}:${s0.sid}${ev.n ? ':' + ev.n : ''}${ev.at ? ':' + ev.at : ''}`, sid: s0.sid, level, text });
     let s = s0;
     if (s0.state === 'CANCELLED') {                                                                   // 위험 한도로 제외된 전략: 안내 1회
@@ -368,6 +413,11 @@ export function strategyTick(env) {
         out.events++; // Pre-entry invalidation is recorded silently; no Telegram notice.
       } else if (s0.state === 'CANDIDATE') {
         if (now > s0.x.validUntil) { s = { ...JSON.parse(JSON.stringify(s0)), state: 'EXPIRED', endedAt: now, updatedAt: now }; s.x.reason = 'not-delivered'; if (live) sgyPersist(se, s0, s); out.ended++; }
+        else if(env.radarDelivered){
+          s=JSON.parse(JSON.stringify(s0));s.state='WAIT_ENTRY';s.updatedAt=now;
+          s.x.startT=Math.ceil(now/STRAT.barMs)*STRAT.barMs;
+          if(live)sgyPersist(se,s0,s);
+        }
         else if (m) {
           const text = sgyNewMessage(s0, { price: m.price, priceAt: m.priceAt, source: m.source, now });
           if (!live) out.preview.push(text.split('\n').slice(0, 3).join(' | ')); else push({ key: `NEW:${s0.sid}`, type: 'NEW' }, text, 'info');

@@ -68,7 +68,9 @@ test('production scan pages, distinct callbacks, delivery records and replay iso
  const tick={instId:'BTC-USDT-SWAP',ts:now,last:price,volCcy24h:100};
  const cgDoc=()=>({name:'Binance (Futures)',tickers:[['BTC','bitcoin'],['ETH','ethereum']].map(([b,id])=>({base:b,symbol:b+'USDT',target:'USDT',contract_type:'perpetual',expired_at:null,coin_id:id,rwa_id:null,last_traded:now/1000,last:100}))}),cg=()=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify(cgDoc())});
  const env={storeEnv:()=>({}),http:{call:(method,p)=>{sent.push(p);return {status:200,body:{ok:true,result:{message_id:1}}};}}};
- Object.assign(f,{Utilities:{newBlob:b=>Buffer.from(b)},Date:ctx.Date,CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),getAll:()=>Object.fromEntries(cache),putAll:o=>Object.entries(o).forEach(([k,v])=>cache.set(k,v))})},
+ const trend=(ms)=>Array.from({length:60},(_,i)=>({t:now-(60-i)*ms,c:price}));
+ Object.assign(f,{fibQuote_:()=>({bid:price-.001,ask:price+.001,at:now,tick:.000001}),
+  rich300WatchMarket_:()=>({ok:true,price,priceAt:now,bars1h:trend(3600000),bars4h:trend(14400000),bars15m:rows}),Utilities:{newBlob:b=>Buffer.from(b)},Date:ctx.Date,CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),getAll:()=>Object.fromEntries(cache),putAll:o=>Object.entries(o).forEach(([k,v])=>cache.set(k,v))})},
   PropertiesService:{getScriptProperties:()=>kv},rich300TgEnv_:()=>env,rich300WatchCanSend_:()=>true,
   rich300WatchJson_:r=>({code:'0',data:r}),storeCreate:(se,kind,s)=>saved.push(s),UrlFetchApp:{
     fetch:url=>url.includes('coingecko')?cg():url.includes('instruments')?[{...tick,state:'live',instCategory:'1',ctType:'linear',settleCcy:'USDT'}]:[tick],
@@ -104,23 +106,23 @@ test('volume boundaries exclude trigger and require recovery at touched zone',()
   b.v=null;assert.equal(f.fibConfirm_(p,bars),null);
  }
 });
-test('generation failure sends text before one supplemental photo, unknown delivery never duplicates',()=>{
+test('generation failure sends one short fallback, unknown delivery never duplicates',()=>{
  const calls=[],env={http:{call:(m,p)=>{calls.push(m);return {status:200,body:{ok:true,result:{message_id:42}}}}}};
  let count=0;
  const r=f.fibNotify_(env,1,'test',{},()=>{if(++count===1)throw Error();return 'png'});
- assert.deepEqual(calls,['sendMessage','sendPhoto']);assert.ok(r.photo&&r.fallback);
+ assert.deepEqual(calls,['sendMessage']);assert.ok(!r.photo&&r.fallback);
  calls.length=0;env.http.call=m=>{calls.push(m);return {status:500}};
  assert.equal(f.fibNotify_(env,1,'test',{},()=>1).ok,false);
  assert.deepEqual(calls,['sendPhoto']);
 });
-test('oversized Fibonacci detail keeps buttons once and separates the chart',()=>{
+test('oversized Fibonacci detail keeps one photo with buttons',()=>{
  const calls=[],env={http:{call:(method,p)=>{calls.push([method,p]);return {status:200,body:{ok:true,result:{message_id:4}}};}}};
  const caption='CHIP SHORT\n'+'근거'.repeat(620);
  const result=f.fibNotify_(env,1,caption,{inline_keyboard:[[{}]]},()=>[1]);
  assert.ok(result.ok&&result.photo);
- assert.deepEqual(calls.map(c=>c[0]),['sendMessage','sendPhoto']);
- assert.equal(calls[0][1].text,caption);assert.ok(calls[1][1].caption.length<=1024);
- assert.equal(calls[1][1].reply_markup.inline_keyboard.length,0);
+ assert.deepEqual(calls.map(c=>c[0]),['sendPhoto']);
+ assert.ok(calls[0][1].caption.length<=700);
+ assert.equal(calls[0][1].reply_markup.inline_keyboard.length,1);
 });
 
 test('Binance 선물 필터: 목록에 없는 종목·확인 실패는 신규 분석 안 함, 마지막 정상 목록은 30분만 사용',()=>{

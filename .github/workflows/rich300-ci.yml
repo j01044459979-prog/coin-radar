@@ -23,6 +23,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: STX 가상 신호 PNG 검수
+        run: |
+          npm ci --prefix radar-service --ignore-scripts --no-audit --no-fund
+          node radar-service/signal/stx-check.mjs "$RUNNER_TEMP/STX-test.png"
+          sha256sum "$RUNNER_TEMP/STX-test.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STX-test
+          path: ${{ runner.temp }}/STX-test.png
+          retention-days: 3
+      - name: 공개 선물 호가 연결 점검 (주문 없음)
+        run: |
+          node --input-type=module <<'JS'
+          import {executableQuote} from './radar-service/signal/verified.mjs';
+          const probe=async(url,opts)=>{
+            const r=await fetch(url,opts);
+            console.log(new URL(url).pathname,r.status);
+            return r;
+          };
+          try {
+            const q=await executableQuote('STXUSDT',probe);
+            console.log('STX',q?.status??q?.source,'ageMs',Date.now()-q?.time);
+          } catch { console.warn('::warning::No verifiable quote, withholding entries'); }
+          JS
       - name: GAS 번들 생성·문법 검사
         run: node rich300/deploy/make-bundle.mjs
       - name: 모바일 브라우저 준비 (러너에 설치된 Chrome 사용, apt·브라우저 다운로드 없음)

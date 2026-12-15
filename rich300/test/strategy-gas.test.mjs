@@ -10,7 +10,10 @@ import { authSignedString } from '../lib/auth.mjs';
 globalThis.fetch = async url => { throw new Error(`테스트에서 실제 네트워크 호출 금지: ${url}`); };
 const M = 900000, H = 3600000, NOW0 = 1790000000000, CLOSE = Math.floor((NOW0 - 300000) / M) * M, KEY = 'f'.repeat(40), PHRASE = '전략 추적 시작';
 const j = v => JSON.parse(JSON.stringify(v)), strip = h => h.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<script>[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/g, ' ').replace(/\s+/g, ' ');
-const entry = (o = {}) => ({ sid: 'SG-ETH-L-abc123', symbol: 'ETHUSDT', dir: 'LONG', entry: '2000', stop: '1970', closeT: String(CLOSE), triggerT: String(CLOSE - M), validUntil: String(CLOSE + 45 * 60000), score: '70', rr1: '1.9', evidence: ['4H 상승 · 1H 지지 눌림'], volRel: '1.5', btcAlign: '동행', costPct: '0.15', createdAt: String(CLOSE + 30000), ...o });
+import {sgyTargetNetR} from '../lib/strategy.mjs';
+import {splanBuild} from '../lib/scaleplan.mjs';
+const rr=sgyTargetNetR(splanBuild({symbol:'ETHUSDT',entry:2000,stop:1970,dir:'LONG',equity:300,params:{riskPct:.01,maxStages:1}}),2050);
+const entry = (o = {}) => ({ sid: 'SG-ETH-L-abc123', symbol: 'ETHUSDT', dir: 'LONG', entry: '2000', stop: '1970', closeT: String(CLOSE), triggerT: String(CLOSE - M), validUntil: String(CLOSE + 45 * 60000), score: '70', rr1:String(rr),ref1:'2050',snapshot:JSON.stringify({structure:'1H 상승 4H 상승',sources:['4H 스윙'],stopReason:'1H 지지 이탈',adds:[],rr:[rr]}), evidence: ['4H 상승 · 1H 지지 눌림'], volRel: '1.5', btcAlign: '동행', costPct: '0.15', createdAt: String(CLOSE + 30000), ...o });
 const signFeed = (entries, ts, meta = {}) => { const body = { entries, meta: { runId: '9001', attempt: '1', ref: 'refs/heads/main', sha: 'a'.repeat(40), event: 'schedule', mode: 'once', at: String(ts - 30000), ...meta } }, nonce = 'n'.repeat(20); return JSON.stringify({ v: 1, ts, nonce, body, sig: createHmac('sha256', KEY).update(authSignedString(1, ts, nonce, body), 'utf8').digest('hex') }); };
 const okxBars = (n, now, { start, drift, step }) => ({ code: '0', data: Array.from({ length: n }, (_, i) => { const idx = n - 1 - i, c = start * (1 + drift * idx), t = Math.floor(now / step) * step - (i + 1) * step + step; return [String(t), String(c), String(c * 1.002), String(c * 0.998), String(c), '100', '0', '0', '1']; }) });
 function world({ approved = true, key = true } = {}) {
@@ -39,15 +42,15 @@ test('preview: 피드를 읽기 전용으로 가져와 계산만 — 저장·전
   const w = world(); w.g.P.setProperty('RICH300_STRATEGY', 'preview'); const r = j(w.g.ctx.rich300StrategyPreview()); assert.equal(r.status, 'ok'); assert.equal(r.created, 1); assert.ok(w.g.spy.feedHits.length >= 1 && w.g.spy.feedHits.every(u => /^https:\/\/raw\.githubusercontent\.com\/j01044459979-prog\/coin-radar\/rich300-feed\/feed\.json/.test(u)));
   assert.equal(w.g.rows('strategy').length, 0); assert.equal(w.sent().length, 0); assert.equal(w.g.P.getKeys().filter(k => k.startsWith('w:sg:')).length, 0); assert.equal(w.g.P.getProperty('strategy:last'), null);
 });
-test('ON + 운영 승인 + 연결: 새 추천 → 전략 생성 · 신규 전략 메시지 정확히 1건 · 다시 실행해도 중복 없음 · 전략 화면에 표시', () => {
-  const w = world(); w.g.P.setProperty('RICH300_STRATEGY', 'on'); const r = w.at(5); assert.equal(w.g.rows('strategy').length, 1); assert.equal(w.sent().length, 1); assert.match(w.sent()[0], /^\[RICH300 매매 전략\]/);
-  w.at(10); w.at(15); assert.equal(w.sent().length, 1); assert.equal(w.g.rows('strategy').length, 1); assert.equal(w.g.rows('strategy')[0].state, 'WAIT_ENTRY');
+test('ON + 운영 승인 + 연결: 새 추천 → 전략 생성 · 레이더 이미지 이후 신규 문자 0건 · 다시 실행해도 중복 없음 · 전략 화면에 표시', () => {
+  const w = world(); w.g.P.setProperty('RICH300_STRATEGY', 'on'); const r = w.at(5); assert.equal(w.g.rows('strategy').length, 1); assert.equal(w.sent().length, 0);
+  w.at(10); w.at(15); assert.equal(w.sent().length, 0); assert.equal(w.g.rows('strategy').length, 1); assert.equal(w.g.rows('strategy')[0].state, 'WAIT_ENTRY');
   const last = JSON.parse(w.g.P.getProperty('strategy:last')); assert.deepEqual([last.requested, last.feed.ok, last.feed.signed], ['on', true, true]);
   const t = strip(w.g.ctx.doGet({ parameter: { p: 'strat' } }).html); assert.match(t, /진입 대기 전략 \(1\)/); assert.match(t, /ETH/); assert.match(t, /전략 기준 가상 추적/); assert.match(t, /켜짐\(추천 → 자동 추적·알림\)/);
 });
 test('종단: 수동 등록 없이 추천 → 진입 → TP1 → 손절 종료까지 자동 · 위치 감시는 꺼져 있어도 동작 · 알림 각 1회 · 최종 가상 성적', () => {
   const w = world(); const fills0 = w.g.rows('fill').length; w.g.P.setProperty('RICH300_STRATEGY', 'on'); w.g.ctx.rich300WatchInstallTrigger(); assert.equal(trig(w.g), 1); assert.equal(w.g.P.getProperty('RICH300_WATCH_ALERTS'), null);
-  w.at(5); w.bars15 = [b(0, 2010, 2012, 1999, 2005)]; w.at(31); w.bars15.push(b(1, 2005, 2038, 2003, 2036)); w.price = 2036; w.at(46); w.bars15.push(b(2, 2046, 2047, 1990, 1996)); w.price = 1996; w.at(61);
+  w.at(5); w.bars15 = [b(0, 2010, 2012, 1999, 2005)]; w.at(31); w.bars15.push(b(1, 2005, 2052, 2003, 2036)); w.price = 2036; w.at(46); w.bars15.push(b(2, 2046, 2047, 1990, 1996)); w.price = 1996; w.at(61);
   const heads = w.sent().map(t => t.split('\n')[0]); assert.ok(heads.some(h => /진입 조건 충족/.test(h))); assert.ok(heads.some(h => /TP1 도달/.test(h))); assert.ok(heads.some(h => /손절 조건 충족/.test(h))); assert.equal(w.g.rows('strategy')[0].state, 'STOP');
   assert.equal(new Set(w.sent()).size, w.sent().length); const n = w.sent().length; w.at(66); w.at(71); assert.equal(w.sent().length, n); assert.match(w.sent().at(-1), /최종 가상 성적: \+/);
   assert.equal(w.g.rows('fill').length, fills0);                      // 가상 체결은 실제 체결 시트에 쓰지 않는다

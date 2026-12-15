@@ -82,6 +82,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: STX 가상 이미지 준비
+        if: env.MODE == 'deploy' && hashFiles('rich300/apps-script/MANIFEST.txt') != ''
+        env:
+          TELEGRAM_BOT_TOKEN: ''
+          TELEGRAM_CHAT_ID: ''
+        run: |
+          if grep -qx 'build cc257c44fa65' rich300/apps-script/MANIFEST.txt; then
+            npm ci --prefix radar-service --ignore-scripts --no-audit --no-fund
+            node radar-service/signal/stx-check.mjs "$RUNNER_TEMP/STX-test.png"
+            sha256sum "$RUNNER_TEMP/STX-test.png"
+          fi
       - name: 인증 정보 확인
         id: auth
         env:
@@ -116,6 +127,12 @@ jobs:
           BUILD="$(sed -n "s/^build //p" rich300/apps-script/MANIFEST.txt | head -n1)"
           if [ "${RC:-1}" = "0" ]; then R="성공 — 운영 빌드 ${BUILD} 반영(기존 웹 앱 주소 유지)"; else R="실패 또는 자동 복구(종료 코드 ${RC:-?}) — 이전 상태로 되돌렸는지 Actions 로그 확인 필요"; fi
           TEXT="[배포 알림 · 거래 추천 아님] RICH300 운영 배포 ${R}. 커밋 ${GITHUB_SHA:0:7}"
+          if [ "$RC" = 0 ] && [ -s "$RUNNER_TEMP/STX-test.png" ]; then
+            OUT="$(curl -fsS -m 25 -F "chat_id=$TELEGRAM_CHAT_ID" -F "photo=@$RUNNER_TEMP/STX-test.png" --form-string "caption=$TEXT · STX 가상 데이터 테스트 · 매매 금지" -F disable_notification=true "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendPhoto" 2>/dev/null)" || { echo "::error::Telegram image not confirmed"; exit 1; }
+            printf '%s' "$OUT" | jq -e '.ok and (.result.photo | length>0)' >/dev/null || exit 1
+            printf '%s' "$OUT" | jq -r '.result | "STX test message_id=\(.message_id) size=\(.photo[-1].width)x\(.photo[-1].height)"'
+            exit 0
+          fi
           OUT="$(curl -sS -m 20 --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${TEXT}" --data-urlencode "disable_notification=true" "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" 2>/dev/null)" || { echo "::warning::텔레그램 전송 네트워크 오류"; exit 0; }
           if [ "$(printf '%s' "$OUT" | jq -r '.ok')" = "true" ]; then echo "텔레그램 알림 전송됨 — message_id=$(printf '%s' "$OUT" | jq -r '.result.message_id')"; else echo "::warning::텔레그램 알림 실패(코드 $(printf '%s' "$OUT" | jq -r '.error_code'))"; fi
       - name: 인증 파일 삭제

@@ -3478,7 +3478,13 @@ function feedParseEntry(e) {
   const score = typeof e.score === 'string' && /^\d{1,3}$/.test(e.score) ? Number(e.score) : null, rr = fdNum(e.rr1);
   const ref = [fdNum(e.ref1), fdNum(e.ref2)], ev = Array.isArray(e.evidence) ? e.evidence.slice(0, 3).map(x => String(x).slice(0, 80)) : [];
   const zlo = fdNum(e.zlo), zhi = fdNum(e.zhi), lvl = fdNum(e.lvl), atr = fdNum(e.atr);
-  return { ok: true, kind: 'candidate', zlo: zlo === null ? undefined : zlo, zhi: zhi === null ? undefined : zhi, lvl: lvl === null ? undefined : lvl, atr: atr === null ? undefined : atr, sid: e.sid, symbolId: e.symbol, dir: e.dir, entry, stop, triggerT, closeT, validUntil, score, rr1: rr, ref1: ref[0], ref2: ref[1], evidence: ev, volRel: fdNum(e.volRel), btcAlign: e.btcAlign ? String(e.btcAlign).slice(0, 10) : null, stageLabel: e.stageLabel ? String(e.stageLabel).slice(0, 30) : null, costPct: fdNum(e.costPct), createdAt: fdMs(e.createdAt) };
+  let snapshot;
+  if(e.snapshot){
+    try { snapshot=JSON.parse(e.snapshot); } catch(ignore){ return {ok:false,why:'invalid-snapshot'}; }
+    if(!snapshot || !Array.isArray(snapshot.adds)||snapshot.adds.length>2 ||
+      !Array.isArray(snapshot.sources)||!Array.isArray(snapshot.rr))return {ok:false,why:'invalid-snapshot'};
+  }
+  return { ok: true, ...(snapshot?{snapshot}:{}), kind: 'candidate', zlo: zlo === null ? undefined : zlo, zhi: zhi === null ? undefined : zhi, lvl: lvl === null ? undefined : lvl, atr: atr === null ? undefined : atr, sid: e.sid, symbolId: e.symbol, dir: e.dir, entry, stop, triggerT, closeT, validUntil, score, rr1: rr, ref1: ref[0], ref2: ref[1], evidence: ev, volRel: fdNum(e.volRel), btcAlign: e.btcAlign ? String(e.btcAlign).slice(0, 10) : null, stageLabel: e.stageLabel ? String(e.stageLabel).slice(0, 30) : null, costPct: fdNum(e.costPct), createdAt: fdMs(e.createdAt) };
 }
 
 /** Signed watch records only; never create a trade signal, strategy or position. */
@@ -3608,13 +3614,39 @@ function sgyBuild(fe, { now, activeMargin = 0, dayPnl = 0, activeCount = 0, stag
   const riskPct = sgyRiskPct(fe.score), params = { riskPct };
   // 분할 가격: 시장 구조에서 찾은 값(stage)을 쓴다. 구조 정보가 없으면(시험·구버전) 고정 −0.3R/−0.6R(기본값)을 쓰고 그렇게 표시한다. 찾지 못한 단계는 만들지 않는다(1차 단독 또는 2차까지).
   if (stage && stage.ok) { params.addR = stage.addR; params.maxStages = 1 + stage.addR.length; if (stage.addR.length) params.structureR = Math.max(0.1, Math.min(0.25, 1 - stage.addR[stage.addR.length - 1] - 0.05)); }
+  const snap=fe.snapshot;
+  if(snap){
+    const sign=splanSign(fe.dir),risk=sign*(fe.entry-fe.stop);
+    let prev=fe.entry;
+    for(const z of snap.adds){
+      if(!z||!z.basis||!Number.isFinite(z.price)||(prev-z.price)*sign<=0||(z.price-fe.stop)*sign<=0)return cancel('bad-stage',false);
+      prev=z.price;
+    }
+    params.addR=snap.adds.map(z=>(fe.entry-z.price)*sign/risk);
+    params.maxStages=1+params.addR.length;
+    params.structureR=0.1;
+    stage={ok:true,stages:snap.adds,notes:[],trends:null,atr:fe.atr};
+  }
   const plan = splanBuild({ symbol: fe.symbolId, dir: fe.dir, entry: fe.entry, stop: fe.stop, equity: STRAT.equity, params });
   if (plan.status !== 'ok') return cancel(`plan-${plan.reason}`, true);
+  if(snap){
+    const prices=fe.ref2==null?[fe.ref1]:[fe.ref1,fe.ref2],sign=splanSign(fe.dir);
+    if(!snap.structure||!snap.stopReason||snap.sources.length!==prices.length||snap.rr.length!==prices.length||
+       plan.stages.length!==params.maxStages||plan.stages.some((z,i)=>z.price!==(i?snap.adds[i-1].price:fe.entry))||
+       prices.some((p,i)=>!(p>0&&Number.isFinite(p)&&snap.sources[i]&&Number.isFinite(snap.rr[i])&&
+        (p-(i?prices[0]:fe.entry))*sign>0&&sgyTargetNetR(plan,p)>=1.2&&Math.abs(sgyTargetNetR(plan,p)-snap.rr[i])<1e-9))||
+       !Number.isFinite(fe.rr1)||Math.abs(fe.rr1-snap.rr[0])>1e-9)return cancel('snapshot-mismatch',false);
+    plan.tps=prices.map((price,i)=>({n:i+1,price,r:(price-fe.entry)*sign/plan.R,net:snap.rr[i],source:snap.sources[i],w:i ? .3 : .5}));
+    plan.runnerWeight=prices.length===1 ? .5 : .2;
+    x0.snapshot=snap;
+    x0.startT=Math.ceil(now/STRAT.barMs)*STRAT.barMs;
+    x0.sentAt=x0.recAt;
+  }
   if (plan.lev > 3) return cancel('leverage-over-3x', true);
   if (!(plan.worstLoss <= plan.riskBudget * 1.000001)) return cancel('risk-over-budget', true, plan);           // 모든 분할이 체결된 뒤 손절돼도 위험 예산 이내여야 한다(검증)
   if (activeMargin + plan.totalMargin > STRAT.maxMarginUsage * STRAT.equity + 1e-9) return cancel('margin-cap-total', true, plan);
   const stageInfo = stage && stage.ok ? { source: 'structure', stages: stage.stages.slice(0, plan.stagesCount - 1), notes: stage.notes, trends: stage.trends, atr: stage.atr, requested: stage.stages.length } : { source: 'fixed', stages: [], notes: ['구조 정보 없음 — 고정 간격(−0.3R/−0.6R)'], trends: null, atr: null, requested: 0 };
-  return { ok: true, s: { ...base, state: 'CANDIDATE', x: { ...x0, plan, stageInfo, riskLabel: riskPct === STRAT.riskStrong ? 'strong' : 'base', riskPct } } };
+  return { ok: true, s: { ...base, state: snap?'WAIT_ENTRY':'CANDIDATE', x: { ...x0, plan, stageInfo, riskLabel: riskPct === STRAT.riskStrong ? 'strong' : 'base', riskPct } } };
 }
 // 체결 단계별 시나리오: k 단계까지만 체결된 뒤 최초 손절가에서 청산될 때의 평균 진입가·수량·손실(수수료·슬리피지 포함). k=전체 단계면 plan.worstLoss 와 같다.
 function sgyScenarios(plan) {
@@ -3637,7 +3669,9 @@ function sgyFinish(s, state, at, reason, markPrice) {
     const open = sgyOpenOf(x);
     if (open > 1e-12 && markPrice !== undefined) { x.timeExit = { at, price: markPrice, qty: open }; gross += (markPrice - avg) * sg * open; fee += f * markPrice * open; }
     const net = gross - fee;
-    x.result = { usdt: net, gross, fee, pct: net / plan.equity, r: net / (plan.R * entered), entered, avgEntry: avg };
+    const initialExit=splanStopExec(plan.dir,plan.stop,plan.params.stopSlipBps);
+    const initialRisk=x.snapshot?(avg-initialExit)*sg+f*(avg+initialExit):plan.R;
+    x.result = { usdt: net, gross, fee, pct: net / plan.equity, r: net / (initialRisk * entered), entered, avgEntry: avg };
   } else x.result = null;
   return s;
 }
@@ -3704,7 +3738,7 @@ function sgyRunBars(s0, bars, now) {
     // 다음 봉부터 적용되는 손절 이동: TP1 후 본전, TP2 후 최고(최저)−1R(본전 아래로 내리지 않음)
     const avg = sgyAvgExec(x), be = splanBreakEven(plan, avg);
     if (tp1Done && x.stopKind === 'initial') { x.stopPrice = be; x.stopKind = 'breakeven'; events.push(sgyEv(x, 'BE', b.t, be)); }
-    if (tp2Done) {
+    if (tp2Done || (tp1Done && plan.tps.length===1)) {
       x.ext = x.ext === undefined ? (sg > 0 ? b.h : b.l) : (sg > 0 ? Math.max(x.ext, b.h) : Math.min(x.ext, b.l));
       const trail = x.ext - sg * plan.params.trailR * R, want = sg > 0 ? Math.max(be, trail) : Math.min(be, trail);
       if ((want - x.stopPrice) * sg > 0) { const step = (want - x.stopPrice) * sg; x.stopKind = 'trailing'; x.stopPrice = want; if (step >= STRAT.trailStepR * R || !x.trailAnnounced) { x.trailAnnounced = true; events.push(sgyEv(x, 'TRAIL', b.t, want)); } }
@@ -3734,7 +3768,8 @@ function sgyNotes(s, { price, market, now }, ns) {
     else if (d > STRAT.nearEntryR * R) armed.entryNear = true;
     if (d >= 0 && d <= STRAT.nearEntryR * R && armed.entryNear !== false) { armed.entryNear = false; out.push({ type: 'ENTRY_NEAR', key: `ENTRY_NEAR:${s.sid}`, level: 'info', price }); }
     const t4 = market ? watchTrend(market.bars4h) : { state: 'unknown' };
-    if (wAgainst(t4, s.dir)) out.push({ type: 'TREND_INVALID', key: `TREND_INVALID:${s.sid}`, level: 'warn', price, terminal: true, reason: '4h-trend-flip' });
+    if(x.snapshot && !wAgainst(t4,s.dir) && t4.state!=='unknown')ns.trendRecovered=true;
+    if (wAgainst(t4, s.dir) && (!(x.snapshot && x.snapshot.opposing4h)||ns.trendRecovered)) out.push({ type: 'TREND_INVALID', key: `TREND_INVALID:${s.sid}`, level: 'warn', price, terminal: true, reason: '4h-trend-flip' });
   } else if (['ENTRY_TRIGGERED', 'TRACKING', 'TP1', 'TP2', 'TRAILING'].includes(s.state)) {
     const dStop = (price - x.stopPrice) * sg;
     if (dStop > STRAT.stopNearRearmR * R) armed.stopNear = true;
@@ -3773,7 +3808,17 @@ function sgyStageLines(s, now) {
   }
   return lines;
 }
+// Net target RR for the first entry alone: same simulated execution and fee rules as sgyFinish/sgyScenarios.
+function sgyTargetNetR(plan, targetPrice) {
+  const sg = splanSign(plan.dir), e = plan.stages[0].execPrice;
+  const stop = splanStopExec(plan.dir, plan.stop, plan.params.stopSlipBps);
+  const fee = plan.params.feeBps / 10000;
+  const risk = (e - stop) * sg + fee * (e + stop);
+  const gain = (targetPrice - e) * sg - fee * (e + targetPrice);
+  return risk > 0 && Number.isFinite(gain) ? gain / risk : null;
+}
 function sgyNewMessage(s, { price, priceAt, source, now }) {
+  if(s.x.snapshot)return [sgyBase(s.symbolId),s.dir,'가상 추적',s.x.plan.tps.map(t=>'TP'+t.n+' '+t.price+' ('+t.net.toFixed(2)+'R)').join(' · ')].join(' · ');
   const x = s.x, plan = x.plan, F = v => sgyF(v, plan), icon = s.dir === 'LONG' ? '🟢' : '🔴', L = s.dir === 'LONG', side = L ? '매수' : '매도', info = x.stageInfo || { stages: [], notes: [], trends: null }, addUntil = x.closeT + plan.add.window * STRAT.barMs;
   const sc = sgyScenarios(plan), all = sc[sc.length - 1], out = [];
   out.push('[RICH300 매매 전략]', `${icon} ${sgyBase(s.symbolId)} / ${s.dir}${s.score !== undefined ? ` / 추천 점수 ${s.score}` : ''}${x.riskLabel === 'strong' ? ' (강한 조건: 위험 1.5%)' : ' (기본 위험 1%)'}`, '✅ 신규 · 실행 가능 전략 — COIN RADAR 관찰 후보가 RICH300 위험 한도 검증을 통과했습니다', '');
@@ -3789,13 +3834,13 @@ function sgyNewMessage(s, { price, priceAt, source, now }) {
   { const left = Math.round((x.validUntil - now) / 60000); out.push(`추천 유효시간: 1차 ~${sgyHm(x.validUntil)} KST(남은 ${Math.max(0, left)}분)${plan.stagesCount > 1 ? ` · 2·3차 ~${sgyHm(addUntil)} KST` : ''}`); }
   out.push(...sgyTimingLines(x, now));
   out.push('');
-  if (x.evidence && x.evidence.length) { out.push('📈 진입 근거'); for (const e of x.evidence) out.push(`• ${e}`); }
+  if (x.evidence && x.evidence.length) { out.push('📈 진입 근거'); for (const e of x.evidence) { if (/^\s*(?:1차|2차)\s/.test(e)) continue; out.push(`• ${e}`); } }
   if (info.trends) out.push(`🧭 시장 구조: 15분 ${info.trends.m15} · 1시간 ${info.trends.h1} · 4시간 ${info.trends.h4}${info.atr ? ` · 1H ATR ${F(info.atr)}(손절 거리 ${(plan.R / info.atr).toFixed(1)} ATR)` : ''}${x.volRel ? ` · 15분 거래량 ×${x.volRel.toFixed(1)}` : ''}${x.btcAlign ? ` · BTC 4H ${x.btcAlign}` : ''}`);
   for (const n of info.notes || []) out.push(`ℹ️ ${n}`);
   if (info.source === 'fixed') out.push('ℹ️ 분할 가격은 시장 구조 대신 고정 간격입니다(구조 정보 없음).');
   out.push(`💵 현재가 ${F(price)} (${source || '시세'} ${sgyHm(priceAt)} KST) · 추천 기준가 ${F(plan.entry)}`);
   out.push(`📊 주문 안내: 위 가격을 Binance 선물 ${side} 지정가(Limit)로 직접 설정하세요. 수량 단위 ${plan.spec.step} · 최소 ${plan.spec.minQty}(참고값, 거래소 화면에서 확인) · 가격 단위는 거래소 기준에 맞추세요.`);
-  out.push(`⚖️ TP 손익비 ${plan.tps[0].r}R/${plan.tps[1].r}R${x.rr1 ? ` · 비용 반영 1차 ${x.rr1.toFixed(2)}R(참고)` : ''} · 예상 수수료 −${plan.worstFee.toFixed(2)} · 슬리피지 −${plan.worstSlip.toFixed(2)} USDT · 청산가(근사) ${F(plan.liqPrice)}`);
+  out.push(`⚖️ TP 손익비 ${plan.tps[0].r}R/${plan.tps[1].r}R${plan.tps.map((t, i) => { const rr = sgyTargetNetR(plan, t.price); return ` · 1차 진입 기준 TP${i + 1} 비용 반영 ${rr === null ? '산출 불가' : rr.toFixed(2) + 'R'}`; }).join('')} · 예상 수수료 −${plan.worstFee.toFixed(2)} · 슬리피지 −${plan.worstSlip.toFixed(2)} USDT · 청산가(근사) ${F(plan.liqPrice)}`);
   out.push('🚫 무효화: 15분 봉이 손절가를 터치 · 진입 전 TP1 선도달 · 4시간 추세 반전 · 유효시간 경과');
   out.push('📌 지정가에 가격이 닿았다는 알림은 \'전략 기준 가상 체결\'입니다. 실제 체결은 Binance 주문 내역에서 직접 확인하세요.', SGY_FOOT);
   return out.join('\n');
@@ -3818,11 +3863,13 @@ function sgyFillState(s, ev, F) {
 const SGY_INV_WHY = { 'radar-invalidated': 'COIN RADAR 가 이 추천을 무효화(구조 이탈·손절 기준 이탈)', 'tp1-before-entry': '진입 전에 TP1 가격이 먼저 닿음(추격 금지)', '4h-trend-flip': '4시간 추세가 전략 방향과 반대로 전환' };
 function sgyResultLines(s) {
   const r = s.x.result, plan = s.x.plan; if (!r) return ['최종 가상 성적: 진입 없음(손익 0)'];
+  if(s.x.snapshot)return ['최종 가상 성적: '+(r.r>=0?'+':'')+r.r.toFixed(2)+'R · 비용 반영'];
   return [`최종 가상 성적: ${r.usdt >= 0 ? '+' : '−'}${Math.abs(r.usdt).toFixed(2)} USDT (${r.pct >= 0 ? '+' : '−'}${Math.abs(r.pct * 100).toFixed(2)}% · ${r.r >= 0 ? '+' : '−'}${Math.abs(r.r).toFixed(2)}R) · 평균 진입 ${sgyF(r.avgEntry, plan)} · 수수료·슬리피지 반영`];
 }
 function sgyEventMessage(s, ev, { price, now, snap }) {
   const x = s.x, plan = x.plan, F = v => sgyF(v, plan), L = [`[RICH300 전략] ${sgyBase(s.symbolId)} ${s.dir} · ${SGY_HEAD[ev.type] || ev.type}${ev.coarse ? ' (시세 공백 구간: 1시간봉 기준)' : ''}`];
   const sg = splanSign(s.dir), open = sgyOpenOf(x), avg = sgyAvgExec(x);
+  if(x.snapshot && ['ENTRY','ADD','ADD_CANCEL','TP1','TP2'].includes(ev.type))return L[0]+' · '+F(ev.price)+' · 가상 추적 전용';
   switch (ev.type) {
     case 'ENTRY_NEAR': L.push(`현재가 ${F(price)} → 1차 진입가 ${F(plan.stages[0].price)} 근처(유효 ~${sgyHm(x.validUntil)} KST)`); break;
     case 'ENTRY': L.push(`전략 기준 1차 가상 진입 ${F(ev.price)} · 수량 ${splanQty(plan.stages[0].qty, plan.spec)}`, ...sgyFillState(s, ev, F), '실제 Binance 주문이 체결됐다는 뜻이 아닙니다.'); break;
@@ -3893,14 +3940,14 @@ function strategyTick(env) {
         out.autoInterest.existing = watchResult.existing;
       } else if (live) out.autoInterest.store = 'unavailable';
       const parsed = v.entries.map(feedParseEntry); for (const e of parsed) if (e.ok && e.kind === 'invalidated') radarInv.add(e.sid);
-      const cands = parsed.filter(e => { if (!e.ok) out.skippedFeed++; return e.ok && e.kind === 'candidate'; }).sort((a, b) => a.triggerT - b.triggerT);
+      const cands = parsed.filter(e => { if (!e.ok) out.skippedFeed++; return e.ok && e.kind === 'candidate' && (!env.radarDelivered || e.snapshot); }).sort((a, b) => a.triggerT - b.triggerT);
       const day = kstDayOf(now); let activeRows = [...rows.values()].filter(r => sgyIsActive(r.state));
       let dayPnl = [...rows.values()].filter(r => STRAT_ENDED.includes(r.state) && r.x.result && kstDayOf(r.endedAt) === day).reduce((a, r) => a + r.x.result.usdt, 0);
       for (const fe of cands) {
         if (rows.has(fe.sid)) continue; if (out.created + out.cancelled >= STRAT.maxNewPerTick) break;
         const margin = activeRows.reduce((a, r) => a + (r.x.plan ? r.x.plan.totalMargin : 0), 0), expiredNow = now > fe.validUntil;
         let stage = null;
-        if (!expiredNow) {                                                                                  // 분할 가격은 시장 구조로 산출·검증한다 — 시세를 못 받으면 만들지 않고 다음 실행으로 미룬다(구조 검증 없는 분할 금지)
+        if (!expiredNow && !fe.snapshot) {                                                                                  // 분할 가격은 시장 구조로 산출·검증한다 — 시세를 못 받으면 만들지 않고 다음 실행으로 미룬다(구조 검증 없는 분할 금지)
           const m = getMarket(fe.symbolId); if (!m) { out.deferred = (out.deferred || 0) + 1; continue; }
           stage = stgPlan({ dir: fe.dir, entry: fe.entry, stop: fe.stop, atr1: fe.atr, zone: Number.isFinite(fe.zlo) && Number.isFinite(fe.zhi) ? { lo: fe.zlo, hi: fe.zhi } : null, level: fe.lvl, bars1h: m.bars1h, bars4h: m.bars4h, bars15m: m.bars15m });
         }
@@ -3917,6 +3964,10 @@ function strategyTick(env) {
     // 차단은 발송·재발송 경로 이전에 적용한다. 이전 실패 알림도 사용자에게 보내지 않는다.
     if (s0.state === 'CANCELLED' && sgyVirtualCapitalOnly(s0.x.reason)) continue;
     const ns = wLoadState(kv, s0.sid), nsRaw = JSON.stringify(ns), msgs = [];
+    if(env.radarDelivered || s0.x.snapshot){
+      for(const key of Object.keys(ns.sent))if(/^(NEW|CANCEL):/.test(key))delete ns.sent[key];
+      if(s0.state==='CANCELLED'){if(live && JSON.stringify(ns)!==nsRaw)wSaveState(kv,s0.sid,ns);continue;}
+    }
     const push = (ev, text, level) => msgs.push({ key: ev.key || `${ev.type}:${s0.sid}${ev.n ? ':' + ev.n : ''}${ev.at ? ':' + ev.at : ''}`, sid: s0.sid, level, text });
     let s = s0;
     if (s0.state === 'CANCELLED') {                                                                   // 위험 한도로 제외된 전략: 안내 1회
@@ -3930,6 +3981,11 @@ function strategyTick(env) {
         out.events++; // Pre-entry invalidation is recorded silently; no Telegram notice.
       } else if (s0.state === 'CANDIDATE') {
         if (now > s0.x.validUntil) { s = { ...JSON.parse(JSON.stringify(s0)), state: 'EXPIRED', endedAt: now, updatedAt: now }; s.x.reason = 'not-delivered'; if (live) sgyPersist(se, s0, s); out.ended++; }
+        else if(env.radarDelivered){
+          s=JSON.parse(JSON.stringify(s0));s.state='WAIT_ENTRY';s.updatedAt=now;
+          s.x.startT=Math.ceil(now/STRAT.barMs)*STRAT.barMs;
+          if(live)sgyPersist(se,s0,s);
+        }
         else if (m) {
           const text = sgyNewMessage(s0, { price: m.price, priceAt: m.priceAt, source: m.source, now });
           if (!live) out.preview.push(text.split('\n').slice(0, 3).join(' | ')); else push({ key: `NEW:${s0.sid}`, type: 'NEW' }, text, 'info');
@@ -3980,10 +4036,10 @@ function svCard(r, now) {
   const x = r.x, plan = x.plan, p = r.entry, F = v => svNum(v, p), tp = plan ? plan.tps : [];
   const filled = x.fills ? x.fills.length : 0, legs = x.legs ? x.legs.length : 0;
   const state = `<span class="badge${['TP1', 'TP2', 'TRAILING', 'DONE'].includes(r.state) ? ' ok' : ''}">${dashEsc(STRAT_LABEL[r.state] || r.state)}</span>`;
-  const lines = [`추천 기준 ${F(r.entry)} · 손절 ${F(x.stopPrice !== undefined ? x.stopPrice : r.stop)}${x.stopKind && x.stopKind !== 'initial' ? `(${x.stopKind === 'breakeven' ? '본전' : '추적'})` : ''}${tp.length ? ` · TP1 ${F(tp[0].price)} · TP2 ${F(tp[1].price)}` : ''}`];
+  const lines = [`추천 기준 ${F(r.entry)} · 손절 ${F(x.stopPrice !== undefined ? x.stopPrice : r.stop)}${x.stopKind && x.stopKind !== 'initial' ? `(${x.stopKind === 'breakeven' ? '본전' : '추적'})` : ''}${tp.map(t=>` · TP${t.n} ${F(t.price)}`).join('')}`];
   if (r.state === 'CANDIDATE' || r.state === 'WAIT_ENTRY') lines.push(`진입 유효 ~${svKst(x.validUntil)} KST · 1차 지정가 ${plan ? F(plan.stages[0].price) : '—'}`);
   else if (sgyIsActive(r.state)) lines.push(`가상 진입 ${filled}단계 체결 · 가상 청산 ${legs}회${x.fills && x.fills.length ? ` · 시작 ${svKst(x.entryAt)} KST` : ''}`);
-  if (plan && sgyIsActive(r.state)) lines.push(`위험 ${(plan.riskPct * 100).toFixed(1)}% · 격리 ${plan.lev}배 · 증거금 ${plan.totalMargin.toFixed(1)} USDT`);
+  if (plan && !x.snapshot && sgyIsActive(r.state)) lines.push(`위험 ${(plan.riskPct * 100).toFixed(1)}% · 격리 ${plan.lev}배 · 증거금 ${plan.totalMargin.toFixed(1)} USDT`);
   return `<div class="pc"><div class="row"><div><span class="pill">${dashEsc(r.dir)}</span><strong>${dashEsc(r.symbolId.replace(/USDT$/, ''))}</strong> ${state}${r.score !== undefined ? `<span class="sub"> · 점수 ${r.score}</span>` : ''}</div><div class="sub">${dashEsc(svKst(r.createdAt))} KST</div></div>${lines.map(l => `<div class="sub">${dashEsc(l)}</div>`).join('')}<div class="sub">전략 기준 가상 추적 · 실제 체결 아님</div></div>`;
 }
 function svEnded(r) {
@@ -4817,7 +4873,7 @@ function liveRunSection(name, env) { const f = LIVE_SECTIONS.find(([n]) => n ===
 function liveAutoAll(env) { return LIVE_SECTIONS.flatMap(([, f]) => f(env)); }
 
 // ── exports ──
-var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanBreakEven, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgFibRow, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followVolumeDecision, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, fibResults, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
+var RICH300_ENGINE = { nullishOr, DEC_DIGITS, decRoundDiv, dec, decAdd, decSub, decNeg, decAbs, decMul, decDiv, decCmp, decSign, decIsZero, decToMicro, microToDec, decFormat, microFormat, microToNumber, microFromNumber, isDayString, dayToIndex, indexToDay, kstDayOf, dayStartMs, dayEndMs, addDays, daysBetween, dayRange, rateFraction, compoundNextTarget, compoundRateOn, compoundIdealSeries, dedupeCanonical, dedupeSame, dedupeAppend, dedupePossibleFills, dedupeRevise, dedupeVoid, dedupeLatest, PNL_ENTRY_KINDS, PNL_EXIT_KINDS, pnlNormalizeFill, pnlComputeTrade, pnlComputeAll, pnlDailyFlows, pnlMicroToString, riskTrade, riskMicroLabel, SPLAN_NOTE, SPLAN, splanSign, splanDecimals, splanFloor, splanFloorTol, splanRound, splanMean, SPLAN_SPECS, splanSpec, splanWeights, splanStagePrices, splanExec, splanStopExec, splanBreakEven, splanWorstLoss, splanBuild, splanTry, splanTpLegs, splanStatus, splanCheckAdd, SPLAN_REASON_TEXT, splanReasonText, splanFmtNum, splanQty, splanLines, splanStatusLines, LEDGER_REVIEW_ABS_MICRO, LEDGER_REVIEW_PPM, ledgerBuildDaily, ledgerSummarize, ledgerMicroLabel, dashUsd, dashPct, DASH_DAILY_LIMIT, dashBuildModel, dashBuildFromStore, dashSampleInputs, dashSampleModel, dashEsc, DASH_PAGES, DASH_CSS, dashHead, dashNav, dashFooter, dashRenderError, dashRenderHtml, shellErrorCode, shellRenderError, shellRenderDenied, shellRenderHealth, shellRenderWatch, shellActLine, shellRenderTgDiag, SCHEMA_VERSION, StoreError, PLAN_CHOICES, MIND_CHOICES, RESPONSE_CHOICES, SETTING_DEFAULTS, schemaDecString, ENTITIES, ENTITY_NAMES, AUDIT_SHEET, VIEW_HEADERS, AUDIT_HEADERS, META_HEADERS, storeInit, storeReadAudit, storeReadAuditTail, storeReadView, storeGet, storeList, storeHistory, storeWithLock, storeCreate, storeRevise, storeVoid, storeClaimUpdate, storeSaveReview, storeSetupChallenge, storeGetSettings, storeIntegrityCheck, storeRepair, storeLoadLedgerInputs, storeBuildLedger, BACKUP_RE, BACKUP_MIN_KEEP, backupName, backupRestoredName, backupKeepFrom, backupRetention, backupFingerprint, backupRun, backupRestore, backupSwitchChecks, DEPLOY_ENVS, deployGate, deployMarkEnv, deployReadEnv, deployCheckEnv, deploySelfTest, AUTH_VERSION, AUTH_WINDOW_MS, AUTH_NONCE_TTL_SEC, AUTH_MAX_BYTES, AUTH_MIN_KEY_LEN, authTimingSafeEqual, authCanonicalBody, authSignedString, authBuildRequest, authVerify, INGEST_UNAUTHORIZED, ingestHandle, R9_LINE_RE, r9ParseSignal, r9StripLine, r9ReasonSummary, W1_LINE_RE, w1ParseWatch, w1StripLine, TG_MAX_ATTEMPTS, TG_MAX_WAIT_MS, TG_DRAFT_TTL_SEC, TG_PAIR_TTL_SEC, TG_PAIR_MAX_FAILS, TG_DUP_WINDOW_MS, TG_POISON_AFTER, TG_SID_RE, tgClassify, TG_BENIGN, tgCall, tgSendMessage, tgSendFollow, tgSendNotice, tgParseUpdate, tgParseCommand, TG_FUTURE_SLACK_MS, tgParseAt, tgAmount, tgPairCreate, tgPairedUser, tgPairPoll, tgResponseKeyboard, tgSignalText, tgFillLink, tgSendSignalPrompt, tgReviewKeyboard, tgReviewText, tgEquityNow, tgPlanOf, tgBuildEntry, tgBuildExit, tgSubmitFillForm, tgConfirmDraft, tgWatchChoices, tgAutoRegisterWatchInterests, tgFibRow, tgHandleUpdate, tgPoll, tgGc, MANUAL, manualSymbol, manualRegister, manualOpenList, manualUpdate, MANUAL_QUICK, manualRenderHtml, OPS_PHRASE, OPS_STRAT_PHRASE, OPS_PRECHECK_TTL_MS, opsEvaluate, opsEvaluateStrategy, opsRenderHtml, WATCH, watchEma, watchTrend, watchVolRatio, wAligned, wAgainst, watchOpenPositions, watchOkxInst, watchParseOkxBars, watchParseOkxTicker, watchParseBybitBars, watchParseBybitTicker, WATCH_BAR_MS, watchMarketUrls, watchParseSource, watchAssessMarket, wFmt, wHhmm, watchEvaluate, watchMessage, wLoadState, wSaveState, wCapCheck, wDeliver, watchTick, watchSymbolVerdict, FOLLOW_HOUR_MS, FOLLOW_REPORT_INTERVAL_MS, FOLLOW_MAX_POSITIONS, FOLLOW_RETRY_MS, FOLLOW_MAX_STALE_MS, followKey, followRead, followStart, followChoice, followKeyboard, followAssess, FOLLOW_LEVEL_BUFFER, followLevels, followVolumeDecision, followDetailedPlan, followDecisionEvidence, followReport, followImageData, FOLLOW_MONITOR_MS, FOLLOW_ALERT_COOLDOWN_MS, followTick, FEED_VERSION, FEED_MAX_AGE_MS, FEED_MAX_ENTRIES, FEED_MAX_BYTES, FEED_META_EVENTS, feedVerify, feedParseEntry, feedParseWatchInterest, STG, stgAtr, stgPivots, stgPlan, STRAT, STRAT_ACTIVE, STRAT_ENDED, STRAT_LABEL, sgyIsActive, sgyRiskPct, sgyBuild, sgyScenarios, sgyRunBars, sgyBarsFor, sgyNotes, sgyTimingLines, sgyStageLines, sgyTargetNetR, sgyNewMessage, sgyCancelMessage, sgyResultLines, sgyEventMessage, sgySummary, sgyList, strategyTick, stratRenderHtml, CLOSE_MAX_CATCHUP, CLOSE_MAX_ATTEMPTS, CLOSE_PENDING_STALE_MS, CLOSE_WARNING_TEXT, closeUsd, closeDiagnose, closeMessage, closeRetryNotices, closePlan, closeCommit, closeRun, closeTick, closeCheckEquityDay, closeSubmitEquity, closeStatus, AN_MIN_SAMPLE, AN_INSIGHT_MIN, anUsd, anRatio, anPct, anStats, AN_STRATEGY_NAME, anTradesFrom, anReviews, anBuild, JOURNAL_FILL_EDITABLE, JOURNAL_LIMIT, journalDiff, journalHistory, JOURNAL_SEARCH_LIMIT, journalBuild, journalSaveReview, journalReviseFill, journalVoidFill, journalAddCashflow, journalVoidCashflow, jvEsc, journalRenderError, JV_TABS, journalRenderHtml, SIGLOG_LIMIT, SIGLOG_FILTERS, siglogBuild, siglogRenderHtml, siglogRenderError, fibResults, CHECK_STATUS_LABEL, checkSummary, checkFromSelfTest, checkPollItems, checkReportText, checkRenderHtml, checkRenderError, checkBotItems, LIVE_DEC_VECTORS, LIVE_IDEAL_VECTORS, LIVE_PNL_VECTORS, LIVE_HMAC_VECTORS, LIVE_THRESH, LIVE_SHA_VECTORS, liveSha256, liveMemStore, liveDataset, liveCompat, liveEngine, liveSheetsIo, liveSheetsRead, liveSheets, liveBackup, LIVE_SECTIONS, LIVE_FAST_SECTIONS, LIVE_SLOW_SECTIONS, liveRunSection, liveAutoAll };
 
 // Shared by the Node sender and the GAS bundle. Display only, before leverage and costs.
 function entryReturn(ev, price) {
@@ -4940,7 +4996,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = '64a6df0571ed';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = 'cc257c44fa65';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
@@ -5879,6 +5935,7 @@ function rich300StrategyFeed_() {
 }
 function rich300StrategyEnv_(mode) {
   var base = rich300WatchEnv_(mode), props = PropertiesService.getScriptProperties();
+  base.radarDelivered = true;
   base.feed = rich300StrategyFeed_;
   base.feedKey = function () { var k = props.getProperty('RICH300_FEED_KEY'); return k && String(k).length >= 32 ? String(k) : null; };      // 없거나 약하면 null → 피드 거부(서명 필수)
   base.hmacSha256 = function (key, message) { return rich300Hex_(Utilities.computeHmacSha256Signature(message, key, Utilities.Charset.UTF_8)); };
@@ -6336,24 +6393,64 @@ function fibCaption_(symbol,plans) {
     return index===0?caption:caption.split('\n').filter(line=>!/^🧭|^※|^⚠/.test(line)).join('\n');
   }).join('\n\n');
 }
-// A render failure is safe to retry. An uncertain network delivery is not.
+// A transport error may mean Telegram already accepted the photo.
 function fibNotify_(env,chat,caption,keyboard,makeImage){
-  const ok=r=>r&&r.status===200&&r.body&&r.body.ok&&r.body.result&&r.body.result.message_id;
-  const photo=(text,keys)=>env.http.call('sendPhoto',{chat_id:chat,photo:makeImage(),caption:text,reply_markup:keys});
   let blob;
   try{blob=makeImage();}catch(err){blob=null;}
-  if(blob&&caption.length<=1024){
-    const r=env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption,reply_markup:keyboard});
-    if(ok(r))return {ok:true,photo:true,result:r.body.result};
-    if(![400,413,415].includes(r.status)||!r.body||r.body.ok!==false)return {ok:false};
+  const message=caption.slice(0,700);
+  const r=env.http.call(blob?'sendPhoto':'sendMessage',{chat_id:chat,reply_markup:keyboard,
+    ...(blob?{photo:blob,caption:message}:{text:message})});
+  if(!(r&&r.status===200&&r.body&&r.body.ok&&r.body.result&&r.body.result.message_id))return {ok:false};
+  return {ok:true,photo:!!blob,fallback:!blob,result:r.body.result};
+}
+function fibQuote_(symbol){
+  const get=path=>{
+    const r=UrlFetchApp.fetch('https://fapi.binance.com/fapi/v1/'+path,{muteHttpExceptions:true});
+    return r.getResponseCode()===200?JSON.parse(r.getContentText()):null;
+  };
+  const info=get('exchangeInfo');
+  if(!info){
+    const res=UrlFetchApp.fetch('https://api.coingecko.com/api/v3/derivatives/exchanges/binance_futures?include_tickers=unexpired',{muteHttpExceptions:true});
+    if(res.getResponseCode()!==200)return null;
+    const doc=JSON.parse(res.getContentText()),symbols=fibBinanceSymbols_(doc,Date.now());
+    if(!symbols||!symbols.includes(symbol))return null;
+    const row=doc.tickers.find(v=>v.symbol===symbol&&v.base+'USDT'===symbol&&v.target==='USDT'&&v.contract_type==='perpetual'&&v.expired_at===null&&v.converted_volume&&Number(v.converted_volume.usd)>0);
+    if(!row||!(Number(row.last)>0))return null;
+    const last=Number(row.last);
+    return {reference:true,bid:last,ask:last,at:Number(row.last_traded)*1000,tick:Math.pow(10,Math.floor(Math.log10(last))-8)};
   }
-  const text=env.http.call('sendMessage',{chat_id:chat,text:caption,reply_markup:keyboard});
-  if(!ok(text))return {ok:false};
-  try{
-    const label='차트 보완 · '+caption.split('\n')[0];
-    const retry=blob&&caption.length>1024?env.http.call('sendPhoto',{chat_id:chat,photo:blob,caption:label,reply_markup:{inline_keyboard:[]}}):photo(label,{inline_keyboard:[]});
-    return {ok:true,photo:!!ok(retry),fallback:true};
-  }catch(err){return {ok:true,photo:false,fallback:true};}
+  const c=info&&info.symbols.find(v=>v.symbol===symbol&&v.contractType==='PERPETUAL'&&v.status==='TRADING'&&v.quoteAsset==='USDT');
+  if(!c)return null;
+  const q=get('ticker/bookTicker?symbol='+symbol);
+  if(!q||q.symbol!==symbol)return null;
+  return {bid:+q.bidPrice,ask:+q.askPrice,at:+q.time,tick:+c.filters.find(v=>v.filterType==='PRICE_FILTER').tickSize};
+}
+function fibVerified_(symbol,plans,bars,otherAt){
+  const market=rich300WatchMarket_(symbol),q=fibQuote_(symbol),now=Date.now();
+  if(!market.ok||!watchAssessMarket(market,now).ok||!q||!(q.tick>0&&q.bid>0&&q.ask>=q.bid)||
+     ![q.at,otherAt].every((t,i)=>Number.isFinite(t)&&now-t<=(!i&&q.reference?300000:30000)&&now-t>=-5000))return [];
+  const a=watchTrend(market.bars1h),b=watchTrend(market.bars4h);
+  if([a.state,b.state].includes('unknown'))return [];
+  const labels={up:'UP',down:'DOWN',flat:'FLAT'};
+  const out=[];
+  for(const p of plans){
+    const s=splanSign(p.dir),mid=(q.bid+q.ask)/2;
+    if(Math.abs(p.entry/mid-1)>.003)continue;
+    if(wAgainst(a,p.dir)&&wAgainst(b,p.dir)){
+      const prev=bars.slice(-21,-1),last=bars[bars.length-1];
+      if(p.volume<1.5||!prev.every(x=>s*(last.c-(s>0?x.h:x.l))>0))continue;
+    }
+    const round=(v,d)=>Number(((d===0?Math.round:d>0?Math.ceil:Math.floor)(v/q.tick-d*1e-8)*q.tick).toPrecision(12));
+    const entry=round(p.entry,0),stop=round(p.stop,s),tp1=round(p.tp1,-s),tp2=round(p.tp2,-s);
+    if(entry<p.lo||entry>p.hi||(entry-stop)*s<=0||(tp2-tp1)*s<=0||(tp1-mid)*s<=0||(s>0?q.bid<=stop:q.ask>=stop))continue;
+    const rr=sgyTargetNetR({dir:p.dir,stop,params:SPLAN,stages:[{execPrice:splanExec(p.dir,entry,SPLAN.entrySlipBps)}]},tp1);
+    if(!(rr>=1.2))continue;
+    const score=Math.min(100,40+10*p.density+Math.floor(10*p.volume));
+    out.push({...p,entry,stop,tp1,tp2,rr,score,structure:'1H '+labels[a.state]+' / 4H '+labels[b.state],
+      limit:(q.reference?'최근가 기준 · ':'')+((s>0?entry>=q.ask:entry<=q.bid)?'즉시 체결 가능':q.reference?'호가 확인 필요':'대기 지정가'),
+      until:new Date(bars[bars.length-1].t+4*FIB_MS+32400000).toISOString().slice(11,16)});
+  }
+  return out;
 }
 function fibDeliver_(env,chat,symbol,plans,now,bars){
   if(!fibHoursOpen_(Date.now()))return 'held';
@@ -6365,7 +6462,7 @@ function fibDeliver_(env,chat,symbol,plans,now,bars){
     summary:FIB_NAMES[p.strategy]+' '+p.reason+' '+p.volume.toFixed(2)+'배 / '+p.threshold+'배 · '+fibPrice_(p.lo)+' ~ '+fibPrice_(p.hi)
   }));
   const keyboard={inline_keyboard:signals.map(s=>tgFibRow(s.sid))};
-  const caption=fibCaption_(symbol,fresh);
+  const caption=symbol+' · 가상 검토 · 실제 체결 아님'+fresh.map(p=>'\n'+FIB_NAMES[p.strategy]+' '+p.dir+' · '+p.limit+' · 진입 '+fibDisplay_(p.entry)+' / 손절 '+fibDisplay_(p.stop)+' / TP '+fibDisplay_(p.tp1)+' / '+fibDisplay_(p.tp2)+' · '+p.rr.toFixed(2)+'R · '+p.until+' KST까지').join('');
   const report=fibNotify_(env,chat,caption,keyboard,()=>Utilities.newBlob(
     rich300ChartPng_(fibImage_(symbol,fresh,bars,now)),'image/png','fib.png'));
   if(!report.ok)return 'failed';
@@ -6399,7 +6496,11 @@ function fibScan_(live){
     }
     report.matched+=plans.length;
     if(live&&plans.length){
-      try{report[fibDeliver_(env,pair.chatId,symbol,plans,Date.now(),bars)]++;}
+      try{
+        const verified=fibVerified_(symbol,plans,bars,Number(x.ts));
+        if(!verified.length){report.held++;continue;}
+        report[fibDeliver_(env,pair.chatId,symbol,verified,Date.now(),bars)]++;
+      }
       catch(err){report.failed++;}
     }
   }
@@ -6541,7 +6642,7 @@ function rich300ChartPng_(image) {
     text(badge+25,54,c.dir,36,17,125);
     text(1056,48,c.fib.map(a=>FIB_NAMES[a.strategy]).join(' / '),30,dirColor,498,true);
     text(1056,92,'15분봉 확정 · OKX 선물',22,2,390,true);
-    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
+    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':c.fib[0].until?'~'+c.fib[0].until+' / SL INVALID / '+c.fib[0].structure:'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
     entryCards(entry,dirColor,1).forEach(([label,value,color],i)=>{
       const cx=24+349*i;
       card(cx,168,333,118,16,10);
@@ -6613,7 +6714,7 @@ function rich300ChartPng_(image) {
     c.fib.forEach((a,i)=>{
       const top=1157+i*251,k=a.dir==='LONG'?16:5,long=a.dir==='LONG',ev=fibEntryView_(a);
       card(24,top,1030,237,14,10);box(24,top+6,6,225,k);
-      text(48,top+28,FIB_NAMES[a.strategy]+' '+a.dir,28,k,485);
+      text(48,top+28,FIB_NAMES[a.strategy]+' '+a.dir+(a.score?' / '+a.score+' PT':''),28,k,485);
       text(1024,top+28,'비용 반영 손익비 1:'+a.rr.toFixed(2),26,1,450,true);
       text(48,top+72,a.reason+' · 거래량 ×'+a.volume.toFixed(2)+' · 지지 '+fmt(long?a.support.value:a.first.value)+' / 저항 '+fmt(long?a.first.value:a.support.value),26,1,978);
       text(48,top+116,ev.ratios,26,1,978);
@@ -6627,7 +6728,7 @@ function rich300ChartPng_(image) {
       text(32,1442,'1차 근거  '+a.first.tf+' '+side+' '+fmt(a.first.value)+' 직전',27,1,990);
       text(32,1491,'2차 근거  '+a.second.tf+' '+side+' '+fmt(a.second.value)+' 직전',27,1,990);
       text(32,1554,'무효화  /  손절 기준 '+fmt(a.stop)+' 도달',27,5,990);
-      text(32,1614,'판단 보조용 · 주문 권고 아님 · 왕복 비용 0.15% 가정',24,2,995);
+      text(32,1614,'판단 보조용 · 주문 권고 아님',24,2,995);
     }
     return rich300PackPng_(p,W,H,palette);
   }

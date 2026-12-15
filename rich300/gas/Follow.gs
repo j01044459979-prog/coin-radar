@@ -125,7 +125,7 @@ function rich300ChartPng_(image) {
     text(badge+25,54,c.dir,36,17,125);
     text(1056,48,c.fib.map(a=>FIB_NAMES[a.strategy]).join(' / '),30,dirColor,498,true);
     text(1056,92,'15분봉 확정 · OKX 선물',22,2,390,true);
-    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
+    text(24,129,c.time+' KST  /  '+(c.test?'테스트 · 진입 금지':c.fib[0].until?'~'+c.fib[0].until+' / SL INVALID / '+c.fib[0].structure:'진입가 기준 · 레버리지 적용 전'),27,c.test?5:1,850);
     entryCards(entry,dirColor,1).forEach(([label,value,color],i)=>{
       const cx=24+349*i;
       card(cx,168,333,118,16,10);
@@ -197,7 +197,7 @@ function rich300ChartPng_(image) {
     c.fib.forEach((a,i)=>{
       const top=1157+i*251,k=a.dir==='LONG'?16:5,long=a.dir==='LONG',ev=fibEntryView_(a);
       card(24,top,1030,237,14,10);box(24,top+6,6,225,k);
-      text(48,top+28,FIB_NAMES[a.strategy]+' '+a.dir,28,k,485);
+      text(48,top+28,FIB_NAMES[a.strategy]+' '+a.dir+(a.score?' / '+a.score+' PT':''),28,k,485);
       text(1024,top+28,'비용 반영 손익비 1:'+a.rr.toFixed(2),26,1,450,true);
       text(48,top+72,a.reason+' · 거래량 ×'+a.volume.toFixed(2)+' · 지지 '+fmt(long?a.support.value:a.first.value)+' / 저항 '+fmt(long?a.first.value:a.support.value),26,1,978);
       text(48,top+116,ev.ratios,26,1,978);
@@ -211,7 +211,7 @@ function rich300ChartPng_(image) {
       text(32,1442,'1차 근거  '+a.first.tf+' '+side+' '+fmt(a.first.value)+' 직전',27,1,990);
       text(32,1491,'2차 근거  '+a.second.tf+' '+side+' '+fmt(a.second.value)+' 직전',27,1,990);
       text(32,1554,'무효화  /  손절 기준 '+fmt(a.stop)+' 도달',27,5,990);
-      text(32,1614,'판단 보조용 · 주문 권고 아님 · 왕복 비용 0.15% 가정',24,2,995);
+      text(32,1614,'판단 보조용 · 주문 권고 아님',24,2,995);
     }
     return rich300PackPng_(p,W,H,palette);
   }

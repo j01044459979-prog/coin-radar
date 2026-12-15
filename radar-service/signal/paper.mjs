@@ -30,12 +30,18 @@ const newModel = (stop, target, stopModel) => ({ stop, target, stopModel, done: 
 function stepModel(m, dir, bar) {
   if (m.done) return;
   const s = dir === 'LONG' ? 1 : -1;
-  if (m.entry === null) { m.entry = bar.o; m.risk = (bar.o - m.stop) * s; if (!(m.risk > 0)) { m.done = true; m.kind = 'skipped'; return; } }
+  if (m.entry === null && m.limit!=null) {
+    if(bar.t>=m.validUntil || ((s>0?bar.l>m.limit:bar.h<m.limit) &&
+      m.target!==null && (s>0?bar.h>=m.target:bar.l<=m.target))){m.done=true;m.kind='skipped';return;}
+    if(s>0?bar.l>m.limit:bar.h<m.limit)return;
+  }
+  const justFilled=m.entry===null && m.limit!=null;
+  if (m.entry === null) { m.entry = m.limit??bar.o; m.risk = (bar.o - m.stop) * s; if (!(m.risk > 0)) { m.done = true; m.kind = 'skipped'; return; } }
   m.n++;
   m.mae = Math.max(m.mae, (m.entry - (s > 0 ? bar.l : bar.h)) * s / m.risk); m.mfe = Math.max(m.mfe, ((s > 0 ? bar.h : bar.l) - m.entry) * s / m.risk);
   const stopHit = m.stopModel === 'close' ? (bar.c - m.stop) * s < 0 : (s > 0 ? bar.l <= m.stop : bar.h >= m.stop), tgtHit = m.target !== null && (s > 0 ? bar.h >= m.target : bar.l <= m.target);
   if (stopHit) { m.done = true; m.kind = 'stop'; m.exit = m.stopModel === 'close' ? bar.c : ((bar.o - m.stop) * s < 0 ? bar.o : m.stop); return; }
-  if (tgtHit) { m.done = true; m.kind = 'target'; m.exit = m.target; return; }
+  if (tgtHit && !justFilled) { m.done = true; m.kind = 'target'; m.exit = m.target; return; }
   if (m.n >= PAPER.horizon15) { m.done = true; m.kind = 'time'; m.exit = bar.c; }
 }
 const r4 = x => Number(x.toFixed(4)), p8 = x => Number(x.toPrecision(8));            // 상태 파일 크기를 줄이기 위한 저장 정밀도(통계 영향 없음)
@@ -47,8 +53,9 @@ const result = (m, dir) => {
 
 // 새 모의 거래(진입 후보 이벤트). ev는 evaluateSignal의 CANDIDATE 결과.
 export function openTrade(symbol, ev, now) {
+  const model=(target,kind)=>({...newModel(ev.stop,target,kind),...(ev.snapshot?{limit:ev.entry,validUntil:ev.validUntil}:{})});
   return { id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(ev.targetModel?{targetModel:ev.targetModel}:{}), symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
-    m: { wick: newModel(ev.stop, ev.t1.price, 'wick'), close: newModel(ev.stop, ev.t1.price, 'close'), wickT2: newModel(ev.stop, ev.t2?.price ?? ev.t1.price, 'wick') } };
+    m: { wick: model(ev.t1.price,'wick'), close: model(ev.t1.price,'close'), wickT2: model(ev.t2?.price ?? ev.t1.price,'wick') } };
 }
 
 // 확정 15분봉 목록(오래된 순)을 먹인다. 반환: 'open' | 'closed' | 'gap'

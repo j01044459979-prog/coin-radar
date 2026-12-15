@@ -41,6 +41,8 @@ import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
 import { scaleDecorate, scaleCaption } from './scale-decorate.mjs';
 import { buildEntryPlan } from './entry-plan.mjs';
+import {discoverBinance} from '../binance-universe.mjs';
+import {verifyEntry,executableQuote} from './verified.mjs';
 import { feedEnabled, feedEntryOf, feedInvalidatedOf, feedPush } from './feed.mjs';
 
 export const SETTLE_MS = 20000;            // 15분봉 마감 직후 거래소가 확정할 시간
@@ -525,6 +527,34 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     return { i, btc, gate:g, entryPlan, m: r9Decorate(scaleDecorate(part,i.symbol,i.event.ev,env,{entryPlan}),i.symbol,i.event.ev,env) };
   });
   // Focus mode keeps the analysis/automatic interests above; observation-only events never reach Telegram.
+  if(live && env.RADAR_BINANCE_ONLY==='on'){
+    let vendor;
+    const backup=()=>vendor??=(discoverBinance({fetcher,clock}));
+    const seen=new Set();
+    sg.entryReceipts=Object.fromEntries(Object.entries(sg.entryReceipts??{}).filter(([,t])=>now-t<86400000));
+    for(const x of [...msgs]){
+      const {symbol,event}=x.i,row=rows.find(r=>r.symbol===symbol);
+      let plan=null;
+      try {
+        if(sendPhoto && scope?.has(symbol) && !expired('beforeChart')){
+          const quote=await executableQuote(symbol,fetcher,backup);
+          plan=verifyEntry(symbol,event.ev,x.entryPlan.extras,barsMap[symbol],row.c1h,row.c4h,quote,clock());
+        }
+      } catch { base.quoteFailed=(base.quoteFailed??0)+1; }
+      if(!plan||seen.has(plan.sid)||sg.entryReceipts[plan.sid]){
+        msgs.splice(msgs.indexOf(x),1);base.held++;continue;
+      }
+      seen.add(plan.sid);
+      const {entry,stop,t1,t2}=plan.ev;
+      x.i={...x.i,event:{...event,ev:plan.ev},committed:{...x.i.committed,entry,stop,t1:t1.price,t2:t2?.price??null}};
+      for(const record of [...evaluations,...independentRows]){
+        if(record.symbol===symbol && record.ev?.triggerT===plan.ev.triggerT && record.ev.dir===plan.ev.dir &&
+           record.ev.strategy===plan.ev.strategy)record.ev=plan.ev;
+      }
+      x.m={kind:'candidate',quoteUntil:plan.quoteUntil,verified:plan.sid,text:plan.summary,plain:plan.summary,
+        scale:{priceOnly:true,reference:plan.ref}};
+    }
+  }
   const focus = focusAlerts(env);
   // Stage 3 has priority over new watch alerts, but never displaces legacy entry/invalidation.
   if (!focus) for (const a of accRetestAlerts.slice(0, Math.max(0, MAX_MESSAGES_PER_RUN - msgs.length))) {
@@ -670,6 +700,11 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
           } finally { clearTimeout(timeout); }
         };
         const png = await x.m.redraw();
+        if(x.m.verified){
+          if(!png?.length)throw Error('empty image');
+          x.m.photo={png,caption:'COIN RADAR · 가상 추적 · 실제 체결 아님'};
+          continue;
+        }
         if(x.m.scale?.reference){
           const ev=x.i.event.ev, full=compactEntryCaption(x.i.symbol,ev,{gate:x.gate,btc:x.btc,preview:gateMode==='preview',reference:x.m.scale.reference});
           const rows=full.split('\n'), caption=r9Caption(full,x.m);
@@ -692,6 +727,15 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const guardedPhoto = async (png, caption, opts) => { if (expired('beforeRequest')) throw new DeadlineError(); return opts ? sendPhoto(png, caption, opts) : sendPhoto(png, caption); };
   // 사진 우선, 같은 신호를 이미 한 번 시도했거나(전달 불확실 재시도) 사진이 거절(HTTP 4xx)되면 텍스트로 대체한다. 429·5xx·네트워크 오류는 장부 규칙대로 재시도한다.
   async function dispatch(part, attempts) {
+    if(part.verified){
+      if(part.photo){
+        await guardedPhoto(part.photo.png,part.photo.caption);
+        base.photoSent=(base.photoSent??0)+1;
+        return;
+      }
+      if(part.chartError && part.chartError!=='chart timeout')return sendText(guardedSend,part);
+      throw new DeadlineError();
+    }
     if (!part.photo || !sendPhoto || attempts > 1) return sendText(guardedSend, part);
     try { await guardedPhoto(part.photo.png, part.photo.caption, part.markup ? { markup: part.markup } : undefined); base.photoSent = (base.photoSent ?? 0) + 1; }
     catch (error) {
@@ -705,14 +749,14 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   async function deliver(part, key, onDelivered) {
     if (expired('beforeSend')) return 'deadline';
     const prevIn = sg.inflight && sg.inflight.key === key && now - (sg.inflight.at ?? 0) < INFLIGHT_TTL_MS ? sg.inflight : null, attempts = (prevIn?.attempts ?? 0) + 1;
-    if (attempts > MAX_ATTEMPTS) { sg.inflight = null; onDelivered(true); dy.assumed += 1; return (await safeSave()) ? 'assumed' : 'nosave'; }   // 두 번 시도했는데 확정되지 않음: 전달된 것으로 간주(무한 반복 방지)
+    if ((part.verified && attempts>1) || attempts > MAX_ATTEMPTS) { sg.inflight = null; onDelivered(true); dy.assumed += 1; return (await safeSave()) ? 'assumed' : 'nosave'; }   // 두 번 시도했는데 확정되지 않음: 전달된 것으로 간주(무한 반복 방지)
     sg.inflight = { key, attempts, at: now };
     if (!(await safeSave())) return 'nosave';                                                  // 장부를 쓸 수 없으면 보내지 않는다
     try { await dispatch(part, attempts); }
     catch (error) {
       if (error.code === 'DEADLINE') { sg.inflight = null; return 'deadline'; }
       sendFail = error;
-      if (error.status) sg.inflight = null;
+      if (error.status && (!part.verified||error.status<500)) sg.inflight = null;
       if (RESTRICTED.includes(error.status)) sg.retryAt = Math.max(sg.retryAt, now + waitMs(error.status, error.retryAfter));
       return 'failed';
     }
@@ -720,7 +764,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     sg.inflight = null; onDelivered(false);
     // Commit the text before supplementing it. A failed redraw must not replay the entry.
     if (!(await safeSave())) return 'nosave';
-    if(attempts===1 && !part.photo && part.redraw && !expired('beforeChart')){
+    if(!part.verified && attempts===1 && !part.photo && part.redraw && !expired('beforeChart')){
       try {
         const png=part.supplement || await part.redraw();
         await guardedPhoto(png,'차트 보완 · '+part.redrawLabel);
@@ -731,6 +775,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   let sent = 0;
   for (const { i, m } of msgs) {
+    if(m.verified && clock()>=Math.min(m.quoteUntil,i.event.ev.validUntil))continue;
     const key = `${i.event.id}:${i.event.type}`;
     const out = await deliver(m, key, assumed => {
       if (i.channel === 'accumulation') {
@@ -751,6 +796,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         base.donchian.sent = (base.donchian.sent ?? 0) + 1;
         return; // separate live alert only: no trade journal, EMA state, RICH300 feed or auto-order
       }
+      if(m.verified)sg.entryReceipts[m.verified]=now;
       (i.channel === 'ema' ? sg.emaCoins : sg.coins)[i.symbol] = i.committed;
       dy.candidates += 1;
       if (feedEnabled(env)) {                                                                    // RICH300 피드: Telegram 전달이 *확인된* 알림만. 두 번 시도해도 확정되지 않아 '전달된 것으로 간주'한 경우(assumed)는 자동 추적 대상에서 제외한다.
