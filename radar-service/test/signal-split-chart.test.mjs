@@ -122,13 +122,14 @@ test('발송 경로: 계획 계산 불가(예: 평가액 설정이 비정상 →
   await signalStep(r.args); assert.equal(seen.length, 1); assert.ok(seen[0][3].plan === undefined || seen[0][3].plan.status === 'ok');
 });
 
-test('테스트 발송 CLI(--dry): LONG·SHORT 모두 가격 전용 3단계 PNG·본문을 만들고 Telegram 을 호출하지 않는다', needPng, async () => {
+test('테스트 발송 CLI(--dry): LONG·SHORT 모두 가격 전용 1·2·3단계 PNG·본문을 만들고 Telegram 을 호출하지 않는다', needPng, async () => {
   const { execFileSync } = await import('node:child_process'), { mkdtempSync, readFileSync } = await import('node:fs'), { tmpdir } = await import('node:os');
   const dir = mkdtempSync(`${tmpdir()}/chart-`);
-  for (const d of ['LONG', 'SHORT']) {
-    const out = `${dir}/${d}.png`, log = execFileSync(process.execPath, [new URL('../signal/chart-test-cli.mjs', import.meta.url).pathname, '--dir', d, '--dry', '--out', out], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
-    assert.match(log, /분할 진입 3단계\(가격만\)/); assert.match(log, /테스트 · 가상 데이터 · 매매 금지/); const png = readFileSync(out); assert.deepEqual([...png.subarray(0, 4)], PNG); assert.ok(png.readUInt32BE(20) >= 1320);
+  for (const d of ['LONG', 'SHORT']) for (const n of [1, 2, 3]) {
+    const out = `${dir}/${d}${n}.png`, log = execFileSync(process.execPath, [new URL('../signal/chart-test-cli.mjs', import.meta.url).pathname, '--dir', d, '--stages', String(n), '--dry', '--out', out], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+    assert.match(log, new RegExp(`진입 ${n}단계\\(가격만`)); assert.match(log, /테스트 · 가상 데이터 · 매매 금지/); const png = readFileSync(out); assert.deepEqual([...png.subarray(0, 4)], PNG);
     const cap = readFileSync(out + '.caption.txt', 'utf8'); assert.ok([...cap].length <= 1000); assert.match(cap, new RegExp('진입 검토 ' + d)); assert.match(cap, /테스트 · 가상 데이터 · 매매 금지/); assert.doesNotMatch(cap, /평가액|증거금|비중|레버리지/);
+    assert.equal(/2차 진입/.test(cap), n >= 2); assert.equal(/3차 진입/.test(cap), n === 3); assert.equal(/추가 진입: 유효한/.test(cap), n === 1);
   }
 });
 
@@ -138,21 +139,21 @@ test('price-only image preserves the compact split-price chart and three reason 
  for(const {ev,c15} of [mkL(),mkS()]){
   const d=scaleDecorate({kind:'candidate',text:'t',plain:'t'},SYM,ev,{RADAR_PRICE_ONLY:'on'});
   const svg=buildSignalSvg(SYM,ev,c15,{reference:d.scale.reference});
-  for(const k of ['E1','E2','E3','3단계 분할 진입 관심가','진입이유','손절설정이유','익절설정이유'])assert.ok(svg.includes(k),k);
-  assert.doesNotMatch(svg,/평가액|총 증거금|예상 평균 진입가|상세 진입 판단|왜 이 종목/);assert.match(svg,/height="13[0-9]{2}"/);
+  assert.match(svg,/E1/);assert.doesNotMatch(svg,/3단계 분할|E2|E3/);assert.match(svg,/단일 진입/);assert.match(svg,/추가 진입: 유효한/);for(const k of ['진입이유','손절설정이유','익절설정이유'])assert.ok(svg.includes(k),k);
+  assert.doesNotMatch(svg,/평가액|총 증거금|예상 평균 진입가|상세 진입 판단|왜 이 종목/);
  }
 });
 test('price-only candidate with lengthy rationale sends photo first and keeps buttons',async()=>{
  const photos=[],seen=[];
  const r=mkRun({RADAR_PRICE_ONLY:'on',RADAR_RICH300_BUTTONS:'on'},{renderChart:async(sym,ev,bars,o)=>{seen.push(o);return Buffer.from([...PNG,1,2]);},sendPhoto:async(png,caption,o)=>photos.push({caption,o})});
- const out=await signalStep(r.args);assert.equal(out.photoSent,1);assert.equal(photos.length,1);assert.equal(r.sd.sent.length,0);assert.equal(seen[0].reference.rows.length,3);assert.ok([...photos[0].caption].length<=1000);for(const re of [/진입 검토 (LONG|SHORT) \|/,/전략: /,/유효 ~/,/판단: /,/거래량·시장: /,/비용 반영 손익비 1차 /,/무효화: /,/R9 v1/])assert.match(photos[0].caption,re);assert.doesNotMatch(photos[0].caption,/손절설정이유|익절설정이유|E1|금액|비중|레버리지/);assert.ok(photos[0].o?.markup);process.env.PRINT_CAPTION&&console.log(photos[0].caption);
+ const out=await signalStep(r.args);assert.equal(out.photoSent,1);assert.equal(photos.length,1);assert.equal(r.sd.sent.length,0);assert.equal(seen[0].reference.rows.length,1);assert.ok([...photos[0].caption].length<=1000);for(const re of [/진입 검토 (LONG|SHORT) \|/,/전략: /,/유효 ~/,/판단: /,/거래량·시장: /,/비용 반영 손익비 1차 /,/무효화: /,/R9 v1/])assert.match(photos[0].caption,re);assert.doesNotMatch(photos[0].caption,/손절설정이유|익절설정이유|E1|금액|비중|레버리지/);assert.ok(photos[0].o?.markup);process.env.PRINT_CAPTION&&console.log(photos[0].caption);
 });
 
 test('compact price-only PNG renders for both directions',needPng,async()=>{
  for(const {ev,c15} of [mkL(),mkS()]){
   const d=scaleDecorate({kind:'candidate',text:'t',plain:'t'},SYM,ev,{RADAR_PRICE_ONLY:'on'});
   const png=await renderSignalChart(SYM,ev,c15,{reference:d.scale.reference});
-  assert.deepEqual([...png.subarray(0,4)],PNG);assert.ok(png.readUInt32BE(20)>=1320&&png.readUInt32BE(20)<=1480);
+  assert.deepEqual([...png.subarray(0,4)],PNG);assert.ok(png.readUInt32BE(20)>=900&&png.readUInt32BE(20)<=1480);
  }
 });
 

@@ -106,7 +106,7 @@ export function collectSignalEvents(symbol, c15, btc15 = null, { from = SBT.warm
         }
         if(!structurePair)structurePair=!complete?'missing-future':candidate.status!=='CANDIDATE'?'new-rule-rejected':'entry-past-target';
       }
-      bucket.push({ structurePair, afterStop:exitComparison?.afterStop??null, symbol, i, t: closeT, dir: e.dir, strategy: 'S', stop: e.stop, stage: a.stage, score: a.score?.total ?? null, volRel: e.volRel, rr1: e.t1.rr, net1: e.t1.net, hasT2: Boolean(e.t2), riskPct: e.riskPct, btcAlign: a.metrics.btcAlign, res });
+      bucket.push({ plan: { entry: e.entry, atr: e.riskAbs / e.riskAtr, level: e.level ?? null, t1: t1, t2, costPct: e.costPct }, structurePair, afterStop:exitComparison?.afterStop??null, symbol, i, t: closeT, dir: e.dir, strategy: 'S', stop: e.stop, stage: a.stage, score: a.score?.total ?? null, volRel: e.volRel, rr1: e.t1.rr, net1: e.t1.net, hasT2: Boolean(e.t2), riskPct: e.riskPct, btcAlign: a.metrics.btcAlign, res });
     }
   }
   return out;

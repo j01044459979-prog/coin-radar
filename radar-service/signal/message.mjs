@@ -52,7 +52,8 @@ export function wrapEntry(line) {
 
 /** Explanation uses only recorded confirmed candle facts; no inferred retest or probability. */
 // 이미지가 담는 가격·손익률·세 가지 이유와 겹치지 않게, 본문에는 구체적 판단 근거·거래량·BTC 환경·비용 반영 손익비·무효화 조건만 둔다.
-export function compactEntryCaption(symbol, ev, { gate = null, btc = null, preview = false } = {}) {
+export function compactEntryCaption(symbol, ev, { gate = null, btc = null, preview = false, reference = null } = {}) {
+  const pf = n => Number(Number(n).toPrecision(9)).toString();
   const lines = entryExplanation(ev), pick = re => lines.find(x => re.test(x)), cutTo = (t, n) => { const a = [...String(t).replace(/\s+/g, ' ').trim()]; return a.length > n ? a.slice(0, n - 1).join('') + '…' : a.join(''); };
   const strip = (t, re) => String(t || '').replace(re, '');
   const dirWhy = strip(pick(/^왜 (LONG|SHORT): /), /^왜 (LONG|SHORT): /), nowWhy = strip(pick(/^왜 지금: /), /^왜 지금: /);
@@ -65,11 +66,16 @@ export function compactEntryCaption(symbol, ev, { gate = null, btc = null, previ
   return [
     (ev.dir === 'LONG' ? '🟢' : '🔴') + ' 진입 검토 ' + ev.dir + ' | ' + String(symbol).replace(/USDT$/, ''),
     '전략: ' + strategyLabel(ev) + ' · 유효 ~' + deadline + ' KST',
+    ...(reference ? [
+      '매매 방식: ' + (reference.rows.length >= 3 ? '3분할 진입' : reference.rows.length === 2 ? '2분할 진입' : '단일 진입'),
+      '1차 진입 ' + pf(reference.rows[0].price) + ' · 손절 기준 ' + pf(reference.stop),
+      ...(reference.rows.length > 1 ? reference.rows.slice(1).map((x, i) => (i + 2) + '차 진입 ' + pf(x.price) + ' · ' + cutTo(x.basis, 40)) : ['추가 진입: 유효한 ' + (ev.dir === 'LONG' ? '지지' : '저항') + ' 구간 미확인']),
+    ] : []),
     '판단: ' + cutTo([dirWhy, nowWhy].filter(Boolean).join(' / ') || '상세 근거 미수집', 150),
     '거래량·시장: ' + cutTo(volLine || (Number.isFinite(ev.volRel) ? '거래량 ' + ev.volRel.toFixed(2) + '배' : '거래량 미확인'), 60) + ' · ' + (btcPart || gatePart || 'BTC 환경 미확인') + (btcPart && gatePart ? ' · ' + gatePart : ''),
     ...(Number.isFinite(rr1) ? ['비용 반영 손익비 1차 ' + rr1.toFixed(2) + 'R' + (Number.isFinite(rr2) ? ' · 2차 ' + rr2.toFixed(2) + 'R' : '') + ' (최소 기준 충족)'] : []),
     '무효화: ' + cutTo(invalid || '15m 종가 손절선 이탈 · 유효시간 경과', 90),
-    '가격·근거 세부는 이미지 확인 · 2·3차 구조 재확인 · 추격 금지 · 실제 체결 아님',
+    '가격·근거 세부는 이미지 확인 · ' + (reference && reference.rows.length > 1 ? '추가 진입 구조 재확인 · ' : '') + '추격 금지 · 실제 체결 아님',
   ].join('\n');
 }
 export const WHY_STOCK_PREFIX = '왜 이 종목: ';   // 차트 모듈(글꼴 부분집합 시험 대상)이 한글 리터럴을 직접 쓰지 않도록 여기서 내보낸다

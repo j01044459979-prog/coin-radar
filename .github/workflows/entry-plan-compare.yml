@@ -1,0 +1,33 @@
+name: entry-plan-compare
+# 분할 진입 비교(읽기 전용): 공개 OKX 시세로 단일 / 기존 고정 비율 / 구조 기반 계획을 같은 신호·손절·비용으로 비교해 출력만 한다.
+# Telegram 비밀값·쓰기 권한·상태 캐시·주문이 없고 운영 radar 워크플로, 스케줄과 무관하다. 수동 실행(workflow_dispatch) 전용.
+on:
+  push:
+    branches: [ccr-41a755fa-dh699d]
+    paths: ['.github/workflows/entry-plan-compare.yml']
+  workflow_dispatch:
+    inputs:
+      top: { description: 'symbols', default: '20' }
+      days: { description: 'days', default: '120' }
+permissions:
+  contents: read
+concurrency:
+  group: entry-plan-compare
+  cancel-in-progress: true
+jobs:
+  backtest:
+    if: github.repository == 'j01044459979-prog/coin-radar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        run: node --test radar-service/test/entry-plan.test.mjs radar-service/test/signal-backtest.test.mjs
+      - name: Backtest (public OKX data, no Telegram)
+        run: node radar-service/signal/entry-plan-compare-cli.mjs --top "${{ inputs.top || 30 }}" --days "${{ inputs.days || 120 }}" | tee "$RUNNER_TEMP/entry-plan-compare.txt"
+      - name: Summary
+        run: |
+          { echo '### Entry-plan comparison (read-only)'; grep -v '^JSON ' "$RUNNER_TEMP/entry-plan-compare.txt"; } >> "$GITHUB_STEP_SUMMARY"

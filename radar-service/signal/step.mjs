@@ -40,6 +40,7 @@ import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe
 import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
 import { scaleDecorate, scaleCaption } from './scale-decorate.mjs';
+import { buildEntryPlan } from './entry-plan.mjs';
 import { feedEnabled, feedEntryOf, feedInvalidatedOf, feedPush } from './feed.mjs';
 
 export const SETTLE_MS = 20000;            // 15분봉 마감 직후 거래소가 확정할 시간
@@ -518,7 +519,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       const ls=[gateMode==='preview'?'BTC 필터 실험 · 추천 제한 미적용':'BTC 필터 통과',...btcGateLines(g)];
       part={...part,text:part.text+'\n\n'+ls.map(escHtml).join('\n'),plain:part.plain+'\n\n'+ls.join('\n')};
     }
-    return { i, btc, gate:g, m: r9Decorate(scaleDecorate(part,i.symbol,i.event.ev,env),i.symbol,i.event.ev,env) };
+    // 구조 기반 추가 진입: 신호 시각까지 확정된 15m·1H·4H 봉에서만 찾는다. 근거가 없으면 E1 단일 진입(손절은 변경하지 않는다).
+    const ev0=i.event.ev,row0=rows.find(r=>r.symbol===i.symbol);
+    const entryPlan=buildEntryPlan({dir:ev0.dir,entry:ev0.entry,stop:ev0.stop,atr:ev0.riskAbs/ev0.riskAtr,costPct:ev0.costPct,asOf:ev0.triggerCloseT,m15:barsMap[i.symbol],h1:row0?.c1h,h4:row0?.c4h,level:ev0.level});
+    return { i, btc, gate:g, entryPlan, m: r9Decorate(scaleDecorate(part,i.symbol,i.event.ev,env,{entryPlan}),i.symbol,i.event.ev,env) };
   });
   // Focus mode keeps the analysis/automatic interests above; observation-only events never reach Telegram.
   const focus = focusAlerts(env);
@@ -667,10 +671,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         };
         const png = await x.m.redraw();
         if(x.m.scale?.reference){
-          const ev=x.i.event.ev, full=compactEntryCaption(x.i.symbol,ev,{gate:x.gate,btc:x.btc,preview:gateMode==='preview'});
+          const ev=x.i.event.ev, full=compactEntryCaption(x.i.symbol,ev,{gate:x.gate,btc:x.btc,preview:gateMode==='preview',reference:x.m.scale.reference});
           const rows=full.split('\n'), caption=r9Caption(full,x.m);
           // Keep machine-readable R9 line with its record buttons, even under the caption budget: fall back to the essentials.
-          x.m.photo={png,caption:caption??r9Caption([rows[0],rows[1],rows[2],rows[5]??rows[4],rows.at(-1)].filter(Boolean).join('\n'),x.m)??[rows[0],rows[1]].join('\n')};
+          x.m.photo={png,caption:caption??r9Caption([rows[0],rows[1],rows.find(r=>r.startsWith('매매 방식')),rows.find(r=>r.startsWith('1차 진입')),rows.find(r=>/^추가 진입|^2차 진입/.test(r)),rows.at(-1)].filter(Boolean).join('\n'),x.m)??[rows[0],rows[1]].join('\n')};
           continue;
         }
         const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc, detailed: true });

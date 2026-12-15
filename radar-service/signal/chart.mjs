@@ -116,7 +116,7 @@ function drawPlanPanel(add, pv, ev, f, { PX, PW, T, B }) {
 }
 
 // Display recorded evidence, never invent support, resistance or retests.
-export function compactEntryReasons(ev){
+export function compactEntryReasons(ev,reference=null){
  const flat=v=>String(v??'미확인').replace(/\s+/g,' ').trim()||'미확인';
  const cut=(v,max)=>{const t=flat(v);return [...t].length>max?[...t].slice(0,max-1).join('')+'…':t;};
  // 이미지용: 단어 경계로 최대 2줄(줄당 표시폭 30), 넘치면 마지막 줄 끝에서만 생략한다(숫자 중간에서 자르지 않음).
@@ -139,14 +139,16 @@ export function compactEntryReasons(ev){
  const primary=flat(ev.evidence?.[0]??why??'상세 근거 미확인')+vol;
  const stop=flat(ev.stopReason??entry.find(x=>x.startsWith('손절 근거: '))?.slice('손절 근거: '.length)??'설정 근거 미확인');
  const target='TP1 '+flat(ev.t1?.source)+(ev.t2?' / TP2 '+flat(ev.t2.source):' / TP2 미확정');
- return [{label:'진입이유',v:primary},{label:'손절설정이유',v:stop},{label:'익절설정이유',v:target}].map(r=>({label:r.label,text:cut(r.v,70),lines:wrap(r.v)}));
+ const extra=reference&&reference.rows.length>1?reference.rows.slice(1).map((x,i)=>({key:'E'+(i+2),text:'E'+(i+2)+' '+flat(x.basis)})):[];
+ const rows=[{label:'진입이유',v:primary,lines:wrap(primary)},...(extra.length?[{label:'추가진입이유',v:extra.map(x=>x.text).join(' / '),lines:extra.map(x=>wrap(x.text,30,1)[0])}]:[]),{label:'손절설정이유',v:stop,lines:wrap(stop)},{label:'익절설정이유',v:target,lines:wrap(target)}];
+ return rows.map(r=>({label:r.label,text:cut(r.v,90),lines:r.lines}));
 }
 export const TEST_BANNER = '테스트 · 가상 데이터 · 매매 금지';
 // opts.test: 연결 확인용 가상 신호임을 이미지 상단 띠와 차트 워터마크로 표시한다(운영 신호에는 쓰지 않는다).
 export function buildSignalSvg(symbol, ev, c15, opts = {}) {
   if(opts.reference){
     validateInputs(symbol,ev,c15);
-    return buildReferenceSvg(symbol,opts.reference,c15,{closeAt:ev.triggerCloseT,validUntil:ev.validUntil,strategy:strategyLabel(ev),reasons:compactEntryReasons(ev),test:opts.test});
+    return buildReferenceSvg(symbol,opts.reference,c15,{closeAt:ev.triggerCloseT,validUntil:ev.validUntil,strategy:strategyLabel(ev),reasons:compactEntryReasons(ev,opts.reference),test:opts.test});
   }
   const height=H;
   const bars = validateInputs(symbol, ev, c15), n = bars.length;

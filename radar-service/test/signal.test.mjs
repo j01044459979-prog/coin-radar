@@ -457,7 +457,7 @@ test('BTC gate preview preserves candidate; live incomplete context blocks entry
   const p=run({env:{RADAR_BTC_GATE:'preview',RADAR_PRICE_ONLY:'on',RADAR_RICH300_BUTTONS:'on'},extra});
   const a=await signalStep(p.args);
   assert.equal(a.sentMessages,1);assert.equal(a.btcGate.wouldBlock,1);
-  assert.match(p.sd.sent[0].text,/BTC 필터 실험/);assert.match(p.sd.sent[0].text,/3단계 분할 진입 관심가/);
+  assert.match(p.sd.sent[0].text,/BTC 필터 실험/);assert.match(p.sd.sent[0].text,/단일 진입 관심가/);
   assert.equal(p.st.signal.coins.ETHUSDT.status,'active');
   const b=run({env:{RADAR_BTC_GATE:'on',RADAR_PRICE_ONLY:'on',RADAR_RICH300_BUTTONS:'on'},extra});
   const out=await signalStep(b.args);
