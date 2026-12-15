@@ -8,11 +8,11 @@
 //  · 후보는 E1 과 SL 사이에 있어야 하며 ATR 기준 최소 간격(E1·후보 사이, 후보 사이)과 SL 까지의 변동성 여유, 왕복 비용을 넘는 간격이 필요하다. 부족하면 삭제한다.
 //  · 이미 종가로 깨진 구조(반응 뒤 종가가 구간을 이탈), 반응이 ATR 에 못 미치는 구조는 쓰지 않는다. 비슷한 가격은 하나로 합친다.
 //  · 유효한 추가 자리가 없으면 E1 단일 진입이다(2·3차를 만들기 위해 SL 을 옮기지 않는다).
-//  임계값(ENTRY_PLAN)은 과거 데이터 비교(entry-plan-compare.mjs)로 정한다 — 값과 근거는 PR·보고서에 공개한다.
+//  임계값(ENTRY_PLAN)은 과거 데이터 비교(entry-plan-compare-cli.mjs, gap·buf·react 격자)로 정했다: gapAtr 0.5·minReactAtr 0.5 는 격자 안 최적/동률, stopBufAtr 0.8 은 격자 최적.
 const M15 = 900000, H1 = 3600000, H4 = 14400000;
 export const ENTRY_PLAN = Object.freeze({
   gapAtr: 0.5,          // E1·후보, 후보·후보 사이 최소 간격(1H ATR 배수)
-  stopBufAtr: 0.5,      // 후보와 손절가 사이 최소 변동성 여유(1H ATR 배수)
+  stopBufAtr: 0.8,      // 후보와 손절가 사이 최소 변동성 여유(1H ATR 배수) — 비교 백테스트(30종목·120일·신호 184건)에서 0.3·0.5·0.8 중 이벤트당 순R·추가 직후 손절률(11.1%)·MDD 가 가장 좋아 선택
   touchTolAtr: 0.25,    // 같은 구간으로 묶는 허용 오차(1H ATR 배수)
   minReactAtr: 0.5,     // 스윙 이후 반응 최소 크기(1H ATR 배수)
   pivotWing: 2,         // 스윙 판정 좌우 봉 수
