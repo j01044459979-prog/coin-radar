@@ -46,6 +46,10 @@ jobs:
             const q=await executableQuote('STXUSDT',probe);
             console.log('STX',q?.status,'ageMs',Date.now()-q?.time);
           } catch { console.warn('::warning::No direct quote, withholding entries'); }
+          import {discoverBinance} from './radar-service/binance-universe.mjs';
+          const market=await discoverBinance({fetcher:probe});
+          const rows=market.contracts??[];
+          console.log('Binance USDT perpetuals',rows.length,'STX last age seconds',(Date.now()-rows.find(x=>x.symbol==='STXUSDT')?.at)/1000,'recent',rows.filter(x=>Date.now()-x.at<180000).length);
           JS
       - name: GAS 번들 생성·문법 검사
         run: node rich300/deploy/make-bundle.mjs
