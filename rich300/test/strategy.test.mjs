@@ -1,7 +1,7 @@
 // 추천 전략 가상 추적 엔진(순수): 진입·손절·익절·본전·트레일링·보수적 선후 판정·위험 한도. 가상 봉 데이터만 사용(네트워크·Telegram 없음).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sgyBuild, sgyRunBars, sgyNotes, sgyBarsFor, sgySummary, sgyRiskPct, STRAT } from '../lib/strategy.mjs';
+import { sgyBuild, sgyRunBars, sgyNotes, sgyBarsFor, sgySummary, sgyRiskPct, STRAT, sgyTargetNetR, sgyNewMessage } from '../lib/strategy.mjs';
 import { feedParseEntry } from '../lib/feed.mjs';
 
 const M = 900000, T0 = Date.UTC(2026, 9, 26, 3, 0), CLOSE = T0, VALID = CLOSE + 45 * 60000, START = CLOSE + 15 * 60000;
@@ -102,4 +102,19 @@ test('요약: 진입한 전략만 성적에 반영 · 미진입(만료·무효·
   const mk = (state, usdt, r, endedAt) => ({ sid: 'x' + Math.random(), state, endedAt, x: { result: usdt === null ? null : { usdt, r, pct: usdt / 300 } } });
   const sm = sgySummary([mk('STOP', -3, -1, T0), mk('DONE', 6, 2, T0), mk('EXPIRED', null, 0, T0), mk('INVALIDATED', null, 0, T0), mk('CANCELLED', null, 0, T0), { sid: 'a', state: 'TRACKING', x: {} }], T0 + 1000);
   assert.deepEqual([sm.total, sm.active, sm.ended, sm.entered, sm.notEntered, sm.wins, sm.losses], [6, 1, 5, 2, 3, 1, 1]); assert.equal(sm.winRate, 0.5); assert.equal(sm.usdt, 3); assert.equal(sm.r, 1); assert.equal(sm.todayUsdt, 3);
+});
+
+
+test('displayed net RR uses the tracked target and costs, not a different upstream target', () => {
+  for (const dir of ['LONG', 'SHORT']) {
+    const sign = dir === 'LONG' ? 1 : -1;
+    const p = { dir, stop: 100 - sign * 2, stages: [{ execPrice: 100 + sign * 0.05 }],
+      params: { feeBps: 5, stopSlipBps: 10 } };
+    const rr = sgyTargetNetR(p, 100 + sign * 2);
+    assert.ok(rr > 0 && rr < 1, String(rr));
+  }
+  const s = live({ rr1: 9.99, evidence: ['1H 구조', '1차 스윙 · 비용 포함 1:9.99'] });
+  const t = sgyNewMessage(s, { price: 2000, priceAt: CLOSE, now: CLOSE + 5 * 60000 });
+  assert.doesNotMatch(t, /9\.99/);
+  assert.match(t, /1차 진입 기준 TP1 비용 반영 0\.\d+R/);
 });
