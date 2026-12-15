@@ -147,7 +147,7 @@ test('비교 시뮬레이터: 가상 체결·같은 봉 손절 우선·손절 �
   const r = simulate(bars, 3, ev, [99, 98], {});
   assert.equal(r.kind, 'stop'); assert.deepEqual(r.addFilled, [true, true]); assert.equal(r.units, 3); assert.ok(r.net < 0); assert.equal(r.stopAfterAdd, true);
   const single = simulate(bars, 3, ev, [], {}); assert.equal(single.units, 1); assert.equal(single.kind, 'stop');
-  const s = summarize([r, single]); assert.equal(s.n, 2); assert.equal(s.double, 1); assert.equal(s.single, 1); assert.ok(mdd([-1, 1, -2]) === 2);
+  const s = summarize([r, single]); assert.equal(s.n, 2); assert.equal(s.triple, 1); assert.equal(s.single, 1); assert.ok(mdd([-1, 1, -2]) === 2);
   const ctx = { asOf: bars[3].t + M15, c15: bars, c1h: [], c4h: [] };
   assert.deepEqual(planFor('fixed', { dir: 'LONG', entry: 100, stop: 90 }, ctx), [97, 94]);
   assert.deepEqual(planFor('struct', { dir: 'LONG', entry: 100, stop: 97, atr: 1 }, ctx, {}), []);
