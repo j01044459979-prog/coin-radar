@@ -66,11 +66,12 @@ test('production scan pages, distinct callbacks, delivery records and replay iso
  const ctx={...f,Date:class extends Date{static now(){return now;}}};
  const kv={getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)};
  const tick={instId:'BTC-USDT-SWAP',ts:now,last:price,volCcy24h:100};
+ const cgDoc=()=>({name:'Binance (Futures)',tickers:[['BTC','bitcoin'],['ETH','ethereum']].map(([b,id])=>({base:b,symbol:b+'USDT',target:'USDT',contract_type:'perpetual',expired_at:null,coin_id:id,rwa_id:null,last_traded:now/1000,last:100}))}),cg=()=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify(cgDoc())});
  const env={storeEnv:()=>({}),http:{call:(method,p)=>{sent.push(p);return {status:200,body:{ok:true,result:{message_id:1}}};}}};
  Object.assign(f,{Utilities:{newBlob:b=>Buffer.from(b)},Date:ctx.Date,CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),getAll:()=>Object.fromEntries(cache),putAll:o=>Object.entries(o).forEach(([k,v])=>cache.set(k,v))})},
   PropertiesService:{getScriptProperties:()=>kv},rich300TgEnv_:()=>env,rich300WatchCanSend_:()=>true,
   rich300WatchJson_:r=>({code:'0',data:r}),storeCreate:(se,kind,s)=>saved.push(s),UrlFetchApp:{
-    fetch:url=>url.includes('instruments')?[{...tick,state:'live',instCategory:'1',ctType:'linear',settleCcy:'USDT'}]:[tick],
+    fetch:url=>url.includes('coingecko')?cg():url.includes('instruments')?[{...tick,state:'live',instCategory:'1',ctType:'linear',settleCcy:'USDT'}]:[tick],
     fetchAll:jobs=>jobs.map(j=>{
       const u=new URL(j.url),after=Number(u.searchParams.get('after'))||now;
       const page=rows.filter(b=>b.t<after).slice(-300).map(b=>[b.t,b.o,b.h,b.l,b.c,b.v,0,0,'1']);
@@ -120,4 +121,22 @@ test('oversized Fibonacci detail keeps buttons once and separates the chart',()=
  assert.deepEqual(calls.map(c=>c[0]),['sendMessage','sendPhoto']);
  assert.equal(calls[0][1].text,caption);assert.ok(calls[1][1].caption.length<=1024);
  assert.equal(calls[1][1].reply_markup.inline_keyboard.length,0);
+});
+
+test('Binance 선물 필터: 목록에 없는 종목·확인 실패는 신규 분석 안 함, 마지막 정상 목록은 30분만 사용',()=>{
+ const props=new Map(),kv={getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)};let mode='ok';
+ const doc=(extra=[])=>({name:'Binance (Futures)',tickers:[['BTC','bitcoin'],['ETH','ethereum'],...extra].map(([b,id])=>({base:b,symbol:b+'USDT',target:'USDT',contract_type:'perpetual',expired_at:null,coin_id:id,rwa_id:null,last_traded:now/1000,last:1}))});
+ Object.assign(f,{PropertiesService:{getScriptProperties:()=>kv},UrlFetchApp:{fetch:()=>mode==='fail'?{getResponseCode:()=>429,getContentText:()=>'{}'}:mode==='throw'?(()=>{throw Error('net');})():{getResponseCode:()=>200,getContentText:()=>JSON.stringify(doc([['SOL','solana']]))}}});
+ assert.deepEqual([...f.fibBinanceScope_(now)].sort(),['BTCUSDT','ETHUSDT','SOLUSDT']);
+ mode='fail';assert.deepEqual([...f.fibBinanceScope_(now+20*60000)].sort(),['BTCUSDT','ETHUSDT','SOLUSDT']);   // 20분: 마지막 정상 목록
+ assert.equal(f.fibBinanceScope_(now+31*60000).length,0);mode='throw';assert.equal(f.fibBinanceScope_(now+31*60000).length,0);   // 30분 초과: 신규 분석 중단
+ assert.equal(f.fibBinanceSymbols_({name:'Binance (Futures)',tickers:[]},now),null);                      // BTC/ETH 기준 없음
+ assert.equal(f.fibBinanceSymbols_({name:'Other',tickers:doc().tickers},now),null);
+ const d=doc([['SPOT','x']]);d.tickers.at(-1).contract_type='spot';d.tickers.push({...doc([['OLD','old']]).tickers.at(-1),last_traded:(now-2*3600000)/1000},{...doc([['DUP','a']]).tickers.at(-1)},{...doc([['DUP','b']]).tickers.at(-1)});
+ assert.deepEqual([...f.fibBinanceSymbols_(d,now)].sort(),['BTCUSDT','ETHUSDT']);                              // 현물·오래된·모호한 심볼 제외
+ const ticks=[{instId:'BTC-USDT-SWAP',ts:now,last:1,volCcy24h:1},{instId:'XYZ-USDT-SWAP',ts:now,last:1,volCcy24h:1}];
+ const ids=['BTC-USDT-SWAP','XYZ-USDT-SWAP'],cache=new Map();
+ Object.assign(f,{CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})},rich300WatchJson_:r=>({code:'0',data:r}),UrlFetchApp:{fetch:u=>u.includes('instruments')?ids.map(i=>({instId:i,state:'live',instCategory:'1',ctType:'linear',settleCcy:'USDT'})):ticks}});
+ assert.deepEqual(f.fibUniverse_(now,['BTCUSDT']).map(x=>x.instId),['BTC-USDT-SWAP']);
+ assert.equal(f.fibUniverse_(now,[]).length,0);
 });

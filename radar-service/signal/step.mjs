@@ -31,7 +31,7 @@ import { renderDonchianChart, donchianCaption } from './donchian-chart.mjs';
 import { evaluatePullback } from './pullback-alert.mjs';
 import { emaSetup, evaluateEmaPullback, EMA_PRIORITY } from './ema-pullback.mjs';
 import { evaluateFibPullback, applyFibGate } from './fib-pullback.mjs';
-import { candidateMessage, summaryLine } from './message.mjs';
+import { candidateMessage, summaryLine, strategyLabel, compactEntryCaption } from './message.mjs';
 import { r9Decorate, r9Caption } from './rich300.mjs';
 import { signalTransition } from './transition.mjs';
 import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
@@ -40,7 +40,6 @@ import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe
 import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
 import { scaleDecorate, scaleCaption } from './scale-decorate.mjs';
-import {referenceLines} from './price-chart.mjs';
 import { feedEnabled, feedEntryOf, feedInvalidatedOf, feedPush } from './feed.mjs';
 
 export const SETTLE_MS = 20000;            // 15분봉 마감 직후 거래소가 확정할 시간
@@ -668,13 +667,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         };
         const png = await x.m.redraw();
         if(x.m.scale?.reference){
-          const ev=x.i.event.ev, ref=x.m.scale.reference;
-          const caption=[x.i.symbol+' '+ev.dir+' · 진입 검토',
-            '3단계 분할 진입 관심가 (가격만)',
-            ...referenceLines(ref).slice(1,-1),
-            '상세 근거·유효시간은 이미지 확인 · 추격 금지',
-            '가격 도달만으로 추가 진입 금지 · 실제 체결 아님'].join('\n');
-          x.m.photo={png,caption};
+          const ev=x.i.event.ev, full=compactEntryCaption(x.i.symbol,ev,{gate:x.gate,btc:x.btc,preview:gateMode==='preview'});
+          const rows=full.split('\n'), caption=r9Caption(full,x.m);
+          // Keep machine-readable R9 line with its record buttons, even under the caption budget: fall back to the essentials.
+          x.m.photo={png,caption:caption??r9Caption([rows[0],rows[1],rows[2],rows[5]??rows[4],rows.at(-1)].filter(Boolean).join('\n'),x.m)??[rows[0],rows[1]].join('\n')};
           continue;
         }
         const baseCaption = signalCaption(x.i.symbol, x.i.event.ev, { now, btc: x.btc, detailed: true });

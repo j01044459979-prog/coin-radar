@@ -51,6 +51,28 @@ export function wrapEntry(line) {
 }
 
 /** Explanation uses only recorded confirmed candle facts; no inferred retest or probability. */
+// 이미지가 담는 가격·손익률·세 가지 이유와 겹치지 않게, 본문에는 구체적 판단 근거·거래량·BTC 환경·비용 반영 손익비·무효화 조건만 둔다.
+export function compactEntryCaption(symbol, ev, { gate = null, btc = null, preview = false } = {}) {
+  const lines = entryExplanation(ev), pick = re => lines.find(x => re.test(x)), cutTo = (t, n) => { const a = [...String(t).replace(/\s+/g, ' ').trim()]; return a.length > n ? a.slice(0, n - 1).join('') + '…' : a.join(''); };
+  const strip = (t, re) => String(t || '').replace(re, '');
+  const dirWhy = strip(pick(/^왜 (LONG|SHORT): /), /^왜 (LONG|SHORT): /), nowWhy = strip(pick(/^왜 지금: /), /^왜 지금: /);
+  const volLine = pick(/^(?!왜 ).*(거래대금|거래량)/), rr1 = ev.t1?.structure ? ev.t1.netPayoff : ev.t1?.net, rr2 = ev.t2 ? (ev.t2.structure ? ev.t2.netPayoff : ev.t2.net) : null;
+  const sign = v => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+  const btcPart = btc && (btc.trend4h || Number.isFinite(btc.btc1hPct)) ? 'BTC 4H ' + (btc.trend4h ?? '확인 불가') + (Number.isFinite(btc.btc1hPct) ? ' · 1H ' + sign(btc.btc1hPct) : '') : null;
+  const gatePart = gate && Number.isFinite(gate.score) ? 'BTC 환경 ' + gate.score + '/100' + (preview ? ' (실험)' : '') : null;
+  const invalid = strip(pick(/^정식 무효: /), /^정식 무효: /);
+  const deadline = new Date(ev.validUntil + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ');
+  return [
+    (ev.dir === 'LONG' ? '🟢' : '🔴') + ' 진입 검토 ' + ev.dir + ' | ' + String(symbol).replace(/USDT$/, ''),
+    '전략: ' + strategyLabel(ev) + ' · 유효 ~' + deadline + ' KST',
+    '판단: ' + cutTo([dirWhy, nowWhy].filter(Boolean).join(' / ') || '상세 근거 미수집', 150),
+    '거래량·시장: ' + cutTo(volLine || (Number.isFinite(ev.volRel) ? '거래량 ' + ev.volRel.toFixed(2) + '배' : '거래량 미확인'), 60) + ' · ' + (btcPart || gatePart || 'BTC 환경 미확인') + (btcPart && gatePart ? ' · ' + gatePart : ''),
+    ...(Number.isFinite(rr1) ? ['비용 반영 손익비 1차 ' + rr1.toFixed(2) + 'R' + (Number.isFinite(rr2) ? ' · 2차 ' + rr2.toFixed(2) + 'R' : '') + ' (최소 기준 충족)'] : []),
+    '무효화: ' + cutTo(invalid || '15m 종가 손절선 이탈 · 유효시간 경과', 90),
+    '가격·근거 세부는 이미지 확인 · 2·3차 구조 재확인 · 추격 금지 · 실제 체결 아님',
+  ].join('\n');
+}
+export const WHY_STOCK_PREFIX = '왜 이 종목: ';   // 차트 모듈(글꼴 부분집합 시험 대상)이 한글 리터럴을 직접 쓰지 않도록 여기서 내보낸다
 export function entryExplanation(ev) {
   const r=ev.entryReason, L=ev.dir==='LONG', direction=L?'상승':'하락';
   const p=x=>Number.isFinite(x)&&x>0?String(Number(fmtPrice(x))):'미확인';

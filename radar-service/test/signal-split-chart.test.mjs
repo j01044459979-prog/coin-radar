@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateSignal } from '../signal/evaluate.mjs';
-import { buildSignalSvg, renderSignalChart, planView, SIGNAL_CHART } from '../signal/chart.mjs';
+import { buildSignalSvg, renderSignalChart, planView, SIGNAL_CHART, compactEntryReasons } from '../signal/chart.mjs';
 import { scalePlanFor, scaleDecorate } from '../signal/scale-decorate.mjs';
 import { splanBuild } from '../signal/scale.mjs';
 import { signalStep } from '../signal/step.mjs';
@@ -122,27 +122,48 @@ test('발송 경로: 계획 계산 불가(예: 평가액 설정이 비정상 →
   await signalStep(r.args); assert.equal(seen.length, 1); assert.ok(seen[0][3].plan === undefined || seen[0][3].plan.status === 'ok');
 });
 
-test('테스트 발송 CLI(--dry): LONG·SHORT 모두 3단계 계획 PNG 를 만들고 Telegram 을 호출하지 않는다', needPng, async () => {
+test('테스트 발송 CLI(--dry): LONG·SHORT 모두 가격 전용 3단계 PNG·본문을 만들고 Telegram 을 호출하지 않는다', needPng, async () => {
   const { execFileSync } = await import('node:child_process'), { mkdtempSync, readFileSync } = await import('node:fs'), { tmpdir } = await import('node:os');
   const dir = mkdtempSync(`${tmpdir()}/chart-`);
   for (const d of ['LONG', 'SHORT']) {
     const out = `${dir}/${d}.png`, log = execFileSync(process.execPath, [new URL('../signal/chart-test-cli.mjs', import.meta.url).pathname, '--dir', d, '--dry', '--out', out], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
-    assert.match(log, /계획 3단계/); assert.match(log, /테스트 · 가상 데이터 · 매매 금지/); const png = readFileSync(out); assert.deepEqual([...png.subarray(0, 4)], PNG); assert.equal(png.readUInt32BE(20), SIGNAL_CHART.H);
+    assert.match(log, /분할 진입 3단계\(가격만\)/); assert.match(log, /테스트 · 가상 데이터 · 매매 금지/); const png = readFileSync(out); assert.deepEqual([...png.subarray(0, 4)], PNG); assert.ok(png.readUInt32BE(20) >= 1320);
+    const cap = readFileSync(out + '.caption.txt', 'utf8'); assert.ok([...cap].length <= 1000); assert.match(cap, new RegExp('진입 검토 ' + d)); assert.match(cap, /테스트 · 가상 데이터 · 매매 금지/); assert.doesNotMatch(cap, /평가액|증거금|비중|레버리지/);
   }
 });
 
-// Price-only mode: all entry reference levels and full rationale stay in one image,
+// Price-only mode: reference levels and only three concise reasons stay in one image,
 // not in an overflowing caption; no assigned quantities or assumed average.
-test('price-only image contains all entry lines, split prices and detailed rationale',()=>{
+test('price-only image preserves the compact split-price chart and three reason rows',()=>{
  for(const {ev,c15} of [mkL(),mkS()]){
   const d=scaleDecorate({kind:'candidate',text:'t',plain:'t'},SYM,ev,{RADAR_PRICE_ONLY:'on'});
   const svg=buildSignalSvg(SYM,ev,c15,{reference:d.scale.reference});
-  for(const k of ['1차 진입','2차 진입','3차 진입','3단계 분할 진입 관심가','상세 진입 판단','왜 이 종목','왜 지금','정식 무효'])assert.ok(svg.includes(k),k);
-  assert.doesNotMatch(svg,/평가액|총 증거금|예상 평균 진입가/);
+  for(const k of ['E1','E2','E3','3단계 분할 진입 관심가','진입이유','손절설정이유','익절설정이유'])assert.ok(svg.includes(k),k);
+  assert.doesNotMatch(svg,/평가액|총 증거금|예상 평균 진입가|상세 진입 판단|왜 이 종목/);assert.match(svg,/height="13[0-9]{2}"/);
  }
 });
 test('price-only candidate with lengthy rationale sends photo first and keeps buttons',async()=>{
  const photos=[],seen=[];
  const r=mkRun({RADAR_PRICE_ONLY:'on',RADAR_RICH300_BUTTONS:'on'},{renderChart:async(sym,ev,bars,o)=>{seen.push(o);return Buffer.from([...PNG,1,2]);},sendPhoto:async(png,caption,o)=>photos.push({caption,o})});
- const out=await signalStep(r.args);assert.equal(out.photoSent,1);assert.equal(photos.length,1);assert.equal(r.sd.sent.length,0);assert.equal(seen[0].reference.rows.length,3);assert.ok([...photos[0].caption].length<=1000);assert.match(photos[0].caption,/3차/);assert.ok(photos[0].o?.markup);
+ const out=await signalStep(r.args);assert.equal(out.photoSent,1);assert.equal(photos.length,1);assert.equal(r.sd.sent.length,0);assert.equal(seen[0].reference.rows.length,3);assert.ok([...photos[0].caption].length<=1000);for(const re of [/진입 검토 (LONG|SHORT) \|/,/전략: /,/유효 ~/,/판단: /,/거래량·시장: /,/비용 반영 손익비 1차 /,/무효화: /,/R9 v1/])assert.match(photos[0].caption,re);assert.doesNotMatch(photos[0].caption,/손절설정이유|익절설정이유|E1|금액|비중|레버리지/);assert.ok(photos[0].o?.markup);process.env.PRINT_CAPTION&&console.log(photos[0].caption);
+});
+
+test('compact price-only PNG renders for both directions',needPng,async()=>{
+ for(const {ev,c15} of [mkL(),mkS()]){
+  const d=scaleDecorate({kind:'candidate',text:'t',plain:'t'},SYM,ev,{RADAR_PRICE_ONLY:'on'});
+  const png=await renderSignalChart(SYM,ev,c15,{reference:d.scale.reference});
+  assert.deepEqual([...png.subarray(0,4)],PNG);assert.ok(png.readUInt32BE(20)>=1320&&png.readUInt32BE(20)<=1480);
+ }
+});
+
+test('compact reasons: 최대 2줄, 숫자 중간에서 자르지 않고 가격·손익률이 이미지 값과 일치',()=>{
+ for(const {ev,c15} of [mkL(),mkS()]){
+  const long={...ev,stopReason:'4H 반전 봉과 직전 스윙 저점 아래 구조 무효선 2.145 + ATR 완충 및 추가 확인 조건 다수',evidence:['15분 거래량 돌파 확정 종가 · 1H 박스 상단 2.2033 재시험 후 유지 · 4H 추세 동행 · 추가 설명이 아주 길게 이어지는 경우']};
+  const r=compactEntryReasons(long);assert.equal(r.length,3);
+  for(const x of r){assert.ok(x.lines.length>=1&&x.lines.length<=2,x.label);assert.ok(x.lines.every(l=>l.length>0));assert.doesNotMatch(x.lines.join(''),/\d…/);}
+  const d=scaleDecorate({kind:'candidate',text:'t',plain:'t'},SYM,long,{RADAR_PRICE_ONLY:'on'}),ref=d.scale.reference,svg=buildSignalSvg(SYM,long,c15,{reference:ref}),s=long.dir==='LONG'?1:-1;
+  const pct=(p)=>((p-ref.rows[0].price)*s/ref.rows[0].price*100);
+  assert.ok(svg.includes('SL '),'SL');for(const t of ref.targets)assert.ok(svg.includes(t.firstPct>=0?'+'+t.firstPct.toFixed(2)+'%':t.firstPct.toFixed(2)+'%'),'TP pct');
+  for(const t of ref.targets)assert.ok(Math.abs(t.firstPct-pct(t.price))<0.01,'TP 손익률 재계산');assert.ok(Math.abs(ref.firstStop-pct(ref.stop))<0.01,'SL 손익률 재계산');
+ }
 });
