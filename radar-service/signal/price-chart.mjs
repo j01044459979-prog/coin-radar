@@ -1,5 +1,6 @@
 // Price-only reference plan. No allocation or assumed average shown to users.
 import {C,esc,renderPng} from '../chart.mjs';
+import {verifiedPrice} from './rich300.mjs';
 export const priceFmt=n=>Number(n.toPrecision(9)).toString();
 export const signedPct=n=>(n>=0?'+':'-')+Math.abs(n).toFixed(2)+'%';
 // extras: buildEntryPlan 이 만든 구조 기반 추가 진입 [{price,basis}]. 고정 비율·보간은 없다. 없으면 E1 하나뿐인 단일 진입.
@@ -27,6 +28,7 @@ export function referenceLines(p){
 }
 export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,strategy='',reasons=[],test=false}={}){
  if(!p||!Array.isArray(bars)||bars.length<20||!Number.isFinite(closeAt))throw Error('missing chart data');
+ const fmt=p.net?n=>verifiedPrice(n)??priceFmt(n):priceFmt;
  const a=bars.slice(-48),step=tf==='4H'?14400000:900000;
  if(a.at(-1).t+step!==closeAt||a.some((b,i)=>![b.o,b.h,b.l,b.c].every(x=>Number.isFinite(x)&&x>0)||b.h<Math.max(b.o,b.c)||b.l>Math.min(b.o,b.c)||(i&&b.t-a[i-1].t!==step)))throw Error('bad confirmed bars');
  const levels=[...p.rows.map((x,i)=>({key:'E'+(i+1),v:x.price,c:C.entry})),{key:'SL',v:p.stop,c:C.stop},...p.targets.map((x,i)=>({key:'TP'+(i+1),v:x.price,c:C.tp}))];
@@ -45,21 +47,21 @@ export function buildReferenceSvg(symbol,p,bars,{tf='15m',closeAt,validUntil,str
  for(const [i,b] of a.entries()){const x=28+(i+.5)*cw,c=b.c>=b.o?C.up:C.down;add(`<line x1="${x}" x2="${x}" y1="${y(b.h)}" y2="${y(b.l)}" stroke="${c}" stroke-width="2"/><rect x="${x-cw*.3}" y="${Math.min(y(b.o),y(b.c))}" width="${cw*.6}" height="${Math.max(2,Math.abs(y(b.o)-y(b.c)))}" fill="${c}"/>`);}
  levels.sort((a,b)=>y(a.v)-y(b.v));for(let i=0;i<levels.length;i++)levels[i].ty=Math.max(y(levels[i].v),i?levels[i-1].ty+34:185);
  for(let i=levels.length-1;i>=0;i--)levels[i].ty=Math.min(levels[i].ty,i<levels.length-1?levels[i+1].ty-34:660);
- for(const l of levels){add(`<path d="M24 ${y(l.v)} H850 L865 ${l.ty}" stroke="${l.c}" stroke-width="2" fill="none" stroke-dasharray="6 4"/>`);t(870,l.ty+7,l.key+' '+priceFmt(l.v),22,l.c);}
+ for(const l of levels){add(`<path d="M24 ${y(l.v)} H850 L865 ${l.ty}" stroke="${l.c}" stroke-width="2" fill="none" stroke-dasharray="6 4"/>`);t(870,l.ty+7,l.key+' '+fmt(l.v),22,l.c);}
  // 단일 진입이면 표 없이 E1·손절만, 2·3분할이면 존재하는 단계만 표로 보여 준다(없는 단계의 줄·선은 만들지 않는다).
  const n=p.rows.length;let cy=720;
  t(24,cy,'매매 방식: '+modeText(p),33);cy+=46;
  if(n===1){
-  t(24,cy,'1차 진입 '+priceFmt(p.rows[0].price),28,C.entry);cy+=44;
+  t(24,cy,'1차 진입 '+fmt(p.rows[0].price),28,C.entry);cy+=44;
   if(p.net)t(24,cy,'바이낸스 선물 · '+p.limit,26,C.muted);
   else t(24,cy,'추가 진입: 유효한 '+(p.dir==='LONG'?'지지':'저항')+' 구간 미확인',26,C.muted);cy+=46;
  }else{
   t(24,cy,'단계',24,C.muted);t(180,cy,'진입가',24,C.muted);t(500,cy,'손절 기준',24,C.muted);t(825,cy,'손절폭',24,C.muted);cy+=45;
-  p.rows.forEach((x,i)=>{t(24,cy,'E'+(i+1),28,C.entry);t(180,cy,priceFmt(x.price),28);t(500,cy,priceFmt(p.stop),28);t(825,cy,signedPct((p.stop-x.price)*(p.dir==='LONG'?1:-1)/x.price*100),28,C.stop);cy+=48;});
+  p.rows.forEach((x,i)=>{t(24,cy,'E'+(i+1),28,C.entry);t(180,cy,fmt(x.price),28);t(500,cy,fmt(p.stop),28);t(825,cy,signedPct((p.stop-x.price)*(p.dir==='LONG'?1:-1)/x.price*100),28,C.stop);cy+=48;});
   cy+=2;
  }
- t(24,cy,'SL '+priceFmt(p.stop)+'  |  1차 '+signedPct(p.firstStop),28,C.stop);cy+=44;
- p.targets.forEach((x,i)=>{t(24,cy,'TP'+(i+1)+' '+priceFmt(x.price)+'  |  1차 '+signedPct(x.firstPct)+(p.net?'   |   비용 반영 '+p.net[i].toFixed(2)+'R':''),28,C.tp);cy+=44;});
+ t(24,cy,'SL '+fmt(p.stop)+'  |  1차 '+signedPct(p.firstStop),28,C.stop);cy+=44;
+ p.targets.forEach((x,i)=>{t(24,cy,'TP'+(i+1)+' '+fmt(x.price)+'  |  1차 '+signedPct(x.firstPct)+(p.net?'   |   비용 반영 '+p.net[i].toFixed(2)+'R':''),28,C.tp);cy+=44;});
  if(!p.targets.length){t(24,cy,'TP: 20-bar channel exit / no fixed %',28,C.tp);cy+=44;}
  if(brief.length){
   add('<rect x="20" y="'+topY+'" width="1040" height="'+panelH+'" rx="12" fill="'+C.panel+'"/>');

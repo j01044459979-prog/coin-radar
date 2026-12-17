@@ -5,7 +5,7 @@ import {renderPng} from '../chart.mjs';
 import {writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 export const at=Date.UTC(2026,11,15,13);
-export function fixture({dir='LONG',adds=[],opposed=false,volume=200,missing=false,quote={},target=.196,second=null}={}){
+export function fixture({dir='LONG',adds=[],opposed=false,volume=200,missing=false,quote={},target=.196,second=null,strategy='ind-squeeze',riskAtr=4.1}={}){
  const sign=dir==='LONG'?1:-1,entry=.1887,price=p=>Number((entry+sign*(p-entry)).toFixed(6));
  const bars=ms=>Array.from({length:60},(_,i)=>{
   const point=k=>entry-sign*((59-k)*.000065+(k===59?0:.001+(.00072*Math.sin(k*.52)+.00031*Math.cos(k*1.53))*Math.min(1,(59-k)/12)));
@@ -14,7 +14,7 @@ export function fixture({dir='LONG',adds=[],opposed=false,volume=200,missing=fal
   return {o,c,l:Math.min(o,c)-.00015,h:Math.max(o,c)+.00012,v:i===59?volume:100,t:Math.floor(at/ms)*ms-(60-i)*ms};
  });
  const m=bars(900000);
- const ev={status:'CANDIDATE',strategy:'ind-squeeze',dir,score:60,entry,stop:price(.1846),riskAbs:.0041,riskAtr:4.1,
+ const ev={status:'CANDIDATE',strategy,dir,score:60,entry,stop:price(.1846),riskAbs:.0041,riskAtr,
   t1:{structure:true,price:price(target),source:'4H 스윙 고점 (가상)'},t2:second,
   triggerCloseT:at,triggerT:at-900000,validUntil:at+2700000,volRel:volume/100,
   evidence:['15분 압축 상단 돌파 후 종가 확인'],stopReason:'1H 압축 구간 하단 이탈'};

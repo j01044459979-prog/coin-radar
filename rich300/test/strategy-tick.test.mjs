@@ -188,7 +188,7 @@ test('LONG/SHORT 1–3 stages, cost, opposing trends, missing data, divergence a
   assert.equal(fixture({dir,opposed:true,adds}).plan.ref.rows.length,1);
  }
  for(const opts of [{missing:true},{target:.1928},{quote:{other:.19}},{quote:{status:'HALT'}},{quote:{time:stxAt-31000}}])assert.equal(fixture(opts).plan,null);
- assert.equal(fixture({quote:{ask:.1887}}).plan.ref.limit,'즉시 체결 가능');
+ assert.match(fixture({quote:{ask:.1887}}).plan.ref.limit,/호가상 즉시 체결 가능\(미체결\)/);
  assert.equal(fixture({adds:[{price:.187,basis:''}],second:{price:.2}}).plan.ref.rows.length,1);
  assert.equal(fixture({second:{price:.2}}).plan.ev.t2,null);
  assert.equal(fixture({second:{structure:true,price:.2,source:'4H'}}).plan.ev.t2.price,.2);
@@ -197,7 +197,21 @@ test('LONG/SHORT 1–3 stages, cost, opposing trends, missing data, divergence a
 test('Binance futures recent trades are references only, never reported as a resting book',()=>{
  const q={source:'coingecko-binance-futures',last:.1888,time:stxAt-60000};
  assert.match(fixture({quote:q}).plan.ref.limit,/호가 확인 필요/);
- assert.match(fixture({quote:{...q,last:.1886}}).plan.ref.limit,/즉시 체결 가능/);
+ assert.match(fixture({quote:{...q,last:.1886}}).plan.ref.limit,/간접 최근가 .*호가 확인 필요/);
+ assert.doesNotMatch(fixture({quote:{...q,last:.1886}}).plan.ref.limit,/즉시 체결/);
  assert.equal(fixture({quote:{...q,time:stxAt-300001}}).plan,null);
  assert.equal(fixture({quote:{...q,last:.1901}}).plan,null);
+});
+
+test('production radar-delivered paper events are stored without Telegram or stale retry',()=>{
+ const {plan}=fixture(),w=world();w.env.radarDelivered=true;
+ w.now=stxAt+60000;w.feedRaw=signFeed([feedEntryOf('STXUSDT',plan.ev,{now:w.now})],{ts:w.now});
+ w.tick();assert.equal(w.rows()[0].state,'WAIT_ENTRY');
+ const old=w.market;
+ w.market=sym=>({...old(sym),price:.1887,priceAt:w.now-1000,
+   bars1h:bars(100,{start:.18,drift:.0005,step:H,now:Math.floor(w.now/H)*H}),
+   bars4h:bars(100,{start:.18,drift:.0005,step:4*H,now:Math.floor(w.now/(4*H))*4*H}),
+   bars15m:[{t:stxAt+M,o:.189,h:.19,l:.188,c:.1888,v:10}]});
+ w.now=stxAt+2*M+60000;w.tick();
+ assert.ok(w.rows()[0].x.events.some(e=>e.type==='ENTRY'));assert.equal(w.sends.length,0);
 });

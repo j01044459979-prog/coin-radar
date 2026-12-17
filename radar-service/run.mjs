@@ -21,7 +21,7 @@ import { runShock } from './signal/shock.mjs';
 import { updateMoveAudit } from './signal/move-audit.mjs';
 import { runRotation } from './signal/rotation-daily.mjs';
 import { createDigest } from './signal/digest.mjs';               // 관찰 알림 1시간 통합(RADAR_WATCH_DIGEST, 기본 on)
-import { quietMode, mutedSender, focusAlerts } from './quiet.mjs';          // P1: RADAR_TELEGRAM_QUIET(기본 off)
+import { quietMode, mutedSender, focusAlerts, quietHoursKst } from './quiet.mjs';          // P1: RADAR_TELEGRAM_QUIET(기본 off)
 
 // 모드: --preview(수집·출력만) | --once(1회 실행, GitHub Actions용) | --telegram-test(연결 확인 메시지 1건) | 기본(상시 루프)
 const args = new Set(process.argv.slice(2));
@@ -148,7 +148,7 @@ if (args.has('--gate')) {
     try {
       const mode = process.env.RADAR_SHOCK || 'on';
       const r = await runShock({state,snapshot,now:Date.now(),send:sendRaw,save,
-        mode:mode==='on' && quietMode(process.env) ? 'paper' : mode});
+        mode:mode==='on' && (quietMode(process.env)||quietHoursKst(Date.now())) ? 'paper' : mode});
       console.log('SHOCK '+JSON.stringify(r));
     } catch { console.log('SHOCK isolated error'); }
   };

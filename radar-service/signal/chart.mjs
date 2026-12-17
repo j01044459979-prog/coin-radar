@@ -135,7 +135,7 @@ export function compactEntryReasons(ev,reference=null){
   return out;
  };
  const entry=entryExplanation(ev),why=entry.find(x=>x.startsWith(WHY_STOCK_PREFIX))?.slice(WHY_STOCK_PREFIX.length);
- const vol=Number.isFinite(ev.volRel)?' · 거래량 '+ev.volRel.toFixed(2)+'배':'';
+ const vol=Number.isFinite(ev.volRel)?' · 15분 거래대금 '+ev.volRel.toFixed(2)+'배':'';
  const primary=flat(ev.evidence?.[0]??why??'상세 근거 미확인')+vol;
  const stop=flat(ev.stopReason??entry.find(x=>x.startsWith('손절 근거: '))?.slice('손절 근거: '.length)??'설정 근거 미확인');
  const target='TP1 '+flat(ev.t1?.source)+(ev.t2?' / TP2 '+flat(ev.t2.source):ev.snapshot?'':' / TP2 미확정');

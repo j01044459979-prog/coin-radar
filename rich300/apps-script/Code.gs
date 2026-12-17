@@ -3608,7 +3608,7 @@ function sgyBuild(fe, { now, activeMargin = 0, dayPnl = 0, activeCount = 0, stag
   const base = { sid: fe.sid, symbolId: fe.symbolId, dir: fe.dir, createdAt: now, updatedAt: now, score: fe.score === null ? undefined : fe.score, entry: String(fe.entry), stop: String(fe.stop) };
   const x0 = { recAt: nullishOr(fe.createdAt, fe.closeT), arrivedAt: now, validUntil: fe.validUntil, closeT: fe.closeT, triggerT: fe.triggerT, startT: 0, lastBarT: 0, fills: [], legs: [], events: [], stopPrice: fe.stop, stopKind: 'initial', rr1: fe.rr1, ref1: fe.ref1, ref2: fe.ref2, evidence: fe.evidence, volRel: fe.volRel, btcAlign: fe.btcAlign, costPct: fe.costPct, kind: 'virtual' };
   const cancel = (reason, notify, plan) => ({ ok: false, reason, notify: notify && !sgyVirtualCapitalOnly(reason), s: { ...base, state: 'CANCELLED', endedAt: now, x: { ...x0, reason, ...(plan ? { plan } : {}) } } });
-  if (now > fe.validUntil) return cancel('expired-on-arrival', now - fe.closeT <= 3 * 3600000);      // 아주 늦게 도착한 오래된 추천은 조용히 기록만
+  if (now >= fe.validUntil) return cancel('expired-on-arrival', now - fe.closeT <= 3 * 3600000);      // 아주 늦게 도착한 오래된 추천은 조용히 기록만
   if (activeCount >= STRAT.maxActive) return cancel('too-many-active', true);
   if (dayPnl <= -STRAT.dayLossPct * STRAT.equity) return cancel('day-loss-limit', true);
   const riskPct = sgyRiskPct(fe.score), params = { riskPct };
@@ -3694,7 +3694,7 @@ function sgyRunBars(s0, bars, now) {
     x.lastBarT = b.t;
     const note = b.coarse ? { coarse: true } : undefined;
     let entered = sgyEnteredOf(x) > 0, filledNow = false;
-    if (!entered && b.t >= x.validUntil) { sgyFinish(s, 'EXPIRED', x.validUntil, 'entry-window-passed'); events.push(sgyEv(x, 'EXPIRED', x.validUntil, undefined)); break; }
+    if (!entered && b.t + b.dur > x.validUntil) { sgyFinish(s, 'EXPIRED', x.validUntil, 'entry-window-passed'); events.push(sgyEv(x, 'EXPIRED', x.validUntil, undefined)); break; }
     // 진입·추가 진입(사전 지정 가격에 닿을 때만). 취소 조건(TP 이후·구조 이탈·허용 시간 경과)이 생기면 아직 안 채워진 *모든 뒤 단계*를 함께 취소한다 — 앞 단계가 빠졌는데 뒤 단계만 남는 모순을 만들지 않는다.
     const cancelFrom = (n0, reason) => { const made = []; for (const st2 of plan.stages) if (st2.n >= n0 && !x.fills.some(fl => fl.n === st2.n) && !x.events.some(e => e.type === 'ADD_CANCEL' && e.n === st2.n)) { const e2 = sgyEv(x, 'ADD_CANCEL', b.t, st2.price, { n: st2.n, reason: st2.n === n0 ? reason : (reason + '+') }); events.push(e2); made.push(e2); } const sn = sgySnap(s); for (const e2 of made) e2.snap = sn; };
     for (const st of plan.stages) {
@@ -3746,6 +3746,10 @@ function sgyRunBars(s0, bars, now) {
     if (b.t + b.dur - nullishOr(x.entryAt, b.t) > STRAT.maxTrackMs) { sgyFinish(s, 'EXPIRED', b.t + b.dur, 'max-track-time', b.c); events.push(sgyEv(x, 'EXPIRED', b.t + b.dur, b.c, { reason: 'max-track-time' })); break; }
     x.lastClose = b.c;
   }
+  if (s.state==='WAIT_ENTRY' && now>=x.validUntil && sgyEnteredOf(x)===0) {
+    sgyFinish(s,'EXPIRED',x.validUntil,'entry-window-passed');
+    events.push(sgyEv(x,'EXPIRED',x.validUntil,undefined));
+  }
   if (s.state === 'ENTRY_TRIGGERED' && events.every(e => e.type !== 'ENTRY')) s.state = 'TRACKING'; else if (s.state === 'TP2' && events.every(e => e.type !== 'TP2')) s.state = 'TRAILING';
   s.updatedAt = now;
   return { s, events };
@@ -3763,6 +3767,7 @@ function sgyBarsFor(market, lastBarT, startT, now) {
 function sgyNotes(s, { price, market, now }, ns) {
   const x = s.x, plan = x.plan, sg = splanSign(s.dir), R = plan.R, out = [], armed = ns.armed || (ns.armed = {}), last = ns.last || (ns.last = {});
   if (s.state === 'WAIT_ENTRY') {
+    if(now>=x.validUntil)return out;
     const d = (price - plan.stages[0].price) * sg;                                                // >0 이면 진입가보다 유리한 쪽(눌림 전)
     if (armed.entryNear === undefined) armed.entryNear = d > STRAT.nearEntryR * R;                  // 처음 볼 때 이미 가까우면 '접근' 알림 없이 소진(신규 추천 메시지에 이미 현재가가 있다)
     else if (d > STRAT.nearEntryR * R) armed.entryNear = true;
@@ -3945,7 +3950,7 @@ function strategyTick(env) {
       let dayPnl = [...rows.values()].filter(r => STRAT_ENDED.includes(r.state) && r.x.result && kstDayOf(r.endedAt) === day).reduce((a, r) => a + r.x.result.usdt, 0);
       for (const fe of cands) {
         if (rows.has(fe.sid)) continue; if (out.created + out.cancelled >= STRAT.maxNewPerTick) break;
-        const margin = activeRows.reduce((a, r) => a + (r.x.plan ? r.x.plan.totalMargin : 0), 0), expiredNow = now > fe.validUntil;
+        const margin = activeRows.reduce((a, r) => a + (r.x.plan ? r.x.plan.totalMargin : 0), 0), expiredNow = now >= fe.validUntil;
         let stage = null;
         if (!expiredNow && !fe.snapshot) {                                                                                  // 분할 가격은 시장 구조로 산출·검증한다 — 시세를 못 받으면 만들지 않고 다음 실행으로 미룬다(구조 검증 없는 분할 금지)
           const m = getMarket(fe.symbolId); if (!m) { out.deferred = (out.deferred || 0) + 1; continue; }
@@ -3965,10 +3970,10 @@ function strategyTick(env) {
     if (s0.state === 'CANCELLED' && sgyVirtualCapitalOnly(s0.x.reason)) continue;
     const ns = wLoadState(kv, s0.sid), nsRaw = JSON.stringify(ns), msgs = [];
     if(env.radarDelivered || s0.x.snapshot){
-      for(const key of Object.keys(ns.sent))if(/^(NEW|CANCEL):/.test(key))delete ns.sent[key];
+      for(const key of Object.keys(ns.sent))if(env.radarDelivered||/^(NEW|CANCEL):/.test(key))delete ns.sent[key];
       if(s0.state==='CANCELLED'){if(live && JSON.stringify(ns)!==nsRaw)wSaveState(kv,s0.sid,ns);continue;}
     }
-    const push = (ev, text, level) => msgs.push({ key: ev.key || `${ev.type}:${s0.sid}${ev.n ? ':' + ev.n : ''}${ev.at ? ':' + ev.at : ''}`, sid: s0.sid, level, text });
+    const push = (ev, text, level) => !env.radarDelivered && !(now>=s0.x.validUntil && ['ENTRY_NEAR','NEW'].includes(ev.type)) && msgs.push({ key: ev.key || `${ev.type}:${s0.sid}${ev.n ? ':' + ev.n : ''}${ev.at ? ':' + ev.at : ''}`, sid: s0.sid, level, text });
     let s = s0;
     if (s0.state === 'CANCELLED') {                                                                   // 위험 한도로 제외된 전략: 안내 1회
       if (s0.pendingNotice || (live && !ns.sent[`CANCEL:${s0.sid}`] && now - s0.createdAt < STRAT.retryNoteMs && (s0.x.reason !== 'expired-on-arrival' || now - s0.x.closeT <= 3 * 3600000))) { push({ key: `CANCEL:${s0.sid}`, type: 'CANCEL' }, sgyCancelMessage(s0, now), 'info'); }
@@ -3980,7 +3985,7 @@ function strategyTick(env) {
         if (live) { try { sgyPersist(se, s0, s); } catch (e_) { out.persistError = (out.persistError || 0) + 1; continue; } }
         out.events++; // Pre-entry invalidation is recorded silently; no Telegram notice.
       } else if (s0.state === 'CANDIDATE') {
-        if (now > s0.x.validUntil) { s = { ...JSON.parse(JSON.stringify(s0)), state: 'EXPIRED', endedAt: now, updatedAt: now }; s.x.reason = 'not-delivered'; if (live) sgyPersist(se, s0, s); out.ended++; }
+        if (now >= s0.x.validUntil) { s = { ...JSON.parse(JSON.stringify(s0)), state: 'EXPIRED', endedAt: now, updatedAt: now }; s.x.reason = 'not-delivered'; if (live) sgyPersist(se, s0, s); out.ended++; }
         else if(env.radarDelivered){
           s=JSON.parse(JSON.stringify(s0));s.state='WAIT_ENTRY';s.updatedAt=now;
           s.x.startT=Math.ceil(now/STRAT.barMs)*STRAT.barMs;
@@ -4006,7 +4011,7 @@ function strategyTick(env) {
     }
     if (!live || !msgs.length) { if (live && JSON.stringify(ns) !== nsRaw) wSaveState(kv, s0.sid, ns); for (const mm of msgs) out.preview.push(mm.text.split('\n')[0]); continue; }
     const st = ns; st.sent = { ...ns.sent };
-    for (const k of Object.keys(st.sent)) if (/^(?:INVALIDATED|TREND_INVALID):/.test(k)) delete st.sent[k];
+    for (const k of Object.keys(st.sent)) if (/^(?:INVALIDATED|TREND_INVALID):/.test(k) || (now>=s0.x.validUntil && /^(?:ENTRY_NEAR|NEW):/.test(k))) delete st.sent[k];
     for (const mm of msgs) { const r = wDeliver(env2, st, mm, mm.text, now); if (r === 'sent') out.sent++; else if (r === 'failed') out.failed++; else if (r === 'capped') out.capped++; }
     for (const [k, rec] of Object.entries(st.sent)) if (rec.st === 'failed' && now >= rec.next && !msgs.some(e => e.key === k)) { const r = wDeliver(env2, st, { key: k, sid: s0.sid }, rec.text, now); if (r === 'sent') out.sent++; else if (r === 'failed') out.failed++; }
     wSaveState(kv, s0.sid, st);
@@ -4996,7 +5001,7 @@ function rich300GasEnv_(spreadsheetId, opts) {
  *  ?p=fill (R4 모바일 입력 화면), ?p=dash (R6 대시보드)는 해당 PR이 페이지 함수를 정의했을 때만 동작하고, *소유자 이메일 확인이 통과해야* 한다.
  *  소유자 확인은 fail-closed: RICH300_OWNER_EMAIL 미설정이거나 방문자 이메일을 알 수 없으면(익명·"나로 실행" 배포의 타인) 거부한다.
  */
-var RICH300_BUILD = 'cc257c44fa65';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
+var RICH300_BUILD = '4c13bda1406e';                 // 번들 생성 때 내용 해시로 바뀐다(?p=health 에 표시 — 배포된 버전이 올린 버전인지 확인)
 var RICH300_PAGES_ = { fill: 'rich300PageFill_', dash: 'rich300PageQuick_', journal: 'rich300PageQuick_', 'classic-dash': 'rich300PageDash_', 'classic-journal': 'rich300PageJournalTab_', stats: 'rich300PageStats_', assets: 'rich300PageAssets_', signals: 'rich300PageSignals_', check: 'rich300PageCheck_', health: 'rich300PageHealth_', watch: 'rich300PageWatch_', tg: 'rich300PageTg_', pos: 'rich300PagePos_', ops: 'rich300PageOps_', strat: 'rich300PageStrat_' };
 function rich300UiWho_() {                              // 'owner' | 'other'(이메일은 보이나 소유자 아님) | 'anon'(이메일 불명)
   try {
