@@ -51,8 +51,9 @@ test('ON + 운영 승인 + 연결: 새 추천 → 전략 생성 · 레이더 이
 test('종단: 수동 등록 없이 추천 → 진입 → TP1 → 손절 종료까지 자동 · 위치 감시는 꺼져 있어도 동작 · 알림 각 1회 · 최종 가상 성적', () => {
   const w = world(); const fills0 = w.g.rows('fill').length; w.g.P.setProperty('RICH300_STRATEGY', 'on'); w.g.ctx.rich300WatchInstallTrigger(); assert.equal(trig(w.g), 1); assert.equal(w.g.P.getProperty('RICH300_WATCH_ALERTS'), null);
   w.at(5); w.bars15 = [b(0, 2010, 2012, 1999, 2005)]; w.at(31); w.bars15.push(b(1, 2005, 2052, 2003, 2036)); w.price = 2036; w.at(46); w.bars15.push(b(2, 2046, 2047, 1990, 1996)); w.price = 1996; w.at(61);
-  const heads = w.sent().map(t => t.split('\n')[0]); assert.ok(heads.some(h => /진입 조건 충족/.test(h))); assert.ok(heads.some(h => /TP1 도달/.test(h))); assert.ok(heads.some(h => /손절 조건 충족/.test(h))); assert.equal(w.g.rows('strategy')[0].state, 'STOP');
-  assert.equal(new Set(w.sent()).size, w.sent().length); const n = w.sent().length; w.at(66); w.at(71); assert.equal(w.sent().length, n); assert.match(w.sent().at(-1), /최종 가상 성적: \+/);
+  // 가상 진입·TP1·손절은 내부 기록으로만 남고 Telegram 알림은 0건이다(실제 등록 포지션 알림과 분리).
+  { const ev = w.g.rows('strategy')[0].x.events.map(e => e.type); for (const t of ['ENTRY', 'TP1', 'STOP']) assert.ok(ev.includes(t), t); assert.equal(w.g.rows('strategy')[0].state, 'STOP'); assert.equal(w.sent().length, 0); assert.equal(typeof w.g.rows('strategy')[0].x.result.usdt, 'number'); }
+  assert.equal(new Set(w.sent()).size, w.sent().length); const n = w.sent().length; w.at(66); w.at(71); assert.equal(w.sent().length, n); { const ne = w.g.rows('strategy')[0].x.events.length; w.at(76); assert.equal(w.g.rows('strategy')[0].x.events.length, ne); assert.ok(w.g.rows('strategy')[0].x.result.usdt !== 0); }
   assert.equal(w.g.rows('fill').length, fills0);                      // 가상 체결은 실제 체결 시트에 쓰지 않는다
 });
 test('실제 포지션과 분리: 전략 추적은 Fills·ManualPositions 를 만들지 않고 위치 감시 상태(w:pos:)를 쓰지 않는다', () => {
