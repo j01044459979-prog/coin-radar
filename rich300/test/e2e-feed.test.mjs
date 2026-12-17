@@ -58,7 +58,8 @@ test('통합: radar 후보 전달 → 산출물 → 서명 → 공개 피드 →
   const start = Math.ceil((NOW + 6 * 60000) / M) * M; assert.equal(w.g.rows('strategy')[0].x.startT, start);
   w.bars15 = [bar(0, 100.4, 100.5, 100.1, 100.3)]; w.price = 100.3; w.at(start - NOW + M + 60000); w.bars15.push(bar(1, 100.3, 105.4, 100.2, 104.2)); w.price = 104.2; w.at(start - NOW + 2 * M + 60000);
   w.bars15.push(bar(2, 104.2, 104.3, 100.0, 100.05)); w.price = 100.05; w.at(start - NOW + 3 * M + 60000);
-  const heads = w.sent().map(t => t.split('\n')[0]); assert.ok(heads.some(h => /진입 조건 충족/.test(h))); assert.ok(heads.some(h => /TP1 도달/.test(h))); assert.ok(heads.some(h => /손절 조건 충족/.test(h))); assert.equal(w.g.rows('strategy')[0].state, 'STOP'); assert.match(w.sent().at(-1), /최종 가상 성적/);
+  // 가상 진입·TP1·손절은 내부 기록으로만 남고 Telegram 알림은 0건이다(실제 등록 포지션 알림과 분리).
+  { const ev = w.g.rows('strategy')[0].x.events.map(e => e.type); for (const t of ['ENTRY', 'TP1', 'STOP']) assert.ok(ev.includes(t), t); assert.equal(w.g.rows('strategy')[0].state, 'STOP'); assert.equal(w.sent().length, 0); assert.equal(typeof w.g.rows('strategy')[0].x.result.usdt, 'number'); }
   assert.equal(new Set(w.sent()).size, w.sent().length); assert.equal(w.g.rows('fill').length, fills0); assert.equal(w.g.rows('manualpos').length, 0);
 });
 test('잘못된 키: 서명에 쓴 키와 Apps Script 키가 다르면 피드 거부 · 전략·알림 0', async () => {

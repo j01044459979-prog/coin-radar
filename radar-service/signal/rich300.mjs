@@ -9,12 +9,20 @@ export const R9_STRATEGY = 'S';                                   // 신호 레�
 export const r9Enabled = (env = process.env) => String(env?.RADAR_RICH300_BUTTONS ?? '').trim().toLowerCase() === 'on';
 
 const plainNum = v => { const n = Number(v); if (!Number.isFinite(n) || n <= 0) return null; let t = String(Number(n.toPrecision(10))); if (/e/i.test(t)) t = n.toFixed(12).replace(/0+$/, '').replace(/\.$/, ''); return t; };
+export function verifiedPrice(v) {
+  const n=Number(v);
+  if(!Number.isFinite(n)||n<=0||n>=1e15)return null;
+  const price=n.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
+  return Number(price)===n?price:null;
+}
 export function r9Sid(symbol, ev) {
   const base = String(symbol).replace(/USDT$/, '').replace(/[^A-Za-z0-9]/g, '').slice(0, 14);
   return `SG-${base}-${ev.dir === 'LONG' ? 'L' : 'S'}-${Math.floor(ev.triggerT / 1000).toString(36)}`;      // 코인·방향·15분봉 트리거 시각이 같으면 같은 ID(재전송에도 동일)
 }
 export function r9Line(symbol, ev, { strategy = R9_STRATEGY, sid = r9Sid(symbol, ev) } = {}) {
-  const f = [plainNum(ev.entry), plainNum(ev.stop), plainNum(ev.t1?.price), plainNum(ev.t2?.price) ?? '-'];
+  const fmt=ev.snapshot?verifiedPrice:plainNum;
+  const f = [fmt(ev.entry), fmt(ev.stop), fmt(ev.t1?.price), fmt(ev.t2?.price) ?? '-'];
+  if(ev.snapshot && ev.t2 && f[3]==='-')return null;
   if (!/^[A-Z0-9]{2,20}USDT$/.test(symbol) || (ev.dir !== 'LONG' && ev.dir !== 'SHORT') || f.slice(0, 3).some(x => x === null) || !Number.isFinite(ev.triggerT)) return null;
   const score = Number.isFinite(ev.score) ? String(Math.max(0, Math.min(100, Math.round(ev.score)))) : '-';
   return `R9 v1 ${sid} ${symbol} ${ev.dir} ${f.join(' ')} ${strategy} ${score} ${Math.round(ev.triggerT)}`;

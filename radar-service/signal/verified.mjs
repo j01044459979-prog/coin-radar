@@ -2,6 +2,7 @@ import {SPLAN,splanExec,splanStopExec,splanBuild,splanDecimals} from './scale.mj
 import {referencePlan} from './price-chart.mjs';
 import {discoverBinance} from '../binance-universe.mjs';
 import {feedSid} from './feed.mjs';
+import {verifiedPrice} from './rich300.mjs';
 
 const minute=60000;
 export function structureState(input,ms,at){
@@ -37,12 +38,19 @@ export function verifyEntry(symbol,ev,extras,m15,h1,h4,quote,now){
  const round=p=>Number((Math.round(p/tick)*tick).toPrecision(12));
  const entry=round(rawEntry),stop=Number(((s>0?Math.ceil:Math.floor)(rawStop/tick-s*1e-8)*tick).toPrecision(12));
  const risk=(entry-stop)*s;
+ if(!verifiedPrice(entry)||!verifiedPrice(stop))return null;
  if(!(risk>0&&stop>0&&entry>0)||(s>0?bid<=stop:ask>=stop))return null;
  const e=splanExec(dir,entry,SPLAN.entrySlipBps),x=splanStopExec(dir,stop,SPLAN.stopSlipBps),fee=SPLAN.feeBps/10000;
+ // Intraday box breakout pilot: use the existing structure score's outer
+ // 4x 1H ATR distance band as a conservative admissibility rule, not a price target.
+ // No fabricated levels, no widened stop. Other strategies are unchanged.
+ const box=ev.strategy==='ind-box';
+ if(box&&(!(atr>0)||!Number.isFinite(ev.volRel)||ev.volRel<1))return null;
  const target=t=>{
   if(!t?.structure||!t.source?.trim()||!(t.price>0&&Number.isFinite(t.price)))return null;
   const price=Number(((s>0?Math.floor:Math.ceil)(t.price/tick+s*1e-8)*tick).toPrecision(12));
-  const net=((price-e)*s-fee*(price+e))/((e-x)*s+fee*(e+x));
+  if(!verifiedPrice(price)||(box&&(price-entry)*s>4*atr))return null;
+   const net=((price-e)*s-fee*(price+e))/((e-x)*s+fee*(e+x));
   return net>=1.2?{...t,price,net,netPayoff:net,rr:(price-entry)*s/risk,pct:(price-entry)/entry*100}:null;
  };
  const t1=target(ev.t1),second=target(ev.t2);
@@ -51,7 +59,7 @@ export function verifyEntry(symbol,ev,extras,m15,h1,h4,quote,now){
  const dp=Math.max(2,splanDecimals(String(entry)),splanDecimals(String(stop))),adds=[];
  if(!opposed&&atr>0)for(const z of extras){
   const p=Number(round(z.price).toFixed(dp));
-  if(z.basis?.trim()&&round(p)===p&&((adds.at(-1)?.price??entry)-p)*s>=.5*atr&&(p-stop)*s>=.8*atr)adds.push({...z,price:p});
+  if(z.basis?.trim()&&verifiedPrice(p)&&round(p)===p&&((adds.at(-1)?.price??entry)-p)*s>=.5*atr&&(p-stop)*s>=.8*atr)adds.push({...z,price:p});
   if(adds.length===2)break;
  }
  const addR=adds.map(z=>(entry-z.price)*s/risk);
@@ -60,7 +68,7 @@ export function verifyEntry(symbol,ev,extras,m15,h1,h4,quote,now){
  if(plan.status==='ok' && plan.stages.some((z,i)=>z.price!==(i?used[i-1].price:entry)))return null;
  const structure='15분 '+(breaks?(s>0?'상단 돌파':'하단 이탈'):last.c>prior.at(-1).c?'상승':'하락')+' · 1H '+a+' · 4H '+b;
  const crosses=s>0?entry>=ask:entry<=bid;
- const limit=indirect?'최근가 '+Math.ceil((now-time)/1000)+'초 전 · '+(crosses?'즉시 체결 가능':'호가 확인 필요'):crosses?'즉시 체결 가능':'대기 지정가';
+ const limit=indirect?'간접 최근가 '+Math.max(0,Math.ceil((now-time)/1000))+'초 전 · 호가 확인 필요':crosses?'호가상 즉시 체결 가능(미체결)':'대기 지정가';
  const targets=[t1,t2].filter(Boolean);
  const ref=referencePlan({dir,entry,stop,extras:used,targets:targets.map(t=>t.price)});
  Object.assign(ref,{score:ev.score,structure,limit,net:targets.map(t=>t.net)});

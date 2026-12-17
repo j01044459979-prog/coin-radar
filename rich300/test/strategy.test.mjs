@@ -55,7 +55,7 @@ test('보수적 판정 ④ 본전 손절은 TP1 다음 봉부터 적용: TP1 봉
 test('진입 전: 지정가에 닿기 전에 TP1 가격이 먼저 닿으면 무효(추격 금지) · 유효시간이 지나면 만료 · 추천 시각 이전 봉은 쓰지 않는다', () => {
   const run1 = run(live(), [bar(0, 2020, 2050, 2010, 2048)]); assert.equal(run1.s.state, 'INVALIDATED'); assert.equal(run1.s.x.reason, 'tp1-before-entry'); assert.equal(run1.s.x.result, null); assert.deepEqual(types(run1), ['INVALIDATED']);
   const exp = run(live(), [bar(0, 2020, 2029, 2010, 2025), bar(1, 2025, 2029, 2012, 2028), bar(2, 2028, 2029, 2015, 2029), bar(3, 2029, 2029, 2018, 2029)]); assert.equal(exp.s.state, 'EXPIRED'); assert.equal(exp.s.x.reason, 'entry-window-passed'); assert.equal(exp.s.endedAt, VALID);
-  const early = run(live(), [{ t: CLOSE, o: 2000, h: 2001, l: 1990, c: 1995, v: 1, dur: M }]); assert.equal(early.s.state, 'WAIT_ENTRY'); assert.equal(early.s.x.fills.length, 0);              // 추천 이전 봉으로 체결을 만들지 않음
+  const early = run(live(), [{ t: CLOSE, o: 2000, h: 2001, l: 1990, c: 1995, v: 1, dur: M }], START + 1000); assert.equal(early.s.state, 'WAIT_ENTRY'); assert.equal(early.s.x.fills.length, 0);              // 추천 이전 봉으로 체결을 만들지 않음
   const notClosed = run(live(), [bar(0, 2010, 2012, 1999, 2005)], START + 1000); assert.equal(notClosed.s.x.fills.length, 0);                                                                 // 마감 전 봉은 사용하지 않음
 });
 test('추가 진입(2·3차): 사전 가격 + 구조 유지일 때만 · TP 이후·구조 이탈·시간 초과는 취소 알림 후 다시 체결하지 않음', () => {
@@ -117,4 +117,14 @@ test('displayed net RR uses the tracked target and costs, not a different upstre
   const t = sgyNewMessage(s, { price: 2000, priceAt: CLOSE, now: CLOSE + 5 * 60000 });
   assert.doesNotMatch(t, /9\.99/);
   assert.match(t, /1차 진입 기준 TP1 비용 반영 0\.\d+R/);
+});
+
+test('expiry wall-clock boundary: no post-expiry approach, no cross-boundary simulated fill, final valid bar still replayable',()=>{
+ const s=live(), after=sgyRunBars(s,[],VALID+8*60000);
+ assert.equal(after.s.state,'EXPIRED');assert.equal(after.s.x.fills.length,0);
+ assert.deepEqual(sgyNotes(s,{price:2001,market:null,now:VALID},{armed:{entryNear:true}}),[]);
+ const overlap={t:VALID-M/2,o:2005,h:2010,l:1999,c:2004,v:1,dur:M};
+ assert.equal(sgyRunBars(s,[overlap],VALID+M).s.x.fills.length,0);
+ const last={...bar(1,2005,2010,1999,2004),t:VALID-M};
+ assert.equal(sgyRunBars(s,[last],VALID+8*60000).s.x.fills.length,1);
 });

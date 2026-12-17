@@ -12,6 +12,7 @@ const clean=(bars,step,n,at)=>{
 const change=b=>(b.at(-1).c/b.at(-2).c-1)*100;
 const avg=a=>a.reduce((s,x)=>s+x,0)/a.length;
 export const btcGateMode=(env={})=>['on','preview'].includes(String(env.RADAR_BTC_GATE??'').toLowerCase())?String(env.RADAR_BTC_GATE).toLowerCase():'off';
+export const btcHardConflict = gate => Boolean(gate?.hard?.some(x=>x==='BTC 15분 역방향 구조 이탈'||x==='BTC 급등락 위험'));
 export function btcGate({btc1h,btc4h,btc5m,btc15m,coin1h,derivatives,dir,at}={}){
   const s=dir==='LONG'?1:dir==='SHORT'?-1:0;
   const h=clean(btc1h,H1,55,at),f=clean(btc4h,H4,55,at),m=clean(btc15m,M15,22,at),q=clean(btc5m,M5,22,at),a=clean(coin1h,H1,2,at);

@@ -2,6 +2,8 @@
 //  · 기능 플래그 RADAR_RICH300_FEED = on 일 때만 동작(기본 off → 상태·메시지·전송 경로는 한 글자도 바뀌지 않는다). 주문·계정 API 없음. 비밀값은 여기서 다루지 않는다.
 //  · 항목의 숫자는 모두 문자열(서명 정규화 규칙). 같은 신호(sid)는 한 번만 넣는다. 24시간이 지난 항목·상한(30건) 초과분은 지운다.
 
+import {verifiedPrice} from './rich300.mjs';
+
 export const FEED_MAX = 30, FEED_KEEP_MS = 24 * 3600000;
 // 신호 고유 ID: RICH 300 연동(R9)의 r9Sid 와 *같은 공식*(코인·방향·15분봉 트리거 시각 → 같은 ID, 재전송에도 동일). 이 파일은 R9 모듈 없이도 동작하도록 공식을 복제했고 테스트가 같은지 확인한다.
 export function feedSid(symbol, ev) {
@@ -30,8 +32,9 @@ export function feedEntryOf(symbol, ev, { now, sid = feedSid(symbol, ev) } = {})
   if (Number.isFinite(ev.riskAbs) && Number.isFinite(ev.riskAtr) && ev.riskAtr > 0 && num(ev.riskAbs / ev.riskAtr)) e.atr = num(ev.riskAbs / ev.riskAtr);
   if(ev.snapshot){
     e.snapshot=JSON.stringify(ev.snapshot);
-    e.entry=String(ev.entry); e.stop=String(ev.stop); e.ref1=String(ev.t1.price);
-    if(ev.t2)e.ref2=String(ev.t2.price);
+    e.entry=verifiedPrice(ev.entry); e.stop=verifiedPrice(ev.stop); e.ref1=verifiedPrice(ev.t1.price);
+    if(ev.t2)e.ref2=verifiedPrice(ev.t2.price);
+    if(!e.entry||!e.stop||!e.ref1||(ev.t2&&!e.ref2))return null;
     e.rr1=String(ev.t1.net);
   }
   return e;

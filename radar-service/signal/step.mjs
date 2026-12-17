@@ -17,11 +17,11 @@ import {structureMode,structureCohort} from './structure-targets.mjs';
 import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary, isResearchRoute, researchMode, researchGate, researchSummary } from './independent-entry.mjs';
 import { btcContext, btcContextLines } from './btc-context.mjs';
 import { briefingSymbols } from './top5-briefing.mjs';
-import { btcGate, btcGateMode, btcGateLines } from './btc-gate.mjs';
+import { btcGate, btcGateMode, btcGateLines, btcHardConflict } from './btc-gate.mjs';
 import { collectBtcDerivatives } from './btc-derivatives.mjs';
 import { escHtml } from '../format.mjs';
 import { watchDecorate } from '../watch-button.mjs';
-import { focusAlerts } from '../quiet.mjs';
+import { focusAlerts, quietHoursKst } from '../quiet.mjs';
 import { accumulationAutoInterests } from './auto-interest.mjs';
 import { ACCUMULATION, ACC_RETEST, accumulationMode, accumulationWatch, accumulationMessage,
   anchorOfBreakout, accumulationRetest, accumulationRetestMessage } from './accumulation.mjs';
@@ -528,12 +528,14 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   });
   // Focus mode keeps the analysis/automatic interests above; observation-only events never reach Telegram.
   if(live && env.RADAR_BINANCE_ONLY==='on'){
+    if(quietHoursKst(clock())){base.nightMuted=msgs.length;msgs.length=0;}
     let vendor;
     const backup=()=>vendor??=(discoverBinance({fetcher,clock}));
     const seen=new Set();
     sg.entryReceipts=Object.fromEntries(Object.entries(sg.entryReceipts??{}).filter(([,t])=>now-t<86400000));
     for(const x of [...msgs]){
       const {symbol,event}=x.i,row=rows.find(r=>r.symbol===symbol);
+      if(btcHardConflict(x.gate)){msgs.splice(msgs.indexOf(x),1);base.held++;base.btcHardHeld=(base.btcHardHeld??0)+1;continue;}
       let plan=null;
       try {
         if(sendPhoto && scope?.has(symbol) && !expired('beforeChart')){
@@ -551,8 +553,8 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         if(record.symbol===symbol && record.ev?.triggerT===plan.ev.triggerT && record.ev.dir===plan.ev.dir &&
            record.ev.strategy===plan.ev.strategy)record.ev=plan.ev;
       }
-      x.m={kind:'candidate',quoteUntil:plan.quoteUntil,verified:plan.sid,text:plan.summary,plain:plan.summary,
-        scale:{priceOnly:true,reference:plan.ref}};
+      x.m=r9Decorate({kind:'candidate',quoteUntil:plan.quoteUntil,verified:plan.sid,text:escHtml(plan.summary),plain:plan.summary,html:true,
+        scale:{priceOnly:true,reference:plan.ref}},symbol,plan.ev,env,{sid:plan.sid});
     }
   }
   const focus = focusAlerts(env);
@@ -702,7 +704,9 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         const png = await x.m.redraw();
         if(x.m.verified){
           if(!png?.length)throw Error('empty image');
-          x.m.photo={png,caption:'COIN RADAR · 가상 추적 · 실제 체결 아님'};
+          const caption=r9Caption('COIN RADAR · 가상 추적 · 실제 체결 아님',x.m);
+          if(caption===null)throw Error('verified caption too long');
+          x.m.photo={png,caption};
           continue;
         }
         if(x.m.scale?.reference){
@@ -729,7 +733,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   async function dispatch(part, attempts) {
     if(part.verified){
       if(part.photo){
-        await guardedPhoto(part.photo.png,part.photo.caption);
+        await guardedPhoto(part.photo.png,part.photo.caption,part.markup?{markup:part.markup}:undefined);
         base.photoSent=(base.photoSent??0)+1;
         return;
       }
@@ -776,6 +780,9 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   let sent = 0;
   for (const { i, m } of msgs) {
     if(m.verified && clock()>=Math.min(m.quoteUntil,i.event.ev.validUntil))continue;
+    if(env.RADAR_BINANCE_ONLY==='on' && i.event.type==='candidate' && quietHoursKst(clock())){
+      base.nightMuted=(base.nightMuted??0)+1;continue;
+    }
     const key = `${i.event.id}:${i.event.type}`;
     const out = await deliver(m, key, assumed => {
       if (i.channel === 'accumulation') {
