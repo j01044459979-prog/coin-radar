@@ -27,7 +27,7 @@ export function normalizePaper(input) {
 
 const newModel = (stop, target, stopModel) => ({ stop, target, stopModel, done: false, n: 0, entry: null, risk: null, mae: 0, mfe: 0 });
 // 모델 하나에 봉 하나를 먹인다(pathOutcome과 같은 판정). 반환: 끝났으면 true
-function stepModel(m, dir, bar) {
+function stepModel(m, dir, bar, audit = false) {
   if (m.done) return;
   const s = dir === 'LONG' ? 1 : -1;
   if (m.entry === null && m.limit!=null) {
@@ -36,13 +36,13 @@ function stepModel(m, dir, bar) {
     if(s>0?bar.l>m.limit:bar.h<m.limit)return;
   }
   const justFilled=m.entry===null && m.limit!=null;
-  if (m.entry === null) { m.entry = m.limit??bar.o; m.risk = (m.entry - m.stop) * s; if (!(m.risk > 0)) { m.done = true; m.kind = 'skipped'; return; } }
+  if (m.entry === null) { m.entry = m.limit??bar.o; if(audit)m.fillBar=bar.t; m.risk = (m.entry - m.stop) * s; if (!(m.risk > 0)) { m.done = true; m.kind = 'skipped'; return; } }
   m.n++;
   m.mae = Math.max(m.mae, (m.entry - (s > 0 ? bar.l : bar.h)) * s / m.risk); m.mfe = Math.max(m.mfe, ((s > 0 ? bar.h : bar.l) - m.entry) * s / m.risk);
   const stopHit = m.stopModel === 'close' ? (bar.c - m.stop) * s < 0 : (s > 0 ? bar.l <= m.stop : bar.h >= m.stop), tgtHit = m.target !== null && (s > 0 ? bar.h >= m.target : bar.l <= m.target);
-  if (stopHit) { m.done = true; m.kind = 'stop'; m.exit = m.stopModel === 'close' ? bar.c : ((bar.o - m.stop) * s < 0 ? bar.o : m.stop); return; }
-  if (tgtHit && !justFilled) { m.done = true; m.kind = 'target'; m.exit = m.target; return; }
-  if (m.n >= PAPER.horizon15) { m.done = true; m.kind = 'time'; m.exit = bar.c; }
+  if (stopHit) { m.done = true; m.kind = 'stop'; if(audit)m.exitClose=bar.t+M15; m.exit = m.stopModel === 'close' ? bar.c : ((bar.o - m.stop) * s < 0 ? bar.o : m.stop); return; }
+  if (tgtHit && !justFilled) { m.done = true; m.kind = 'target'; if(audit)m.exitClose=bar.t+M15; m.exit = m.target; return; }
+  if (m.n >= PAPER.horizon15) { m.done = true; m.kind = 'time'; if(audit)m.exitClose=bar.t+M15; m.exit = bar.c; }
 }
 const r4 = x => Number(x.toFixed(4)), p8 = x => Number(x.toPrecision(8));            // 상태 파일 크기를 줄이기 위한 저장 정밀도(통계 영향 없음)
 const result = (m, dir) => {
@@ -54,7 +54,7 @@ const result = (m, dir) => {
 // 새 모의 거래(진입 후보 이벤트). ev는 evaluateSignal의 CANDIDATE 결과.
 export function openTrade(symbol, ev, now) {
   const model=(target,kind)=>({...newModel(ev.stop,target,kind),...(ev.snapshot?{limit:ev.entry,validUntil:ev.validUntil}:{})});
-  return { riskModel: 'entry-price-v2', id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(ev.targetModel?{targetModel:ev.targetModel}:{}), symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
+  return { riskModel: 'entry-price-v2', ...(ev.reviewBtcRegime?{reviewBtcRegime:ev.reviewBtcRegime}:{}), id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(ev.targetModel?{targetModel:ev.targetModel}:{}), symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
     m: { wick: model(ev.t1.price,'wick'), close: model(ev.t1.price,'close'), wickT2: model(ev.t2?.price ?? ev.t1.price,'wick') } };
 }
 
@@ -64,13 +64,20 @@ export function advanceTrade(trade, bars) {
   for (const b of next) {
     const expect = trade.lastBarT === 0 ? trade.startT : trade.lastBarT + M15;
     if (b.t !== expect) return 'gap';                                                          // 봉이 끊김: 시간순 체결을 보장할 수 없다
-    for (const k of MODELS) stepModel(trade.m[k], trade.dir, b);
+    for (const k of MODELS) stepModel(trade.m[k], trade.dir, b, k==='wick');
     trade.lastBarT = b.t;
     if (MODELS.every(k => trade.m[k].done)) return 'closed';
   }
   return MODELS.every(k => trade.m[k].done) ? 'closed' : 'open';
 }
-export const closedRecord = trade => ({ ...(trade.riskModel?{riskModel:trade.riskModel}:{}), id: trade.id, strategy: trade.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(trade.targetModel?{targetModel:trade.targetModel}:{}), symbol: trade.symbol, dir: trade.dir, triggerT: trade.triggerT, t: trade.startT, entry: trade.m.wick.entry === null ? null : p8(trade.m.wick.entry), riskPct: trade.m.wick.risk > 0 ? r4(trade.m.wick.risk / trade.m.wick.entry * 100) : null, rr1: r4(trade.rr1), net1: r4(trade.net1), volRel: r4(trade.volRel), score: trade.score, btcAlign: trade.btcAlign, stop: p8(trade.stop), t1: p8(trade.t1), t2: trade.t2 === null ? null : p8(trade.t2), res: Object.fromEntries(MODELS.map(k => [k, result(trade.m[k], trade.dir)])) });
+// Compact 15m slot numbers; no guessed historical timestamps, no change to outcome.
+// Keep compact wick boundaries for loss review and win/loss denominators.
+const reviewMeta=trade=>{
+ const m=trade.m.wick;
+ if(m.kind==='skipped'||!Number.isFinite(m.exitClose)||!Number.isFinite(m.entry)||!(m.risk>0))return {};
+ return {reviewBars:[Number.isFinite(m.fillBar)?m.fillBar/M15:null,m.exitClose/M15],...(trade.reviewBtcRegime?{reviewBtcRegime:trade.reviewBtcRegime}:{})};
+};
+export const closedRecord = trade => ({ ...reviewMeta(trade), ...(trade.riskModel?{riskModel:trade.riskModel}:{}), id: trade.id, strategy: trade.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(trade.targetModel?{targetModel:trade.targetModel}:{}), symbol: trade.symbol, dir: trade.dir, triggerT: trade.triggerT, t: trade.startT, entry: trade.m.wick.entry === null ? null : p8(trade.m.wick.entry), riskPct: trade.m.wick.risk > 0 ? r4(trade.m.wick.risk / trade.m.wick.entry * 100) : null, rr1: r4(trade.rr1), net1: r4(trade.net1), volRel: r4(trade.volRel), score: trade.score, btcAlign: trade.btcAlign, stop: p8(trade.stop), t1: p8(trade.t1), t2: trade.t2 === null ? null : p8(trade.t2), res: Object.fromEntries(MODELS.map(k => [k, result(trade.m[k], trade.dir)])) });
 
 // 한 번의 실행에서 호출: 새 후보 기록 + 열린 거래 진행. candidates: [{ symbol, ev, a, c15 }] (모든 점검 코인의 평가 결과), bars: { SYMBOL: 확정 15분봉[] }
 export function paperStep(paper, { evaluations, bars, now }) {
