@@ -38,6 +38,7 @@ import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
 import { studyStep } from './entry-study.mjs';
 import { regimeStudyStep, regime } from './regime-research.mjs';
 import { failureReviewStep, dueReviewSymbols } from './failure-review.mjs';
+import { relativeRanks, relativeStudyStep, dueRelativeSymbols } from './relative-strength.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
@@ -648,8 +649,43 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       paper.failureReview=result.state; base.failureReview=result.summary;
     }catch{base.failureReviewError=true;}
   }
+  const relativeOn=paperChanged&&env.RADAR_RELATIVE_STRENGTH!=='off'&&(scope?.has('BTCUSDT')||Boolean(paper.relativeStrengthStudy));
+  const relativeInputs=()=>rows.filter(r=>r.c1h&&r.c4h&&scope?.has(r.symbol)).map(r=>({
+    symbol:r.symbol,c1h:r.c1h,c4h:r.c4h,btcRegime:regime(btc1h,hourData.btc4h,now)
+  }));
+  function relativeContext(){
+    const inputs=relativeInputs(),ranks=relativeRanks(inputs,btc1h,now,scope);
+    // Avoid learning a biased cross-section from a throttled collection.
+    if(hourData.stopped||m15.stopped){ranks.selected=[];ranks.reason='limited-collection';}
+    return {inputs,ranks};
+  }
+  const applyRelative=(inputs,ranks,bars)=>{
+    const study=relativeStudyStep(paper.relativeStrengthStudy,inputs,ranks,bars,now,scope,{minRR:cfg.minRR,validMin:cfg.validMin});
+    paper.relativeStrengthStudy=study.state;
+    base.relativeStrength=study.summary;
+  };
+  // Separate relative-strength paper book: normal live processing has already saved.
+  // At most one extra public 15m lookup, shared budget with failure-review diagnostics.
+  // Research failure cannot create an alert, alter live selection or consume a live slot.
+  async function postRelative(){
+    if(!relativeOn||saveError||deadline-clock()<=5000)return;
+    const prior=paper.relativeStrengthStudy;
+    try{
+      const {inputs,ranks}=relativeContext(),bars={...barsMap};
+      if(!base.failureReviewExtra&&!base.failureReviewExtraError&&!hourData.stopped&&!m15.stopped&&base.pending===0&&deadline-clock()>16000){
+        const ids=dueRelativeSymbols(prior,ranks,bars,now,scope);
+        if(ids.length){
+          const extra=await collectM15({fetcher,now,ids:ids.map(instOf),gapMs,budgetMs:4000,shouldStop:()=>deadline-clock()<12000});
+          for(const sym of ids)if(extra.coins[instOf(sym)]?.status==='fresh')bars[sym]=extra.coins[instOf(sym)].c15;
+          base.relativeStrengthExtra={calls:extra.calls??0,stopped:Boolean(extra.stopped)};
+          if(extra.stopped){ranks.selected=[];ranks.reason='limited-collection';}
+        }
+      }
+      if(deadline-clock()>3000){applyRelative(inputs,ranks,bars);await save(state);}
+    }catch{paper.relativeStrengthStudy=prior;delete base.relativeStrength;base.relativeStrengthError=true;}
+  }
   if (!live) {
-    if (paperChanged) { const keep = normalizeSignal(state.signal); keep.paper = paper; state.signal = keep; await safeSave(); }   // preview 모드에서도 모의 기록(paper)만 저장한다(RADAR_SIGNAL_PAPER=on일 때만). 일일 집계·장부·슬롯 등 다른 신호 상태는 쓰지 않는다
+    if (paperChanged) { const keep = normalizeSignal(state.signal); keep.paper = paper; state.signal = keep; if(await safeSave())await postRelative(); }   // preview only persists paper
     return { ...base, saveError, preview: { lines, messages: msgs.map(x => x.m.plain) } };
   }
 
@@ -868,6 +904,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       }catch{paper.failureReview=old;base.failureReviewExtraError=true;}
     }
   }
+  if(!sendFail)await postRelative();
   const summary = { ...base, sentMessages: sent, sendError: sendFail ? String(sendFail.message).slice(0, 80) : null, saveError, dailySent: dy.candidates };
   log(JSON.stringify({ signal: summary }));
   return summary;
