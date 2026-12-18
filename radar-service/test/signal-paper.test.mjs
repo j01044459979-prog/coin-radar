@@ -141,3 +141,42 @@ test('저장 크기: 종료 기록이 가득 차도(보관 한도) 상태 파일
   for (let i = 0; i < PAPER.keepClosed; i++) { const tr = openTrade('ETHUSDT', fakeEv(bars, 'LONG', 99.0, 101.5, 103), 0); tr.id += `:${i}`; assert.equal(advanceTrade(tr, bars), 'closed'); paper.closed.push(closedRecord(tr)); }
   const bytes = JSON.stringify(paper).length; assert.ok(bytes < 100000, `크기 ${bytes}B`); console.log(`paper 보관 한도(${PAPER.keepClosed}건) 크기 ${bytes}B`);
 });
+
+test('verified limit entry risk uses entry, not candle open (LONG/SHORT), and cannot fill a candle crossing expiry',()=>{
+ for(const dir of ['LONG','SHORT']){
+  const s=dir==='LONG'?1:-1,entry=100,stop=entry-2*s,target=entry+4*s;
+  const ev={dir,entry,stop,t1:{price:target,rr:2,net:1.9},t2:null,zoneKey:'verified-test',triggerT:T-M15,triggerCloseT:T,validUntil:T+2*M15,snapshot:{},volRel:1,score:70};
+  const first={t:T,o:entry+s,h:entry+1.5,l:entry-1.5,c:entry+.5*s,q:100};
+  const next={t:T+M15,o:entry+s,h:dir==='LONG'?target+.1:entry+1.5,l:dir==='SHORT'?target-.1:entry-1.5,c:target,q:100};
+  const trade=openTrade('ETHUSDT',ev,T);
+  assert.equal(advanceTrade(trade,[first]),'open');
+  assert.equal(trade.m.wick.entry,entry);
+  assert.equal(trade.m.wick.risk,2);
+  assert.equal(advanceTrade(trade,[next]),'closed');
+  const record=closedRecord(trade);
+  assert.equal(record.riskModel,'entry-price-v2');
+  assert.equal(record.res.wick.net,1.925);
+  const expires=openTrade('ETHUSDT',{...ev,validUntil:T+M15-1},T);
+  assert.equal(advanceTrade(expires,[first]),'closed');
+  assert.equal(expires.m.wick.kind,'skipped');
+ }
+});
+
+test('research enabled vs disabled: same live delivery and watch/collect calls, no non-eligible research input',async()=>{
+ const runs=[];
+ for(const mode of ['on','off']){
+  const p=pr({mode:'on',env:{RADAR_TF_COMPARISON:'on',RADAR_REGIME_STUDY:mode}});
+  const calls=[];
+  const out=await p.run(NOW,mk15(),{...collectors({calls}),getScope:async()=>new Set(['ETHUSDT'])});
+  runs.push({p,out,calls});
+ }
+ assert.deepEqual(runs[0].calls,runs[1].calls);
+ assert.deepEqual(runs[0].p.sd.sent,runs[1].p.sd.sent);
+ assert.equal(runs[0].out.regimeStudy?.results.breakoutControl.open,1);
+ assert.equal(runs[0].p.st.signal.paper.regimeStudy?.books.breakoutControl.open.length,1);
+ assert.equal(runs[1].out.regimeStudy,undefined);
+ const noScope=pr({mode:'preview',env:{RADAR_TF_COMPARISON:'on'}});
+ const r=await noScope.run(NOW,mk15());
+ assert.equal(r.regimeStudy?.results.breakoutControl.open,0);
+ assert.equal(noScope.sd.calls,0);
+});

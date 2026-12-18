@@ -36,6 +36,7 @@ import { r9Decorate, r9Caption } from './rich300.mjs';
 import { signalTransition } from './transition.mjs';
 import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
 import { studyStep } from './entry-study.mjs';
+import { regimeStudyStep } from './regime-research.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
@@ -595,7 +596,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   // 모의매매 추적: 실제 신호 경로와 완전히 격리한다(예외는 삼키고, 전송하지 않으며, state.signal.paper에만 쓴다).
   let paperChanged = false;
   if (paperOn) {
-    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent,structure?'structure-v1':null);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); if(structure)base.structurePerformance=structureCohort([...(paper.closed??[]),...(paper.independent?.closed??[])]); paperChanged = true;
+    try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent,structure?'structure-v1':null);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); if(structure){base.structurePerformance=structureCohort([...(paper.closed??[]),...(paper.independent?.closed??[])]);base.structurePerformanceCorrected=structureCohort((paper.closed??[]).filter(t=>t.riskModel==='entry-price-v2'));} paperChanged = true;
       if(compareTf) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
     catch (error) { base.paperError = String(error.message).slice(0, 80); }
   }
@@ -621,6 +622,19 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       paper.entryStudy=study.state;
       base.entryStudy=study.summary;
     } catch { base.entryStudyError=true; }
+  }
+  // New research uses only already-collected, Binance-eligible data; no extra requests,
+  // watchlist changes, production gating, or messages. Missing follow-up is a gap, not a loss.
+  if (compareTf && paperChanged && env.RADAR_REGIME_STUDY !== 'off') {
+    try {
+      const inputs = rows.filter(r => barsMap[r.symbol] && scope?.has(r.symbol)).map(r => ({
+        symbol:r.symbol, a:r.a, setup:emaEnabled ? r.ema : null, c15:barsMap[r.symbol],
+        c1h:r.c1h,c4h:r.c4h,btc1h,btc4h:hourData.btc4h
+      }));
+      const study=regimeStudyStep(paper.regimeStudy,inputs,barsMap,now,{minRR:cfg.minRR,validMin:cfg.validMin});
+      paper.regimeStudy=study.state;
+      base.regimeStudy=study.summary;
+    } catch { base.regimeStudyError=true; }
   }
   if (!live) {
     if (paperChanged) { const keep = normalizeSignal(state.signal); keep.paper = paper; state.signal = keep; await safeSave(); }   // preview 모드에서도 모의 기록(paper)만 저장한다(RADAR_SIGNAL_PAPER=on일 때만). 일일 집계·장부·슬롯 등 다른 신호 상태는 쓰지 않는다
