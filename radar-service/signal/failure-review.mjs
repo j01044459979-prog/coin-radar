@@ -59,7 +59,7 @@ function summaryGroup(rows){
  const progress=rows.filter(r=>r.preExitProgress!==null), market=rows.filter(r=>r.btcRegime==='UP'||r.btcRegime==='DOWN');
  return {losses:rows.length,stops:stops.length,fastStop:quick.filter(r=>r.fastStop).length,fastStopKnown:quick.length,
    nearTarget:progress.filter(r=>r.preExitProgress>=.8&&r.preExitProgress<1).length,
-   exitCandleOrderAmbiguous:progress.filter(r=>r.kind==='stop'&&r.preExitProgress>=1).length,progressKnown:progress.length,
+   exitCandleSequenceAmbiguous:progress.filter(r=>r.kind==='stop'&&r.preExitProgress>=1).length,progressKnown:progress.length,
    btcEntryAgainst:market.filter(r=>(r.btcRegime==='UP'?1:-1)!==side(r.dir)).length,btcEntryTrendKnown:market.length,
    btcExitAgainst:rows.filter(r=>r.btcAtExit?.against).length,btcExitKnown:rows.filter(r=>r.btcAtExit!==null).length,
    windows:Object.fromEntries(HORIZONS.map((n,i)=>{
