@@ -11,7 +11,7 @@ const round=n=>Number(n.toFixed(4));
 const fresh=now=>({v:1,since:Math.floor(now/M15)*M15,pending:[],done:[],seen:{},overflow:0});
 const side=d=>d==='LONG'?1:d==='SHORT'?-1:0;
 function books(paper){
- const a=[['primary',paper],['independent',paper?.independent]];
+ const a=[['primary',paper],['independent',paper?.independent],['relative-strength',paper?.relativeStrengthStudy?.book]];
  for(const [n,b] of Object.entries(paper?.regimeStudy?.books??{}))a.push(['regime:'+n,b]);
  for(const [n,b] of Object.entries(paper?.entryStudy?.books??{}))a.push(['entry-study:'+n,b]);
  return a.filter(([,b])=>b);
