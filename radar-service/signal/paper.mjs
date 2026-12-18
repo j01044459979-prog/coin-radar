@@ -31,12 +31,12 @@ function stepModel(m, dir, bar) {
   if (m.done) return;
   const s = dir === 'LONG' ? 1 : -1;
   if (m.entry === null && m.limit!=null) {
-    if(bar.t>=m.validUntil || ((s>0?bar.l>m.limit:bar.h<m.limit) &&
+    if(bar.t+M15>m.validUntil || ((s>0?bar.l>m.limit:bar.h<m.limit) &&
       m.target!==null && (s>0?bar.h>=m.target:bar.l<=m.target))){m.done=true;m.kind='skipped';return;}
     if(s>0?bar.l>m.limit:bar.h<m.limit)return;
   }
   const justFilled=m.entry===null && m.limit!=null;
-  if (m.entry === null) { m.entry = m.limit??bar.o; m.risk = (bar.o - m.stop) * s; if (!(m.risk > 0)) { m.done = true; m.kind = 'skipped'; return; } }
+  if (m.entry === null) { m.entry = m.limit??bar.o; m.risk = (m.entry - m.stop) * s; if (!(m.risk > 0)) { m.done = true; m.kind = 'skipped'; return; } }
   m.n++;
   m.mae = Math.max(m.mae, (m.entry - (s > 0 ? bar.l : bar.h)) * s / m.risk); m.mfe = Math.max(m.mfe, ((s > 0 ? bar.h : bar.l) - m.entry) * s / m.risk);
   const stopHit = m.stopModel === 'close' ? (bar.c - m.stop) * s < 0 : (s > 0 ? bar.l <= m.stop : bar.h >= m.stop), tgtHit = m.target !== null && (s > 0 ? bar.h >= m.target : bar.l <= m.target);
@@ -54,7 +54,7 @@ const result = (m, dir) => {
 // 새 모의 거래(진입 후보 이벤트). ev는 evaluateSignal의 CANDIDATE 결과.
 export function openTrade(symbol, ev, now) {
   const model=(target,kind)=>({...newModel(ev.stop,target,kind),...(ev.snapshot?{limit:ev.entry,validUntil:ev.validUntil}:{})});
-  return { id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(ev.targetModel?{targetModel:ev.targetModel}:{}), symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
+  return { riskModel: 'entry-price-v2', id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(ev.targetModel?{targetModel:ev.targetModel}:{}), symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
     m: { wick: model(ev.t1.price,'wick'), close: model(ev.t1.price,'close'), wickT2: model(ev.t2?.price ?? ev.t1.price,'wick') } };
 }
 
@@ -70,7 +70,7 @@ export function advanceTrade(trade, bars) {
   }
   return MODELS.every(k => trade.m[k].done) ? 'closed' : 'open';
 }
-export const closedRecord = trade => ({ id: trade.id, strategy: trade.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(trade.targetModel?{targetModel:trade.targetModel}:{}), symbol: trade.symbol, dir: trade.dir, triggerT: trade.triggerT, t: trade.startT, entry: trade.m.wick.entry === null ? null : p8(trade.m.wick.entry), riskPct: trade.m.wick.risk > 0 ? r4(trade.m.wick.risk / trade.m.wick.entry * 100) : null, rr1: r4(trade.rr1), net1: r4(trade.net1), volRel: r4(trade.volRel), score: trade.score, btcAlign: trade.btcAlign, stop: p8(trade.stop), t1: p8(trade.t1), t2: trade.t2 === null ? null : p8(trade.t2), res: Object.fromEntries(MODELS.map(k => [k, result(trade.m[k], trade.dir)])) });
+export const closedRecord = trade => ({ ...(trade.riskModel?{riskModel:trade.riskModel}:{}), id: trade.id, strategy: trade.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(trade.targetModel?{targetModel:trade.targetModel}:{}), symbol: trade.symbol, dir: trade.dir, triggerT: trade.triggerT, t: trade.startT, entry: trade.m.wick.entry === null ? null : p8(trade.m.wick.entry), riskPct: trade.m.wick.risk > 0 ? r4(trade.m.wick.risk / trade.m.wick.entry * 100) : null, rr1: r4(trade.rr1), net1: r4(trade.net1), volRel: r4(trade.volRel), score: trade.score, btcAlign: trade.btcAlign, stop: p8(trade.stop), t1: p8(trade.t1), t2: trade.t2 === null ? null : p8(trade.t2), res: Object.fromEntries(MODELS.map(k => [k, result(trade.m[k], trade.dir)])) });
 
 // 한 번의 실행에서 호출: 새 후보 기록 + 열린 거래 진행. candidates: [{ symbol, ev, a, c15 }] (모든 점검 코인의 평가 결과), bars: { SYMBOL: 확정 15분봉[] }
 export function paperStep(paper, { evaluations, bars, now }) {
