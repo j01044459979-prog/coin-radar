@@ -54,7 +54,7 @@ export function studyStep(previous,inputs,bars,now,opts={},routing={}) {
     for(const [name,ev] of Object.entries(variants({...input,now},opts))){
       const ema=name.startsWith('ema');
       const ctx=ema?(setup?{status:'ok',stage:2,dir:setup.dir,price:setup.price}:{status:'ok',stage:0}):a;
-      groups[name].push({symbol,c15,a:ctx,ev,strategy:ema?'ema-pullback':'legacy'});
+      groups[name].push({symbol,c15,a:ctx,ev:input.reviewBtcRegime?{...ev,reviewBtcRegime:input.reviewBtcRegime}:ev,strategy:ema?'ema-pullback':'legacy'});
       const counts=state.counts[name]??={all:{},only:{}};
       add(counts,ev.status);
       const reasons=ev.tags?.length?ev.tags:ev.blockers??[ev.why??'unknown'];

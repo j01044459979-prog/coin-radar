@@ -180,3 +180,39 @@ test('research enabled vs disabled: same live delivery and watch/collect calls, 
  assert.equal(r.regimeStudy?.results.breakoutControl.open,0);
  assert.equal(noScope.sd.calls,0);
 });
+
+test('failure review is read-only for live routes; optional bounded public follow-up runs only after primary save',async()=>{
+ const {failureReviewStep}=await import('../signal/failure-review.mjs');
+ const scope=new Set(['ETHUSDT','SOLUSDT']);
+ const exit=Math.floor(NOW/M15)*M15-4*M15;
+ const prior={id:'lost',symbol:'SOLUSDT',dir:'LONG',strategy:'ema-pullback',riskModel:'entry-price-v2',entry:100,stop:98,t1:104,
+  reviewBars:[exit/M15-1,exit/M15],reviewBtcRegime:'DOWN',res:{wick:{kind:'stop',net:-1,mfe:.2}}};
+ const st=oppState();st.signal={...normalizeBase(),paper:blankPaper()};
+ const started=failureReviewStep(null,{closed:[prior],open:[]},{},[],exit,scope);
+ st.signal.paper.failureReview=started.state;
+ const input=mk15();
+ const trail=[];
+ const sol=Array.from({length:4},(_,i)=>({t:exit+i*M15,o:100,h:105,l:99,c:104,q:1}));
+ const runs=[];
+ for(const enabled of ['on','off']){
+  const state=structuredClone(st),d=pr({state,mode:'on',env:{RADAR_FAILURE_REVIEW:enabled}});
+  const col=collectors({c15:input});
+  let primarySaved=false;
+  const order=[];
+  const out=await d.run(NOW,input,{...col,getScope:async()=>scope,save:async s=>{primarySaved=Boolean(s.signal?.slot);order.push('save');await d.sv.save(s);},
+    collectM15:async args=>{
+     if(args.ids.includes('SOL-USDT-SWAP')){
+      assert.equal(primarySaved,true);order.push('review');
+      return {coins:{'SOL-USDT-SWAP':{status:'fresh',c15:sol}},calls:1,stopped:null};
+     }
+     order.push('core');return col.collectM15(args);
+    }});
+  runs.push({d,out,order});
+ }
+ assert.deepEqual(runs[0].d.sd.sent,runs[1].d.sd.sent);
+ assert.ok(runs[0].order.indexOf('review')>runs[0].order.indexOf('save'));
+ assert.equal(runs[1].order.includes('review'),false);
+ assert.equal(runs[0].out.failureReviewExtra.calls,1);
+ assert.equal(runs[0].out.failureReview.byBookStrategy['primary:ema-pullback'].windows['1h'].stopThenTarget,1);
+ assert.equal(runs[1].out.failureReview,undefined);
+});

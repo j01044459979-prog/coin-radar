@@ -109,7 +109,7 @@ export function regimeStudyStep(previous,inputs,bars,now,opts={}){
     for(const [name,ev] of Object.entries(researchVariants({...input,now},opts))){
       const ema=name.startsWith('ema'),ctx=name==='rangeSweep'?{status:'independent'}:ema?
         (input.setup?{status:'ok',stage:2,dir:input.setup.dir,price:input.setup.price}:{status:'ok',stage:0}):input.a;
-      groups[name].push({symbol:input.symbol,c15:input.c15,a:ctx,ev,strategy:ema?'ema-pullback':'legacy'});
+      groups[name].push({symbol:input.symbol,c15:input.c15,a:ctx,ev:{...ev,reviewBtcRegime:r},strategy:ema?'ema-pullback':'legacy'});
       const counts=state.counts[name]??={candidate:0,reasons:{}};
       if(ev.status==='CANDIDATE')counts.candidate++;
       else for(const reason of (ev.tags?.length?ev.tags:ev.blockers??[ev.why??'unknown']))counts.reasons[reason]=(counts.reasons[reason]??0)+1;

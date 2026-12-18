@@ -36,7 +36,8 @@ import { r9Decorate, r9Caption } from './rich300.mjs';
 import { signalTransition } from './transition.mjs';
 import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
 import { studyStep } from './entry-study.mjs';
-import { regimeStudyStep } from './regime-research.mjs';
+import { regimeStudyStep, regime } from './regime-research.mjs';
+import { failureReviewStep, dueReviewSymbols } from './failure-review.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
@@ -595,6 +596,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   base.accumulation.retestSelected = msgs.filter(x => x.i.accSignal?.stage === 'RETEST').length;
   // 모의매매 추적: 실제 신호 경로와 완전히 격리한다(예외는 삼키고, 전송하지 않으며, state.signal.paper에만 쓴다).
   let paperChanged = false;
+  const reviewOn=paperOn&&env.RADAR_FAILURE_REVIEW!=='off';
+  if(reviewOn)for(const r of [...evaluations,...independentRows]){
+    if(r.ev?.status==='CANDIDATE')r.ev={...r.ev,reviewBtcRegime:regime(btc1h,hourData.btc4h,r.ev.triggerCloseT)};
+  }
   if (paperOn) {
     try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent,structure?'structure-v1':null);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); if(structure){base.structurePerformance=structureCohort([...(paper.closed??[]),...(paper.independent?.closed??[])]);base.structurePerformanceCorrected=structureCohort((paper.closed??[]).filter(t=>t.riskModel==='entry-price-v2'));} paperChanged = true;
       if(compareTf) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
@@ -603,7 +608,8 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   if (compareTf && paperChanged && env.RADAR_ENTRY_STUDY !== 'off') {
     try {
       const inputs = rows.filter(r => barsMap[r.symbol]).map(r => ({
-        symbol:r.symbol, a:r.a, setup:emaEnabled ? r.ema : null, c15:barsMap[r.symbol]
+        symbol:r.symbol, a:r.a, setup:emaEnabled ? r.ema : null, c15:barsMap[r.symbol],
+        ...(reviewOn?{reviewBtcRegime:regime(btc1h,hourData.btc4h,barsMap[r.symbol].at(-1)?.t+M15)}:{})
       }));
       const routing = {...rejected,scanned:rows.length, analyzed:base.analyzed, evaluated:inputs.length,
         emaSetups:base.emaSetups, focusSlots:Number(focus),
@@ -635,6 +641,12 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       paper.regimeStudy=study.state;
       base.regimeStudy=study.summary;
     } catch { base.regimeStudyError=true; }
+  }
+  if(reviewOn&&paperChanged){
+    try{
+      const result=failureReviewStep(paper.failureReview,paper,barsMap,btc1h,now,scope);
+      paper.failureReview=result.state; base.failureReview=result.summary;
+    }catch{base.failureReviewError=true;}
   }
   if (!live) {
     if (paperChanged) { const keep = normalizeSignal(state.signal); keep.paper = paper; state.signal = keep; await safeSave(); }   // preview 모드에서도 모의 기록(paper)만 저장한다(RADAR_SIGNAL_PAPER=on일 때만). 일일 집계·장부·슬롯 등 다른 신호 상태는 쓰지 않는다
@@ -837,6 +849,25 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   for (const k of Object.keys(sg.daily)) if (!Array.from({ length: 14 }, (_, d) => dayKey(now - d * 86400000)).includes(k)) delete sg.daily[k];
   sg.health = { at: now, analyzed: base.analyzed, candidates: base.candidates, calls: base.calls };
   await safeSave();
+  // Optional single post-save read, never in the signal watchlist or delivery path.
+  // Skip if core execution failed or remaining time cannot cover a public data request.
+  if(reviewOn&&paperChanged&&!sendFail&&!saveError&&!m15.stopped&&base.pending===0&&deadline-clock()>16000){
+    const ids=dueReviewSymbols(paper.failureReview,now,scope,barsMap);
+    if(ids.length){
+      const old=paper.failureReview;
+      try{
+        const extra=await collectM15({fetcher,now,ids:ids.map(instOf),gapMs,budgetMs:4000,shouldStop:()=>deadline-clock()<12000});
+        const received=Object.fromEntries(ids.filter(sym=>extra.coins[instOf(sym)]?.status==='fresh').map(sym=>[sym,extra.coins[instOf(sym)].c15]));
+        if(Object.keys(received).length&&deadline-clock()>3000){
+          const result=failureReviewStep(old,paper,received,btc1h,now,scope);
+          paper.failureReview=result.state;
+          await save(state);
+          base.failureReview=result.summary;
+        }
+        base.failureReviewExtra={calls:extra.calls??0,received:Object.keys(received).length,stopped:Boolean(extra.stopped)};
+      }catch{paper.failureReview=old;base.failureReviewExtraError=true;}
+    }
+  }
   const summary = { ...base, sentMessages: sent, sendError: sendFail ? String(sendFail.message).slice(0, 80) : null, saveError, dailySent: dy.candidates };
   log(JSON.stringify({ signal: summary }));
   return summary;
