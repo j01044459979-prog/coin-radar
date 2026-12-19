@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile, rename, appendFile } from 'node:fs/promises
 import { evaluate, slotOfTime } from './gate.mjs';
 import { createCollector, cycle, telegramPhotoSender, telegramSender } from './service.mjs';
 import { buildSvg, chartCaption, chartPlan, renderChart, renderPng } from './chart.mjs';
-import {refreshScope} from './binance-scope.mjs';
+import {refreshScope,readScope} from './binance-scope.mjs';
 import {collectOpportunity} from './opportunity/collect.mjs';
 import { createOkxCollector } from './okx.mjs';
 import { fullReportParts, reportParts } from './report.mjs';
@@ -18,6 +18,7 @@ import { runZones } from './signal/price-zones.mjs';
 import { tenStep } from './signal/ten-study.mjs';
 import { multiStep } from './signal/multi-study.mjs';
 import { runShock } from './signal/shock.mjs';
+import { runMarketReversal } from './signal/market-reversal.mjs';
 import { updateMoveAudit } from './signal/move-audit.mjs';
 import { runRotation } from './signal/rotation-daily.mjs';
 import { createDigest } from './signal/digest.mjs';               // 관찰 알림 1시간 통합(RADAR_WATCH_DIGEST, 기본 on)
@@ -152,6 +153,17 @@ if (args.has('--gate')) {
       console.log('SHOCK '+JSON.stringify(r));
     } catch { console.log('SHOCK isolated error'); }
   };
+  // After all existing signal processing: no new data calls; failure cannot interrupt existing alerts.
+  const marketReversal = async () => {
+    if (process.env.RADAR_SOURCE==='binance'||process.env.RADAR_MARKET_REVERSAL==='off'||!snapshot) return;
+    try {
+      const now=Date.now();
+      const r=await runMarketReversal({state,snapshot,now,scope:readScope(state.binanceScope,now),save,
+        mode:process.env.RADAR_MARKET_REVERSAL||'on',render:renderPng,sendPhoto:sendPhotoRaw,
+        muted:quietMode(process.env)||quietHoursKst(now)||state.quiet?.hour===Math.floor(now/3600000)||(args.has('--once')&&process.uptime()>270)});
+      console.log('MARKET-REVERSAL '+JSON.stringify(r));
+    } catch { console.log('MARKET-REVERSAL isolated error'); }
+  };
   let frames = {};
   const observeFrames = data => { frames=data; };
   const study = async () => {
@@ -204,7 +216,7 @@ if (args.has('--gate')) {
     if (!focus) { const d = await digest.flush(sendRaw, Date.now()); console.log('DIGEST ' + JSON.stringify({ on: digest.on, ...d, pending: Object.keys(digest.state.items).length })); }
     if (digest.dirty) { await save(state); digest.clean(); }
     await top5();
-    await rotationPump(); await study();
+    await rotationPump(); await study(); await marketReversal();
     if (quiet) console.log('QUIET ' + JSON.stringify({ mode: 'on', mutedOpportunityMessages: muted.stat.count, reportMuted: state.reportMuted ?? null }));
   } else {
     let stopped = false;
@@ -213,10 +225,11 @@ if (args.has('--gate')) {
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { stopped = true; clearTimeout(timer); wake?.(); });
     while (!stopped) {
       snapshot = null;
-      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await shock(); await zones(); await opportunity({ send }); await auditSignals(await signal({ send, sendPhoto, observeFrames })); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); await rotationPump(); await study(); }
+      try { console.log(JSON.stringify(await cycle({ now: Date.now(), state, collect: collectForCycle, send: sendRaw, save, news, render: quiet ? null : render, sendPhoto: sendPhotoRaw, quietReports: quiet }))); await shock(); await zones(); await opportunity({ send }); await auditSignals(await signal({ send, sendPhoto, observeFrames })); if (!focus) await digest.flush(sendRaw, Date.now()); if (digest.dirty) { await save(state); digest.clean(); } await top5(); await rotationPump(); await study(); await marketReversal(); }
       catch { console.error('분석/알림 처리 실패: 다음 주기에 재확인'); }
       // Start shortly after each 5-minute boundary, never overlap cycles.
       if (!stopped) await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, 300000 - Date.now() % 300000 + 5000); });
     }
   }
 }
+
