@@ -18,6 +18,8 @@ test('exact asset identity, expiry, ticker freshness, RWA and ambiguous contract
  const rows=identityRows('gate',id('gate',[tick('X','foo',{symbol:'X_USDT'}),tick('Y','bar',{rwa_id:'stock'}),tick('Z','a'),tick('Z','b'),tick('OLD','old',{last_traded:now/1000-3601})]),now);
  assert.deepEqual([...rows.keys()],['BTCUSDT','ETHUSDT','XUSDT']);
  assert.throws(()=>identityRows('bitget',id('gate'),now),/mismatch/);
+ const bitget=identityRows('bitget',id('bitget',[tick('X','x',{symbol:'XUSDT_UMCBL'}),tick('Y','y',{symbol:'YUSDT_CMCBL'})]),now);
+ assert.equal(bitget.get('XUSDT').coinId,'x');assert.equal(bitget.has('YUSDT'),false);
 });
 test('Binance whitelist and CoinGecko identity required, stale/deviating reference never price-matched',()=>{
  const refs=['BTC','ETH','X','Y','OLD'].map(base=>({symbol:base+'USDT',coinId:base,price:100,at:base==='OLD'?now-301000:now}));

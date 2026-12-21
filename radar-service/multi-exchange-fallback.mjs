@@ -27,13 +27,20 @@ export function identityRows(venue,doc,now){
  const out=new Map(),ambiguous=new Set();
  for(const x of list(doc.tickers)){
   const t=numeric(x.last_traded)*1000,z=typeof x.base==='string'?x.base+'USDT':'';
-  if(!sym(z)||x.target!=='USDT'||![z,x.base+'_USDT'].includes(x.symbol)||x.contract_type!=='perpetual'||
+  // Bitget's documented legacy USDT-Futures symbol suffix is _UMCBL;
+  // do NOT accept the COIN-M/USDC/spot variants.
+  const formats=venue==='bitget'?[z,x.base+'_USDT',z+'_UMCBL']:[z,x.base+'_USDT'];
+  if(!sym(z)||x.target!=='USDT'||!formats.includes(x.symbol)||x.contract_type!=='perpetual'||
     x.expired_at!==null||typeof x.coin_id!=='string'||!x.coin_id||x.rwa_id!=null||!fresh(t,now,3600000)||!pos(numeric(x.last)))continue;
   if(out.has(z)&&out.get(z).coinId!==x.coin_id)ambiguous.add(z);
   out.set(z,{symbol:z,coinId:x.coin_id,at:t,price:numeric(x.last)});
  }
  for(const z of ambiguous)out.delete(z);
- if(out.get('BTCUSDT')?.coinId!=='bitcoin'||out.get('ETHUSDT')?.coinId!=='ethereum')throw Error('identity baseline missing');
+ if(out.get('BTCUSDT')?.coinId!=='bitcoin'||out.get('ETHUSDT')?.coinId!=='ethereum'){
+  const diag=doc.tickers.filter(x=>['BTC','ETH'].includes(x.base)&&x.target==='USDT').slice(0,2)
+   .map(x=>[x.base,x.symbol,x.contract_type,x.expired_at,x.coin_id,fresh(numeric(x.last_traded)*1000,now,3600000),x.rwa_id!=null]);
+  throw Error('identity baseline missing '+JSON.stringify(diag));
+ }
  return out;
 }
 async function geckoIdentity(venue,fetcher,clock){
@@ -147,7 +154,7 @@ export async function coverageProbe({fetcher=fetch,clock=Date.now,gapMs=300,maxS
    v.status='shadow-market-verified';
     v.missingSymbols=rows.filter(x=>x.missingOkx&&x.liquid&&x.priceMatch).map(x=>x.symbol);
     v.identityMissingSymbols=rows.filter(x=>x.missingOkx&&x.liquid).map(x=>x.symbol);
-   }catch(e){v.identityError=failure(e);v.status='shadow-market-reachable-identity-unverified';}
+   }catch(e){v.identityError=String(e?.message??e).slice(0,350);v.status='shadow-market-reachable-identity-unverified';}
    // Verify even when CoinGecko is rate limited. Direct BTC/ETH samples in this
    // branch test connectivity only, not verified Binance coverage.
    const chosen=chooseSamples(rows,maxSamples);
