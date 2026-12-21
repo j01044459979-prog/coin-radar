@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { adaptiveMode, qualityFor, prioritize, capDirection, earlyApproach, approachUpdate, approachSymbols, calibration, ADAPTIVE } from '../signal/adaptive-selection.mjs';
+import { crossCandidate,crossStudyStep } from '../signal/cross-study.mjs';
+import { H1,H4 } from '../opportunity/indicators.mjs';
+import { evaluateSignal,M15 } from '../signal/evaluate.mjs';
+import { openTrade,advanceTrade,closedRecord } from '../signal/paper.mjs';
+import { signalStep } from '../signal/step.mjs';
+import { mkA,mk15,NOW,oppState,sender,collectors } from './signal-fixture.mjs';
+
+const item=(symbol,dir='LONG',score=80,rr=2)=>({symbol,score,rr,event:{id:symbol+':'+dir+':X:1',ev:{dir}}});
+const at=H4*100000+M15+60000;
+function frame(tf,drift=0,last=100,n=100,when=at){
+  const end=Math.floor(when/tf)*tf;
+  return Array.from({length:n},(_,i)=>{const c=last+(i-n+1)*drift;return {t:end-(n-i)*tf,o:c,h:c+.4,l:c-.4,c,q:1e6};});
+}
+const mirror=b=>b.map(x=>({...x,o:200-x.o,h:200-x.l,l:200-x.h,c:200-x.c}));
+
+test('priority uses context before scores, does not compare unrelated strategy scores; off is explicit',()=>{
+ const l=[item('AUSDT','LONG',99,3),item('BUSDT','LONG',60,2),item('CUSDT','SHORT',90,4)];
+ const q=new Map([[l[0],{fit:'opposed',relative:'aligned',strategy:'a'}],[l[1],{fit:'aligned',relative:'neutral',strategy:'b'}],[l[2],{fit:'neutral',relative:'aligned',strategy:'c'}]]);
+ assert.deepEqual(prioritize(l,q).map(x=>x.symbol),['BUSDT','CUSDT','AUSDT']);
+ assert.equal(adaptiveMode({}),'off');assert.equal(adaptiveMode({RADAR_ADAPTIVE_SELECTION:'preview'}),'preview');
+ assert.deepEqual(l.map(x=>x.symbol),['AUSDT','BUSDT','CUSDT']);
+});
+test('quality uses contemporaneous eligible peer sample, unknown or opposing are not classified as aligned',()=>{
+ const scope=new Set(['BTCUSDT']),rows=[];
+ for(let i=0;i<15;i++){const symbol='X'+i+'USDT',drift=(i-7)*.04;scope.add(symbol);rows.push({symbol,c1h:frame(H1,drift),c4h:frame(H4,drift)});}
+ const btc1=frame(H1,.2),btc4=frame(H4,.2);
+ const e={dir:'LONG',strategy:'ind-box',triggerCloseT:Math.floor(at/M15)*M15,score:77};
+ const strong=qualityFor('X14USDT',e,rows,btc1,btc4,scope);
+ const weak=qualityFor('X0USDT',e,rows,btc1,btc4,scope);
+ assert.equal(strong.fit,'aligned');assert.equal(weak.fit,'opposed');assert.equal(strong.scoreBand,'70-79');
+ assert.equal(qualityFor('FAKEUSDT',e,rows,btc1,btc4,scope).fit,'unknown');
+ assert.equal(qualityFor('X14USDT',e,rows,[],btc4,scope).relative,'unknown');
+ const future=[...btc1,{t:Math.floor(at/H1)*H1,o:1,h:10000,l:1,c:1000,q:1e9}];
+ assert.deepEqual(qualityFor('X14USDT',e,rows,future,btc4,scope),strong);
+});
+test('rolling cap spans both channels, slots, closed alerts; dedup symbol and allow opposite directions',()=>{
+ const state={coins:{AUSDT:{dir:'LONG',id:'A',alertedAt:at-16*60000,status:'closed'}},emaCoins:{AUSDT:{dir:'LONG',id:'B',alertedAt:at-15*60000}}};
+ const a=item('AUSDT'),b=item('BUSDT'),c=item('CUSDT'),s=item('DUSDT','SHORT');
+ const r=capDirection([a,b,c,s],JSON.parse(JSON.stringify(state)),at);
+ assert.deepEqual(r.selected,[b,s]);assert.deepEqual(r.held,[a,c]);
+ assert.equal(capDirection([b,c],state,at+ADAPTIVE.windowMs).selected.length,2);
+ assert.equal(capDirection([a,b,c],{},at).selected.length,2);
+});
+test('uncertain inflight counts toward cap but its own retry is permitted',()=>{
+ const a=item('AUSDT'),b=item('BUSDT'),c=item('CUSDT');
+ const sg={inflight:{key:a.event.id+':candidate',at:at-60000},coins:{BUSDT:{dir:'LONG',id:'B',alertedAt:at-60000}}};
+ const r=capDirection([a,b,c],sg,at);
+ assert.deepEqual(r.selected,[a]);assert.deepEqual(r.held,[b,c]);
+});
+test('early pre-touch observation excludes touched, countertrend, invalid/future and unlisted rows; expires and bounded watch',()=>{
+ // Rising hourly price normally sits several ATR over EMA20. Lower the latest close towards EMA20
+ // but keep lows above the EMA+0.5ATR touch zone.
+ const h=frame(H1,.16,100),f=frame(H4,.21,100);
+ const x=h.at(-1);Object.assign(x,{o:99.6,c:99.35,h:99.7,l:99.25});
+ const row={symbol:'TESTUSDT',c1h:h,c4h:f};
+ const got=earlyApproach(row,at);
+ assert.ok(got,JSON.stringify(got));assert.equal(got.dir,'LONG');assert.ok(got.gapAtr>=.5&&got.gapAtr<=1.6);
+ assert.equal(earlyApproach({...row,c1h:mirror(h),c4h:mirror(f)},at).dir,'SHORT');
+ const touched=structuredClone(row);touched.c1h.at(-1).l=97;assert.equal(earlyApproach(touched,at),null);
+ assert.equal(earlyApproach({...row,c1h:h.slice(0,-1)},at),null);
+ const scoped=approachUpdate({},[row],at,new Set([row.symbol]));assert.equal(Object.keys(scoped).length,1);
+ assert.deepEqual(approachSymbols({adaptive:{approaches:scoped}},at),[row.symbol]);
+ assert.deepEqual(approachUpdate(scoped,[],at+H1,new Set([row.symbol])),{});
+ assert.deepEqual(approachUpdate({},[row],at,new Set()),{});
+});
+test('calibration keeps strategy and direction separate and does not backfill legacy outcomes',()=>{
+ const base={dir:'LONG',res:{wick:{net:2,netStress:1.9}},selectionQuality:{strategy:'ema-pullback',scoreBand:'70-79',relative:'neutral',fit:'aligned'}};
+ const other={...base,dir:'SHORT',res:{wick:{net:-1,netStress:-1.1}}};
+ const paper={closed:[base,other,{dir:'LONG',res:{wick:{net:9,netStress:9}}}],independent:{closed:[base]}};
+ const result=calibration(paper);assert.equal(result.primary['ema-pullback:LONG'].score['70-79'].n,1);
+ assert.equal(result.primary['ema-pullback:SHORT'].score['70-79'].winRate,0);
+ assert.equal(result.independent['ema-pullback:LONG'].relative.neutral.meanNetR,2);
+ const ev={...evaluateSignal({a:mkA(),c15:mk15(),now:NOW}),selectionQuality:base.selectionQuality};
+ const t=openTrade('ETHUSDT',ev,NOW);
+ advanceTrade(t,[{t:t.startT,o:ev.entry,h:ev.entry+.1,l:ev.stop-1,c:ev.stop-1,q:1}]);
+ assert.deepEqual(closedRecord(t).selectionQuality,base.selectionQuality);
+});
+test('Hull/MACD forward research: real structure target, directional symmetric, low volume/wrong input rejected',()=>{
+ const h=frame(H1,.16,99.5),f=frame(H4,.21,99.5),m=mk15({closeT:Math.floor(at/M15)*M15,level:100.0,a1:.8,volLast:2000,lastClose:100.14,lastOpen:99.84});
+ f[40].h=102.5;
+ const signal={at:Math.floor(at/H4)*H4,signals:{Hull:1,MACD:1}};
+ const input={c1h:h,c4h:f,c15:m};
+ for(const name of ['Hull','MACD']){
+   const e=crossCandidate(input,signal,name,at);
+   assert.equal(e.status,'CANDIDATE',JSON.stringify(e));assert.ok(e.triggerCloseT>at&&e.t1.netPayoff>=1.2&&e.t1.structure);
+   const rev=crossCandidate({c1h:mirror(h),c4h:mirror(f),c15:mirror(m)},{...signal,signals:{Hull:-1,MACD:-1}},name,at);
+   assert.equal(rev.status,'CANDIDATE',JSON.stringify(rev));assert.equal(rev.dir,'SHORT');
+   const low=structuredClone(input);low.c15.at(-1).q=1;assert.equal(crossCandidate(low,signal,name,at).status,'WAIT');
+   assert.equal(crossCandidate(input,signal,name,at,{minRR:100}).status,'WAIT');
+ }
+ const r=crossStudyStep(null,[{...input,symbol:'AAAUSDT'}],{AAAUSDT:m},at,new Set());
+ assert.equal(r.summary.evaluated,0);assert.equal(r.summary.results.Hull.n,0);
+});
+test('pipeline cap on, preview and off: unchanged collection and paper baseline, only live dispatch differs',async()=>{
+ const symbols=['AUSDT','BUSDT','CUSDT','DUSDT'],results=[];
+ for(const mode of ['off','preview','on']){
+   const state=oppState(symbols),sd=sender(),calls=[];
+   const r=await signalStep({now:NOW,state,scanAll:true,force:true,send:sd.send,save:async()=>{},
+     env:{RADAR_SIGNAL:'on',RADAR_SIGNAL_PAPER:'on',RADAR_ADAPTIVE_SELECTION:mode,RADAR_RELATIVE_STRENGTH:'off',RADAR_FAILURE_REVIEW:'off',RADAR_MOMENTUM_5M:'off'},
+     getScope:async()=>new Set(symbols),analyze:()=>mkA(),...collectors({symbols,calls})});
+   results.push({r,state,sd,calls});
+ }
+ assert.deepEqual(results[0].calls,results[1].calls);assert.deepEqual(results[0].calls,results[2].calls);
+ assert.equal(results[0].sd.sent.length,4);assert.equal(results[1].sd.sent.length,4);assert.equal(results[2].sd.sent.length,2);
+ assert.equal(results[2].r.adaptive.held,2);assert.equal(results[1].r.adaptive.wouldHold,2);
+ assert.equal(results[0].state.signal.paper.open.length,results[2].state.signal.paper.open.length);
+ assert.equal(results[2].r.adaptive.crossStudy.mode,'research-only; no promotion');
+});

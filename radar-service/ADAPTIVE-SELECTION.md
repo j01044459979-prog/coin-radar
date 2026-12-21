@@ -1,0 +1,49 @@
+# Adaptive candidate prioritization (2026-12-21)
+
+This is a conservative operational alert-selection change, not a new trade strategy,
+a win-probability model, actual account exposure, or a profitability claim.
+
+## Delivery behavior
+- `RADAR_ADAPTIVE_SELECTION=on` (workflow default): only already-qualified existing
+  candidates are ranked using confirmed BTC/coin 1H+4H regime fit and 24h/72h
+  volatility-normalized relative returns on the contemporaneous Binance-eligible
+  sample. Mixed is neutral, missing/tied context is not an aligned signal.
+  The BTC hard gate, structure targets, quote verification, 1.2R minimum, valid
+  time, no-chase rule, image path and user-recorded position logic are unchanged.
+- The existing score is **not** a probability and is not compared across strategies.
+  After context and any enabled existing BTC gate score, fee-adjusted RR wins
+  priority; raw score breaks ties only within the same strategy.
+- At most two distinct symbols in the same direction may generate new signal-step
+  alerts in a rolling 30-minute window. Existing confirmed/assumed alerts and
+  ambiguous inflight deliveries are conservatively counted across both signal books.
+  Opposite-direction slots are separate, and repeated symbols are held. This
+  applies to this alert path only, not real positions, existing position follow-up,
+  observations or other independent services. A held candidate is not marked sent.
+- If context computation fails, existing candidate order is retained and the
+  same-direction limit still applies. No additional requests are made.
+- `preview` logs hypothetical ranking/holds and forward research without modifying
+  dispatch or the live watchlist. `off` restores existing ranking/dispatch and stops
+  this new research; historic state is preserved.
+
+## Early pullback observation
+Confirmed 1H/4H EMA20/50 trend agreement, close approaching the 1H EMA20 in
+0.5–1.6 ATR from the trend side, and no touch of that zone in the last four 1H
+bars. Deduplicate, expire after 1H, keep at most 16 records; recheck up to two
+within the existing priority half of the expanded watchlist (never displace
+pinned active/paper trades or expand the 48-symbol budget).
+This is an internal watch, not a new Telegram entry/watch image or feed record:
+production focus and night settings remain intact.
+
+## Forward research and calibration
+Hull and MACD 4H crosses have independent experimental books requiring a subsequent
+confirmed 15m breakout, relative turnover >=1.2, bounded chase/risk and a real
+nearest structure target with both-side costs >=1.2R. Full future candle limit
+simulation only; no same-signal-candle fill. Up to six paper trades per book,
+actual follow-up gaps excluded. No extra requests. Kept separate from the
+existing fixed-2R TEN-STUDY. Never automatically promoted.
+New primary and independent records get prospective context and score bands,
+reported per book, strategy and direction with sample size, wins and net/stress
+expectancy. Existing closed rows are not rewritten or treated as new evidence.
+No automatic score/threshold changes or live research promotion; examine matched
+future samples, cost sensitivity, coverage and time-block stability before
+considering any further change.

@@ -39,6 +39,8 @@ import { studyStep } from './entry-study.mjs';
 import { regimeStudyStep, regime } from './regime-research.mjs';
 import { failureReviewStep, dueReviewSymbols } from './failure-review.mjs';
 import { relativeRanks, relativeStudyStep, dueRelativeSymbols } from './relative-strength.mjs';
+import { adaptiveMode, qualityFor, prioritize, capDirection, approachUpdate, approachSymbols, calibration, ADAPTIVE } from './adaptive-selection.mjs';
+import { crossStudyStep } from './cross-study.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
 import {scopeAllows,trackedSymbols,restrictMarket} from '../binance-scope.mjs';
@@ -197,6 +199,7 @@ export function expandedWatchlist(state, sg, now, paper = null, marketPool = nul
     for (const sym of marketMeta?.majors ?? COVERAGE_MAJORS) if (pool.has(sym)) add(sym);
     // Preserve at least half of free slots for oldest-first rotation when possible.
     const priorityCeiling = Math.max(watch.length, Math.floor(limit/2));
+    if(adaptiveMode(env)==='on') for(const sym of approachSymbols(sg,now)){if(watch.length>=priorityCeiling)break;if(pool.has(sym))add(sym);}
     for (const sym of marketMeta?.movers ?? []) { if (watch.length >= priorityCeiling) break; if (pool.has(sym)) add(sym); }
     for (const sym of legacy) { if (watch.length >= priorityCeiling) break; if (pool.has(sym)) add(sym); }
     const last = sg.breadth?.last ?? {};
@@ -510,10 +513,31 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     for(const i of cand)gates.set(i,btcGate({btc1h,btc4h:hourData.btc4h,btc15m:b15,btc5m:b5,derivatives,coin1h:rows.find(r=>r.symbol===i.symbol)?.c1h,dir:i.event.ev.dir,at:i.event.ev.triggerCloseT}));
   }
   const eligible=gateMode==='on'?cand.filter(i=>gates.get(i)?.allow).sort((a,b)=>gates.get(b).score-gates.get(a).score||b.score-a.score||b.rr-a.rr):cand;
-  const room = Math.max(0, cfg.maxPerDay - dy.candidates), toSend = eligible.slice(0, room).slice(0, MAX_MESSAGES_PER_RUN);
+  const room = Math.max(0, cfg.maxPerDay - dy.candidates);
+  const adaptive=adaptiveMode(env), quality=new Map(), rankCache=new Map();
+  let rankedEligible=eligible, clusterHeld=new Set(), approaches=null;
+  if(adaptive!=='off'){
+    try{
+      for(const i of cand)quality.set(i,qualityFor(i.symbol,i.event.ev,rows,btc1h,hourData.btc4h,scope,rankCache));
+      for(const r of [...evaluations,...independentRows])if(r.ev?.status==='CANDIDATE'&&scope?.has(r.symbol))
+        r.ev={...r.ev,selectionQuality:qualityFor(r.symbol,r.ev,rows,btc1h,hourData.btc4h,scope,rankCache)};
+      const ranked=prioritize(eligible,quality,{gateScore:gateMode==='on'?i=>gates.get(i).score:null});
+      const capped=capDirection(ranked,sg,now);
+      if(adaptive==='on'){rankedEligible=capped.selected;clusterHeld=new Set(capped.held);}
+      approaches=approachUpdate(sg.adaptive?.approaches,rows,now,scope);
+      base.adaptive={mode:adaptive,priority:'regime/relative/fee-adjusted-RR; not win probability',maxSameDirection:ADAPTIVE.maxSameDirection,
+        windowMinutes:ADAPTIVE.windowMs/60000,wouldHold:capped.held.length,held:clusterHeld.size,approaches:Object.values(approaches),
+        candidates:ranked.map(i=>({symbol:i.symbol,dir:i.event.ev.dir,...quality.get(i),wouldHold:capped.held.includes(i)}))};
+    }catch{
+      const fallback=capDirection(eligible,sg,now);
+      if(adaptive==='on'){rankedEligible=fallback.selected;clusterHeld=new Set(fallback.held);}
+      base.adaptive={mode:adaptive,error:'context unavailable',held:clusterHeld.size,wouldHold:fallback.held.length};
+    }
+  }
+  const toSend = rankedEligible.slice(0, room).slice(0, MAX_MESSAGES_PER_RUN);
   for (const i of cand) {
     const row = audit.rows[i.symbol];
-    if (row) (row.candidates ??= []).push({ direction: i.event.ev.dir, strategy: i.event.ev.strategy ?? i.channel ?? 'legacy', route: !eligible.includes(i) ? 'btc-gate' : !toSend.includes(i) ? 'dispatch-limit' : 'selected' });
+    if (row) (row.candidates ??= []).push({ direction: i.event.ev.dir, strategy: i.event.ev.strategy ?? i.channel ?? 'legacy', route: !eligible.includes(i) ? 'btc-gate' : clusterHeld.has(i) ? 'same-direction-cluster' : !toSend.includes(i) ? 'dispatch-limit' : 'selected' });
   }
   base.invalidated = inv.length; base.candidates = cand.length; base.held = cand.length - toSend.length;
   base.btcGate={mode:gateMode,assessed:gates.size,wouldBlock:[...gates.values()].filter(g=>!g.allow).length,preview:cand.slice(0,10).filter(i=>gates.has(i)).map(i=>({symbol:i.symbol,...gates.get(i)}))};
@@ -554,7 +578,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       x.i={...x.i,event:{...event,ev:plan.ev},committed:{...x.i.committed,entry,stop,t1:t1.price,t2:t2?.price??null}};
       for(const record of [...evaluations,...independentRows]){
         if(record.symbol===symbol && record.ev?.triggerT===plan.ev.triggerT && record.ev.dir===plan.ev.dir &&
-           record.ev.strategy===plan.ev.strategy)record.ev=plan.ev;
+           record.ev.strategy===plan.ev.strategy)record.ev={...plan.ev,...(record.ev.selectionQuality?{selectionQuality:record.ev.selectionQuality}:{})};
       }
       x.m=r9Decorate({kind:'candidate',quoteUntil:plan.quoteUntil,verified:plan.sid,text:escHtml(plan.summary),plain:plan.summary,html:true,
         scale:{priceOnly:true,reference:plan.ref}},symbol,plan.ev,env,{sid:plan.sid});
@@ -643,6 +667,13 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       base.regimeStudy=study.summary;
     } catch { base.regimeStudyError=true; }
   }
+  if(adaptive!=='off'&&paperChanged){
+    try{
+      base.adaptive.calibration=calibration(paper);
+      const study=crossStudyStep(paper.crossStudy,rows,barsMap,now,scope,{minRR:cfg.minRR,validMin:cfg.validMin});
+      paper.crossStudy=study.state;base.adaptive.crossStudy=study.summary;
+    }catch{base.adaptive.studyError=true;}
+  }
   if(reviewOn&&paperChanged){
     try{
       const result=failureReviewStep(paper.failureReview,paper,barsMap,btc1h,now,scope);
@@ -690,6 +721,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
 
   attach();
+  if(adaptive==='on'&&approaches)sg.adaptive={approaches};
   if (accMode === 'on') sg.accumulation = { ...(sg.accumulation ?? {}), breakouts: accBreakouts, autoInterest: autoInterest.records };
   // 성공적으로 분석한 후보만 최종 시각을 기록한다. 실패/미분석 종목은 다음 슬롯에서 다시 앞선다.
   if (market?.symbols?.length && base.analyzed > 0) {

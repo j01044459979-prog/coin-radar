@@ -49,6 +49,7 @@ jobs:
       RADAR_OPPORTUNITY_FIRST_RUN: ${{ vars.RADAR_OPPORTUNITY_FIRST_RUN || 'summary' }}
       # 실시간 매매 판단 지원 신호(15분봉 트리거): 사용자 요청으로 운영 on. 기존 저장소 변수보다 명시 설정 우선. 주문 기능 없음.
       RADAR_SIGNAL: 'on'
+      RADAR_ADAPTIVE_SELECTION: ${{ vars.RADAR_ADAPTIVE_SELECTION || 'on' }} # context priority, rolling alert cap; preview/off rollback
       RADAR_INDEPENDENT_ENTRY: ${{ vars.RADAR_INDEPENDENT_ENTRY || 'on' }} # user-approved experimental candidates; preview/off remain rollback options
       RADAR_STRUCTURE_TARGETS: ${{ vars.RADAR_STRUCTURE_TARGETS || 'on' }} # approved: nearest confirmed structure, no fabricated R targets; off rollback
       RADAR_RESEARCH_ENTRY: ${{ vars.RADAR_RESEARCH_ENTRY || 'on' }} # user-approved live candidate alerts; preview/off remain rollback options
