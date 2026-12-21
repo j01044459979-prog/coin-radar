@@ -1,0 +1,128 @@
+// Conservative alert prioritization, NOT a predicted win rate, account exposure or new entry gate.
+// Uses only the already collected confirmed data and existing Binance scope.
+import { H1,H4,ema,atr } from '../opportunity/indicators.mjs';
+import { regime } from './regime-research.mjs';
+import { relativeRanks,RS } from './relative-strength.mjs';
+
+export const ADAPTIVE = Object.freeze({ maxSameDirection:2, windowMs:30*60000, maxApproaches:16, priorityApproaches:2 });
+export function adaptiveMode(env={}) {
+  return ['on','preview'].includes(env.RADAR_ADAPTIVE_SELECTION) ? env.RADAR_ADAPTIVE_SELECTION : 'off';
+}
+const direction=dir=>dir==='LONG'?1:dir==='SHORT'?-1:0;
+const trendDir=r=>r==='UP'?1:r==='DOWN'?-1:0;
+const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{1,30}USDT$/.test(s);
+const positive=x=>Number.isFinite(x)&&x>0;
+const reverseRoutes=new Set(['ind-failed','ind-level','ind-rsi','ind-bollinger','ind-wavetrend','range-sweep']);
+export function qualityFor(symbol,ev,rows,btc1h,btc4h,scope,rankCache=new Map()){
+  const at=ev?.triggerCloseT,s=direction(ev?.dir),strategy=ev?.strategy??'legacy';
+  const row=rows.find(r=>r.symbol===symbol);
+  if(!s||!Number.isFinite(at)||!scope?.has(symbol))return {strategy,btc:'UNKNOWN',coin:'UNKNOWN',fit:'unknown',relative:'unknown',scoreBand:scoreBand(ev?.score)};
+  const btc=scope.has('BTCUSDT')?regime(btc1h,btc4h,at):'UNKNOWN',coin=regime(row?.c1h,row?.c4h,at);
+  const reversal=reverseRoutes.has(strategy);
+  // MIXED is neutral (the strict all-aligned gate yielded zero entries); UNKNOWN is not a confirmation.
+  const opposing=trendDir(btc)===-s||trendDir(coin)===-s;
+  const fit=opposing?'opposed':btc==='UNKNOWN'||coin==='UNKNOWN'?'unknown':
+    reversal?(btc==='RANGE'&&coin==='RANGE'?'aligned':'neutral'):
+    (trendDir(btc)===s&&trendDir(coin)===s?'aligned':'neutral');
+  const hour=Math.floor(at/H1)*H1;
+  if(!rankCache.has(hour))rankCache.set(hour,relativeRanks(rows,btc1h,at,scope));
+  const ranks=rankCache.get(hour),rank=ranks.ranked.find(x=>x.symbol===symbol);
+  let relative='unknown';
+  if(rank&&rank.peers>=RS.minPeers){
+    const n=Math.floor(rank.peers*RS.tail);
+    // Tied boundaries are not evidence of relative leadership/weakness.
+    const strong=rank.rank<=n&&rank.score>ranks.ranked[n]?.score&&rank.e24>0&&rank.e72>0;
+    const weak=rank.rank>rank.peers-n&&rank.score<ranks.ranked[rank.peers-n-1]?.score&&rank.e24<0&&rank.e72<0;
+    relative=strong?(s>0?'aligned':'opposed'):weak?(s<0?'aligned':'opposed'):'neutral';
+  }
+  return {strategy,btc,coin,fit,relative,scoreBand:scoreBand(ev.score)};
+}
+export const scoreBand=x=>!Number.isFinite(x)?'unknown':x<70?'<70':x<80?'70-79':'>=80';
+const fitRank={aligned:2,neutral:1,unknown:0,opposed:-1};
+export function prioritize(items,qualities,{gateScore=null}={}){
+  return [...items].sort((a,b)=>{
+    const x=qualities.get(a),y=qualities.get(b);
+    return (fitRank[y?.fit??'unknown']-fitRank[x?.fit??'unknown'])||
+      (fitRank[y?.relative??'unknown']-fitRank[x?.relative??'unknown'])||
+      (gateScore?gateScore(b)-gateScore(a):0)||
+      (b.rr??0)-(a.rr??0)||
+      (x?.strategy??'legacy').localeCompare(y?.strategy??'legacy')||(b.score??0)-(a.score??0)||a.symbol.localeCompare(b.symbol);
+  });
+}
+
+// Existing state records confirmed/assumed *alerts*, never real filled positions.
+// Count unique symbols over rolling 30 min, across channels and slots. An uncertain
+// inflight candidate is conservatively treated as an alert; a retry of itself is allowed.
+export function recentAlerts(sg,now){
+  const out=[];
+  for(const book of [sg?.coins,sg?.emaCoins])for(const [symbol,c] of Object.entries(book??{}))
+    if(validSymbol(symbol)&&direction(c?.dir)&&Number.isFinite(c.alertedAt)&&c.alertedAt>0&&c.alertedAt<=now&&now-c.alertedAt<ADAPTIVE.windowMs)
+      out.push({symbol,dir:c.dir,id:c.id,at:c.alertedAt});
+  const p=sg?.inflight,m=typeof p?.key==='string'&&/^([A-Z0-9]+USDT):(LONG|SHORT):.*:candidate$/.exec(p.key);
+  if(m&&Number.isFinite(p.at)&&p.at<=now&&now-p.at<ADAPTIVE.windowMs)
+    out.push({symbol:m[1],dir:m[2],id:p.key.slice(0,-10),at:p.at});
+  return out;
+}
+export function capDirection(items,sg,now,limit=ADAPTIVE.maxSameDirection){
+  const recent=recentAlerts(sg,now),selected=[],held=[];
+  for(const i of items){
+    const dir=i.event?.ev?.dir,id=i.event?.id;
+    if(!direction(dir)){held.push(i);continue;}
+    const others=[...recent,...selected.map(x=>({symbol:x.symbol,dir:x.event.ev.dir,id:x.event.id}))].filter(x=>x.id!==id);
+    if(others.some(x=>x.symbol===i.symbol)||new Set(others.filter(x=>x.dir===dir).map(x=>x.symbol)).size>=limit)held.push(i);
+    else selected.push(i);
+  }
+  return {selected,held};
+}
+
+function closed(raw,tf,at,n){
+  const end=Math.floor(at/tf)*tf,b=(raw??[]).filter(x=>x?.t+tf<=at).slice(-n);
+  return b.length===n&&b.every((x,i)=>x.t===end-(n-i)*tf&&[x.o,x.h,x.l,x.c].every(positive)&&x.l<=Math.min(x.o,x.c)&&x.h>=Math.max(x.o,x.c))?b:null;
+}
+// One-hour pre-touch watch: trend agrees, price approaches EMA20, but last four
+// candles have NOT touched its 0.5 ATR zone. No entry price/stop/target or push.
+export function earlyApproach(row,now){
+  const h=closed(row.c1h,H1,now,60),f=closed(row.c4h,H4,now,60);
+  if(!h||!f)return null;
+  const p=h.map(x=>x.c),q=f.map(x=>x.c),fast=ema(p,20).at(-1),slow=ema(p,50).at(-1),f20=ema(q,20).at(-1),f50=ema(q,50).at(-1),a=atr(h,14).at(-1);
+  if(![fast,slow,f20,f50,a].every(positive))return null;
+  const x=h.at(-1),prev=h.at(-2),s=fast>slow&&f20>f50&&x.c>slow&&q.at(-1)>f50?1:
+    fast<slow&&f20<f50&&x.c<slow&&q.at(-1)<f50?-1:0;
+  if(!s)return null;
+  const gap=(x.c-fast)*s/a;
+  if(gap<.5||gap>1.6||(prev.c-x.c)*s<=0||h.slice(-4).some(b=>b.l<=fast+.5*a&&b.h>=fast-.5*a))return null;
+  return {symbol:row.symbol,dir:s>0?'LONG':'SHORT',asOf:x.t+H1,ema20:fast,gapAtr:gap};
+}
+export function approachUpdate(previous,rows,now,scope){
+  const out=Object.fromEntries(Object.entries(previous??{}).filter(([sym,x])=>scope?.has(sym)&&validSymbol(sym)&&Number.isFinite(x?.asOf)&&x.asOf<=now&&now-x.asOf<H1));
+  for(const row of rows){
+    if(!scope?.has(row.symbol)||!row.c1h||!row.c4h)continue;
+    const x=earlyApproach(row,now);
+    if(x)out[row.symbol]=x;else delete out[row.symbol];
+  }
+  return Object.fromEntries(Object.entries(out).sort((a,b)=>a[1].gapAtr-b[1].gapAtr||a[0].localeCompare(b[0])).slice(0,ADAPTIVE.maxApproaches));
+}
+export function approachSymbols(sg,now){
+  return Object.values(sg?.adaptive?.approaches??{}).filter(x=>validSymbol(x?.symbol)&&Number.isFinite(x.asOf)&&now>=x.asOf&&now-x.asOf<H1)
+    .sort((a,b)=>a.gapAtr-b.gapAtr||a.symbol.localeCompare(b.symbol)).slice(0,ADAPTIVE.priorityApproaches).map(x=>x.symbol);
+}
+
+// Forward-only score calibration: stratify within book/strategy and direction;
+// never mix score scales or convert condition points into a claimed probability.
+export function calibration(paper){
+  const result={};
+  for(const [book,records] of [['primary',paper?.closed],['independent',paper?.independent?.closed]]){
+    const data={};
+    for(const t of records??[]){
+      const q=t.selectionQuality,r=t.res?.wick;
+      if(!q||!Number.isFinite(r?.net)||!Number.isFinite(r?.netStress))continue;
+      const k=q.strategy+':'+t.dir,b=data[k]??={score:{},regimeFit:{},relative:{}};
+      for(const [dim,value] of [['score',q.scoreBand],['regimeFit',q.fit],['relative',q.relative]]){
+        const s=b[dim][value]??={n:0,wins:0,net:0,stress:0};
+        s.n++;s.wins+=Number(r.net>0);s.net+=r.net;s.stress+=r.netStress;
+      }
+    }
+    result[book]=Object.fromEntries(Object.entries(data).map(([k,b])=>[k,Object.fromEntries(Object.entries(b).map(([dim,bins])=>[dim,Object.fromEntries(Object.entries(bins).map(([label,s])=>[label,{n:s.n,wins:s.wins,winRate:s.wins/s.n,meanNetR:s.net/s.n,meanStressR:s.stress/s.n,provisional:true}]))]))]));
+  }
+  return result;
+}
