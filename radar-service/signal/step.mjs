@@ -39,7 +39,7 @@ import { studyStep } from './entry-study.mjs';
 import { regimeStudyStep, regime } from './regime-research.mjs';
 import { failureReviewStep, dueReviewSymbols } from './failure-review.mjs';
 import { relativeRanks, relativeStudyStep, dueRelativeSymbols } from './relative-strength.mjs';
-import { adaptiveMode, qualityFor, prioritize, capDirection, approachUpdate, approachSymbols, calibration, ADAPTIVE } from './adaptive-selection.mjs';
+import { adaptiveMode, qualityFor, chooseMarketRoute, performanceEvidence, prioritize, capDirection, approachUpdate, approachSymbols, calibration, ADAPTIVE } from './adaptive-selection.mjs';
 import { crossStudyStep } from './cross-study.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
@@ -299,6 +299,14 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
 
   // 판정·전이 (동기 계산)
   const items = [], commitNow = {}, emaCommitNow = {}, lines = [], evaluations = [], barsMap = {}, higherEvaluations = {'15m':[],'1H':[],'4H':[]};
+  const adaptive=adaptiveMode(env), rankCache=new Map(), performanceCache=new Map();
+  const btcHour=hourData.coins?.['BTC-USDT-SWAP'];
+  const btc1h=hourData.btc1h??(btcHour?.status==='fresh'?btcHour.c1h:null);
+  const assess=(symbol,ev)=>{
+    const q={...qualityFor(symbol,ev,rows,btc1h,hourData.btc4h,scope,rankCache),fillModel:env.RADAR_BINANCE_ONLY==='on'?'verified-limit':'next-open'};
+    return {...q,performance:performanceEvidence(paper,q,ev,now,performanceCache)};
+  };
+  const routeChoices=[];
   const independentRows=[]; base.independent={mode:indMode,setups:rows.reduce((n,r)=>n+(r.independent?.length??0),0),candidates:0,selected:0,conflicts:0,research:{mode:pilotMode,eligible:0,paused:0,selected:0}};
   base.emaObserved = 0; base.emaCandidates = 0; base.emaSetups = rows.filter(r => r.ema).length;
   for (const r of rows) {
@@ -355,8 +363,19 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     const conflict=directions.size>1; if(conflict)base.independent.conflicts++;
     const independentLive=indMode==='on'&&fibSetting!=='on';
     // Prioritize existing routes; new pilot never vetoes an existing signal.
-    const picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?
+    let picked=independentLive&&!conflict&&original.status!=='CANDIDATE'&&emaPrev?.status!=='active'?
       chooseIndependent(oldRoutes.length?oldRoutes:liveRoutes):null;
+    if(adaptive!=='off'&&independentLive&&!conflict&&prev?.status!=='active'&&emaPrev?.status!=='active'){
+      const established=[...(original.status==='CANDIDATE'?[original]:[]),...oldRoutes];
+      const fallback=original.status==='CANDIDATE'?original:picked;
+      if(fallback&&established.length>1){
+        try{
+          const selected=chooseMarketRoute(established,fallback,e=>assess(r.symbol,e));
+          routeChoices.push({symbol:r.symbol,available:established.map(e=>e.strategy??'legacy'),baseline:fallback.strategy??'legacy',preferred:selected.strategy??'legacy'});
+          if(adaptive==='on')picked=selected===original?null:selected;
+        }catch{/* retain the original eligible route */}
+      }
+    }
     const ev=independentLive&&conflict?{status:'WAIT',why:'전략 방향 충돌'}:picked??original;
     if(picked){base.independent.selected++;if(isResearchRoute(picked.strategy)){base.independent.research.selected++;picked.researchStats=structure?structureCohort(paper?.independent?.closed,picked.strategy):researchGate(paper?.independent,picked.strategy,picked.dir).all;}}
     Object.assign(audit.rows[r.symbol], { stage: '15m-evaluated', decision: ev.status, decisionReason: ev.why ?? ev.reason ?? null, signalDirection: ev.dir ?? r.a.dir ?? null });
@@ -490,8 +509,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   // 무효화 먼저, 그다음 진입 후보(점수·손익비 높은 순). 일일 상한은 진입 후보에만 적용하고 초과분은 보류(기록 없음 → 유효시간 안이면 다음 실행에서 다시 평가).
   const inv = items.filter(i => i.event.type === 'invalidated'), cand = items.filter(i => i.event.type === 'candidate' && allowed(i.symbol)).sort((x, y) => y.score - x.score || y.rr - x.rr || (x.symbol < y.symbol ? -1 : 1));
-  const gateMode = btcGateMode(env), btcHour = hourData.coins?.['BTC-USDT-SWAP'];
-  const btc1h = hourData.btc1h ?? (btcHour?.status === 'fresh' ? btcHour.c1h : null);
+  const gateMode = btcGateMode(env);
   const btcFor = i => btcContext({btc4h:hourData.btc4h,btc1h,coin1h:rows.find(r=>r.symbol===i.symbol)?.c1h,dir:i.event.ev.dir,at:i.event.ev.triggerCloseT});
   const gates = new Map();
   if(gateMode !== 'off' && cand.length){
@@ -514,18 +532,18 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   const eligible=gateMode==='on'?cand.filter(i=>gates.get(i)?.allow).sort((a,b)=>gates.get(b).score-gates.get(a).score||b.score-a.score||b.rr-a.rr):cand;
   const room = Math.max(0, cfg.maxPerDay - dy.candidates);
-  const adaptive=adaptiveMode(env), quality=new Map(), rankCache=new Map();
+  const quality=new Map();
   let rankedEligible=eligible, clusterHeld=new Set(), approaches=null;
   if(adaptive!=='off'){
     try{
-      for(const i of cand)quality.set(i,qualityFor(i.symbol,i.event.ev,rows,btc1h,hourData.btc4h,scope,rankCache));
+      for(const i of cand)quality.set(i,assess(i.symbol,i.event.ev));
       for(const r of [...evaluations,...independentRows])if(r.ev?.status==='CANDIDATE'&&scope?.has(r.symbol))
-        r.ev={...r.ev,selectionQuality:qualityFor(r.symbol,r.ev,rows,btc1h,hourData.btc4h,scope,rankCache)};
+        r.ev={...r.ev,selectionQuality:{...assess(r.symbol,r.ev),fillModel:'next-open'}};
       const ranked=prioritize(eligible,quality,{gateScore:gateMode==='on'?i=>gates.get(i).score:null});
       const capped=capDirection(ranked,sg,now);
       if(adaptive==='on'){rankedEligible=capped.selected;clusterHeld=new Set(capped.held);}
       approaches=approachUpdate(sg.adaptive?.approaches,rows,now,scope);
-      base.adaptive={mode:adaptive,priority:'regime/relative/fee-adjusted-RR; not win probability',maxSameDirection:ADAPTIVE.maxSameDirection,
+      base.adaptive={mode:adaptive,priority:'regime/strategy-fit/relative/paper-evidence/fee-adjusted-RR; not win probability',routeChoices,maxSameDirection:ADAPTIVE.maxSameDirection,
         windowMinutes:ADAPTIVE.windowMs/60000,wouldHold:capped.held.length,held:clusterHeld.size,approaches:Object.values(approaches),
         candidates:ranked.map(i=>({symbol:i.symbol,dir:i.event.ev.dir,...quality.get(i),wouldHold:capped.held.includes(i)}))};
     }catch{
@@ -535,6 +553,8 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     }
   }
   const toSend = rankedEligible.slice(0, room).slice(0, MAX_MESSAGES_PER_RUN);
+  if(adaptive==='on')for(const i of toSend)if(quality.has(i))
+    i.event={...i.event,ev:{...i.event.ev,selectionQuality:quality.get(i)}};
   for (const i of cand) {
     const row = audit.rows[i.symbol];
     if (row) (row.candidates ??= []).push({ direction: i.event.ev.dir, strategy: i.event.ev.strategy ?? i.channel ?? 'legacy', route: !eligible.includes(i) ? 'btc-gate' : clusterHeld.has(i) ? 'same-direction-cluster' : !toSend.includes(i) ? 'dispatch-limit' : 'selected' });
@@ -578,7 +598,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       x.i={...x.i,event:{...event,ev:plan.ev},committed:{...x.i.committed,entry,stop,t1:t1.price,t2:t2?.price??null}};
       for(const record of [...evaluations,...independentRows]){
         if(record.symbol===symbol && record.ev?.triggerT===plan.ev.triggerT && record.ev.dir===plan.ev.dir &&
-           record.ev.strategy===plan.ev.strategy)record.ev={...plan.ev,...(record.ev.selectionQuality?{selectionQuality:record.ev.selectionQuality}:{})};
+           record.ev.strategy===plan.ev.strategy)record.ev={...plan.ev,...(record.ev.selectionQuality?{selectionQuality:{...record.ev.selectionQuality,fillModel:'verified-limit'}}:{})};
       }
       x.m=r9Decorate({kind:'candidate',quoteUntil:plan.quoteUntil,verified:plan.sid,text:escHtml(plan.summary),plain:plan.summary,html:true,
         scale:{priceOnly:true,reference:plan.ref}},symbol,plan.ev,env,{sid:plan.sid});
@@ -798,7 +818,10 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         const png = await x.m.redraw();
         if(x.m.verified){
           if(!png?.length)throw Error('empty image');
-          const caption=r9Caption('COIN RADAR · 가상 추적 · 실제 체결 아님',x.m);
+          const q=x.i.event.ev.selectionQuality, labels={UP:'상승',DOWN:'하락',RANGE:'횡보',MIXED:'혼조',UNKNOWN:'미확인'};
+          const context=q?'\n선별: BTC '+(labels[q.btc]??'미확인')+' · 종목 '+(labels[q.coin]??'미확인')+
+            (q.fit==='opposed'?' · 추세 역행 주의':q.preference>=3?' · 국면 적합 후보':''):'';
+          const caption=r9Caption('COIN RADAR · 가상 추적 · 실제 체결 아님'+context,x.m);
           if(caption===null)throw Error('verified caption too long');
           x.m.photo={png,caption};
           continue;

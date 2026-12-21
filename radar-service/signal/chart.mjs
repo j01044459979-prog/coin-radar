@@ -135,12 +135,16 @@ export function compactEntryReasons(ev,reference=null){
   return out;
  };
  const entry=entryExplanation(ev),why=entry.find(x=>x.startsWith(WHY_STOCK_PREFIX))?.slice(WHY_STOCK_PREFIX.length);
- const vol=Number.isFinite(ev.volRel)?' · 15분 거래대금 '+ev.volRel.toFixed(2)+'배':'';
- const primary=flat(ev.evidence?.[0]??why??'상세 근거 미확인')+vol;
+ const vol=Number.isFinite(ev.volRel)?' · 거래대금 ×'+ev.volRel.toFixed(2):'';
+ const setup=flat(ev.evidence?.[0]??why??'상세 근거 미확인');
+ const long=ev.dir==='LONG', action=ev.strategy==='pullback'||ev.strategy==='ema-pullback'?'15분 '+(long?'반등':'반락')+' 확정':
+   ev.strategy?.startsWith('ind-')?'15분 종가 확인':'15분 '+(long?'고점 돌파':'저점 이탈')+' 확정';
+ const trigger=action+vol;
+ const primary=setup+' / '+trigger;
  const stop=flat(ev.stopReason??entry.find(x=>x.startsWith('손절 근거: '))?.slice('손절 근거: '.length)??'설정 근거 미확인');
  const target='TP1 '+flat(ev.t1?.source)+(ev.t2?' / TP2 '+flat(ev.t2.source):ev.snapshot?'':' / TP2 미확정');
  const extra=reference&&reference.rows.length>1?reference.rows.slice(1).map((x,i)=>({key:'E'+(i+2),text:'E'+(i+2)+' '+flat(x.basis)})):[];
- const rows=[{label:'진입이유',v:primary,lines:wrap(primary)},...(extra.length?[{label:'추가진입이유',v:extra.map(x=>x.text).join(' / '),lines:extra.map(x=>wrap(x.text,30,1)[0])}]:[]),{label:'손절설정이유',v:stop,lines:wrap(stop)},{label:'익절설정이유',v:target,lines:wrap(target)}];
+ const rows=[{label:'진입이유',v:primary,lines:[wrap(setup,30,1)[0],wrap(trigger,30,1)[0]]},...(extra.length?[{label:'추가진입이유',v:extra.map(x=>x.text).join(' / '),lines:extra.map(x=>wrap(x.text,30,1)[0])}]:[]),{label:'손절설정이유',v:stop,lines:wrap(stop)},{label:'익절설정이유',v:target,lines:wrap(target)}];
  return rows.map(r=>({label:r.label,text:cut(r.v,90),lines:r.lines}));
 }
 export const TEST_BANNER = '테스트 · 가상 데이터 · 매매 금지';

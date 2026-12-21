@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptiveMode, qualityFor, prioritize, capDirection, earlyApproach, approachUpdate, approachSymbols, calibration, ADAPTIVE } from '../signal/adaptive-selection.mjs';
+import { adaptiveMode, qualityFor, marketPreference, chooseMarketRoute, performanceEvidence, prioritize, capDirection, earlyApproach, approachUpdate, approachSymbols, calibration, ADAPTIVE } from '../signal/adaptive-selection.mjs';
 import { crossCandidate,crossStudyStep } from '../signal/cross-study.mjs';
 import { H1,H4 } from '../opportunity/indicators.mjs';
 import { evaluateSignal,M15 } from '../signal/evaluate.mjs';
@@ -108,4 +108,41 @@ test('pipeline cap on, preview and off: unchanged collection and paper baseline,
  assert.equal(results[2].r.adaptive.held,2);assert.equal(results[1].r.adaptive.wouldHold,2);
  assert.equal(results[0].state.signal.paper.open.length,results[2].state.signal.paper.open.length);
  assert.equal(results[2].r.adaptive.crossStudy.mode,'research-only; no promotion');
+});
+
+test('market-specific priority is symmetric, requires known context and retains the established route on ties',()=>{
+ for(const [trend,dir] of [['UP','LONG'],['DOWN','SHORT']]){
+  assert.ok(marketPreference('pullback',trend,trend,dir)>marketPreference('ind-box',trend,trend,dir));
+  assert.ok(marketPreference('ind-squeeze','RANGE','MIXED',dir)>marketPreference('ind-box','RANGE','MIXED',dir));
+  assert.ok(marketPreference('ind-level','RANGE','RANGE',dir)>marketPreference('pullback','RANGE','RANGE',dir));
+  assert.ok(marketPreference('ind-failed','RANGE','MIXED',dir)>marketPreference('ind-donchian','RANGE','MIXED',dir));
+  assert.equal(marketPreference('pullback','UNKNOWN',trend,dir),0);
+  const orig={strategy:'legacy',dir,t1:{net:4}},alt={strategy:'pullback',dir,t1:{net:2}};
+  const q=e=>({fit:'aligned',relative:'neutral',preference:marketPreference(e.strategy,trend,trend,dir)});
+  assert.equal(chooseMarketRoute([orig,alt],orig,q),alt);
+  assert.equal(chooseMarketRoute([orig,alt],orig,()=>({fit:'unknown'})),orig);
+  assert.equal(chooseMarketRoute([orig,alt],orig,()=>({fit:'aligned',preference:2})),orig);
+  assert.equal(chooseMarketRoute([orig,{...alt,dir:dir==='LONG'?'SHORT':'LONG'}],orig,q),orig);
+ }
+});
+
+test('paper evidence uses only completed same route/direction/model/regime rows with seven days and 30 cases',()=>{
+ const now=Date.UTC(2026,11,21),day=86400000;
+ const q={strategy:'ind-squeeze',btc:'RANGE',coin:'MIXED',fit:'neutral',fillModel:'verified-limit'};
+ const ev={dir:'LONG',targetModel:'structure-v1',triggerCloseT:now};
+ const rec=(i,net=1.3)=>{const t=now-(10-Math.floor(i/4))*day+(i%4)*M15;return {
+  id:'x'+i,t,reviewBars:[t/M15,t/M15+1],dir:'LONG',targetModel:'structure-v1',riskModel:'entry-price-v2',
+  selectionQuality:q,res:{wick:{kind:net>0?'target':'stop',net,netStress:net-.2}}
+ };};
+ const rows=Array.from({length:32},(_,i)=>rec(i));
+ const wrong=[{...rec(40),id:'future',reviewBars:[(now-day)/M15,now/M15+1]},{...rec(5),id:'short',dir:'SHORT'},{...rec(7),id:'oldmodel',targetModel:'legacy'},{...rec(9),id:'other',selectionQuality:{...q,coin:'UP'}},{...rec(11),id:'oldrisk',riskModel:'old'},{...rec(13),id:'differentfill',selectionQuality:{...q,fillModel:'next-open'}},{...rec(12),id:'noclose',reviewBars:undefined},rows[0]];
+ const calc=records=>performanceEvidence({independent:{closed:records}},q,ev,now);
+ assert.equal(calc([...rows,...wrong]).n,32);
+ assert.equal(calc(rows).tier,1);
+ assert.equal(calc(rows.slice(0,29)).tier,0);
+ assert.equal(calc(rows.map((r,i)=>rec(i,-1.2))).tier,-1);
+ assert.equal(calc(rows.map((r,i)=>rec(i,i<16?2:-1))).tier,0);
+ assert.equal(performanceEvidence({closed:rows},q,ev,now).tier,0);
+ const unknown={...q,fit:'unknown'};
+ assert.equal(performanceEvidence({independent:{closed:rows}},unknown,ev,now).tier,0);
 });
