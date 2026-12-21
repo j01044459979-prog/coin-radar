@@ -3,6 +3,8 @@
 import { H1,H4,ema,atr } from '../opportunity/indicators.mjs';
 import { regime } from './regime-research.mjs';
 import { relativeRanks,RS } from './relative-strength.mjs';
+import { clusterBootstrap } from '../opportunity/backtest.mjs';
+import { M15 } from './evaluate.mjs';
 
 export const ADAPTIVE = Object.freeze({ maxSameDirection:2, windowMs:30*60000, maxApproaches:16, priorityApproaches:2 });
 export function adaptiveMode(env={}) {
@@ -12,7 +14,22 @@ const direction=dir=>dir==='LONG'?1:dir==='SHORT'?-1:0;
 const trendDir=r=>r==='UP'?1:r==='DOWN'?-1:0;
 const validSymbol=s=>typeof s==='string'&&/^[A-Z0-9]{1,30}USDT$/.test(s);
 const positive=x=>Number.isFinite(x)&&x>0;
+const pullbackRoutes=new Set(['pullback','ema-pullback','ind-accum']);
+const breakoutRoutes=new Set(['legacy','ind-box','ind-donchian','ind-squeeze']);
 const reverseRoutes=new Set(['ind-failed','ind-level','ind-rsi','ind-bollinger','ind-wavetrend','range-sweep']);
+// A market-fit preference is a ranking hypothesis, never a substitute for a route's own trigger.
+export function marketPreference(strategy,btc,coin,dir){
+  const s=direction(dir),b=trendDir(btc),c=trendDir(coin);
+  if(!s||btc==='UNKNOWN'||coin==='UNKNOWN')return 0;
+  if(b===-s||c===-s)return -1;
+  if(strategy==='ind-squeeze'&&(coin==='RANGE'||coin==='MIXED'))return 3;
+  if(strategy==='ind-failed'&&(coin==='RANGE'||coin==='MIXED'))return 3;
+  if(strategy==='ind-level'&&coin==='RANGE'&&btc==='RANGE')return 3;
+  if(pullbackRoutes.has(strategy)&&c===s&&(b===s||btc==='RANGE'))return 3;
+  if(breakoutRoutes.has(strategy)&&(c===s||coin==='RANGE'||coin==='MIXED'))return 2;
+  if(reverseRoutes.has(strategy)&&coin==='RANGE')return 2;
+  return 1;
+}
 export function qualityFor(symbol,ev,rows,btc1h,btc4h,scope,rankCache=new Map()){
   const at=ev?.triggerCloseT,s=direction(ev?.dir),strategy=ev?.strategy??'legacy';
   const row=rows.find(r=>r.symbol===symbol);
@@ -35,15 +52,63 @@ export function qualityFor(symbol,ev,rows,btc1h,btc4h,scope,rankCache=new Map())
     const weak=rank.rank>rank.peers-n&&rank.score<ranks.ranked[rank.peers-n-1]?.score&&rank.e24<0&&rank.e72<0;
     relative=strong?(s>0?'aligned':'opposed'):weak?(s<0?'aligned':'opposed'):'neutral';
   }
-  return {strategy,btc,coin,fit,relative,scoreBand:scoreBand(ev.score)};
+  return {strategy,btc,coin,fit,relative,preference:marketPreference(strategy,btc,coin,ev.dir),scoreBand:scoreBand(ev.score)};
 }
 export const scoreBand=x=>!Number.isFinite(x)?'unknown':x<70?'<70':x<80?'70-79':'>=80';
 const fitRank={aligned:2,neutral:1,unknown:0,opposed:-1};
+const scoreOf=q=>[fitRank[q?.fit??'unknown'],q?.preference??0,fitRank[q?.relative??'unknown'],q?.performance?.tier??0];
+function compareContext(a,b){
+  const x=scoreOf(a),y=scoreOf(b);
+  for(let i=0;i<x.length;i++)if(x[i]!==y[i])return y[i]-x[i];
+  return 0;
+}
+// Same-symbol alternatives have already cleared their individual entry requirements.
+// Preserve the existing route on a qualitative tie or missing context. Experimental
+// pilot routes must be excluded by the caller when established alternatives exist.
+export function chooseMarketRoute(candidates,fallback,getQuality){
+  if(!fallback||candidates.length<2||new Set(candidates.map(e=>e.dir)).size!==1)return fallback;
+  const q=new Map(candidates.map(e=>[e,getQuality(e)]));
+  if([...q.values()].some(x=>!x||x.fit==='unknown'))return fallback;
+  const best=[...candidates].sort((a,b)=>compareContext(q.get(a),q.get(b))||(a===b?0:a===fallback?-1:b===fallback?1:0)||(b.t1?.net??0)-(a.t1?.net??0))[0];
+  return best;
+}
+
+export const PERFORMANCE = Object.freeze({minN:30,minDays:7,maxN:60,windowMs:30*86400000});
+// Same strategy, same direction, same model and exact prior market context, prospective
+// paper records only. Recent day-cluster uncertainty and both chronological halves must
+// agree. A negative result merely lowers dispatch priority; never blocks or promotes.
+export function performanceEvidence(paper,q,ev,now,cache=new Map()){
+  if(!q||q.fit==='unknown'||!['next-open','verified-limit'].includes(q.fillModel)||!ev?.targetModel||!Number.isFinite(now)||!Number.isFinite(ev.triggerCloseT))return {tier:0,n:0,days:0,reason:'unmatched'};
+  const at=Math.min(now,ev.triggerCloseT);
+  const key=[q.strategy,ev.dir,ev.targetModel,q.btc,q.coin,q.fillModel,at].join(':');
+  if(cache.has(key))return cache.get(key);
+  const rows=(q.strategy.startsWith('ind-')?paper?.independent?.closed:paper?.closed)??[];
+  const seen=new Set();
+  const matched=rows.filter(t=>{
+    const p=t.selectionQuality,r=t.res?.wick,exit=t.reviewBars?.[1]*M15;
+    return p?.strategy===q.strategy&&p.btc===q.btc&&p.coin===q.coin&&p.fillModel===q.fillModel&&t.dir===ev.dir&&t.targetModel===ev.targetModel&&
+      t.riskModel==='entry-price-v2'&&['stop','target','time'].includes(r?.kind)&&Number.isFinite(r.net)&&Number.isFinite(r.netStress)&&
+      Number.isFinite(t.t)&&t.t>=at-PERFORMANCE.windowMs&&t.t<at&&Number.isFinite(exit)&&exit>t.t&&exit<=at&&typeof t.id==='string'&&t.id.length>0;
+  }).sort((a,b)=>a.reviewBars[1]-b.reviewBars[1]||a.t-b.t)
+    .filter(t=>!seen.has(t.id)&&seen.add(t.id)).slice(-PERFORMANCE.maxN);
+  const n=matched.length,days=new Set(matched.map(t=>Math.floor(t.t/86400000))).size;
+  const out={tier:0,n,days,reason:'insufficient'};
+  if(n>=PERFORMANCE.minN&&days>=PERFORMANCE.minDays){
+    const avg=(a,k)=>a.reduce((v,t)=>v+t.res.wick[k],0)/a.length;
+    const halves=[matched.slice(0,Math.floor(n/2)),matched.slice(Math.floor(n/2))];
+    const net=clusterBootstrap(matched,t=>t.res.wick.net,{iters:400});
+    const stress=clusterBootstrap(matched,t=>t.res.wick.netStress,{iters:400});
+    const positive=net.lo>0&&stress.lo>0&&halves.every(a=>avg(a,'net')>0&&avg(a,'netStress')>0);
+    const negative=net.hi<0&&stress.hi<0&&halves.every(a=>avg(a,'net')<0&&avg(a,'netStress')<0);
+    Object.assign(out,{tier:positive?1:negative?-1:0,reason:positive?'positive':negative?'negative':'uncertain',meanNetR:net.mean,meanStressR:stress.mean});
+  }
+  cache.set(key,out);return out;
+}
+
 export function prioritize(items,qualities,{gateScore=null}={}){
   return [...items].sort((a,b)=>{
     const x=qualities.get(a),y=qualities.get(b);
-    return (fitRank[y?.fit??'unknown']-fitRank[x?.fit??'unknown'])||
-      (fitRank[y?.relative??'unknown']-fitRank[x?.relative??'unknown'])||
+    return compareContext(x,y)||
       (gateScore?gateScore(b)-gateScore(a):0)||
       (b.rr??0)-(a.rr??0)||
       (x?.strategy??'legacy').localeCompare(y?.strategy??'legacy')||(b.score??0)-(a.score??0)||a.symbol.localeCompare(b.symbol);

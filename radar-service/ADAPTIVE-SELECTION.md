@@ -47,3 +47,28 @@ expectancy. Existing closed rows are not rewritten or treated as new evidence.
 No automatic score/threshold changes or live research promotion; examine matched
 future samples, cost sensitivity, coverage and time-block stability before
 considering any further change.
+
+## Context-aware routing and forward paper priority (second pass)
+When two or more already-qualified established routes point in the same direction
+for an inactive symbol, compare market fit, strategy/regime preference, relative
+strength and sufficiently stable forward paper evidence. Preserve the previous
+route on a qualitative tie, missing context or computation failure. Mixed markets
+are not a reason to reject an otherwise valid setup; conflicting directions still
+block the recommendation, and research pilots cannot replace established routes.
+The established route preference favors an aligned trend pullback, compression
+breakout in range/mixed regimes, major level reversal in a range, and a confirmed
+failed breakout in range/mixed regimes. These are fixed hypotheses, not empirical
+win-rate claims. Preview only records hypothetical route choices.
+
+Performance can only break a context/relative-strength tie. Use at most 60 closed
+prospective paper cases from the last 30 days, exact strategy/direction/target
+model/BTC and coin regimes, matching paper fill method (verified limit versus
+next-open, never mixed), corrected risk model, with actual confirmed exit
+before the signal, no duplicates or skipped records. At least 30 cases across
+7 distinct UTC entry days, both net and doubled-cost day-cluster bootstrap
+intervals wholly on the same side of zero, and agreement of both chronological
+halves are required for a positive/negative preference; otherwise neutral.
+Never change entry rules, forcibly disable a strategy, claim win probabilities,
+or graduate a research route from this evidence. The verified alert caption
+shows the BTC/coin context; chart reasons retain the setup and confirmed trigger,
+stop and target, without adding panels or expanding collection.
