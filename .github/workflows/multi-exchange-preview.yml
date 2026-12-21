@@ -33,3 +33,22 @@ jobs:
           path: multi-exchange-preview.json
           retention-days: 7
           if-no-files-found: ignore
+  fallback-preview:
+    if: github.repository == 'j01044459979-prog/coin-radar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test radar-service/test/multi-exchange-fallback.test.mjs
+      - name: Binance scoped Bitget and Gate public read-only coverage
+        run: node radar-service/multi-exchange-fallback.mjs multi-exchange-fallback.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multi-exchange-fallback
+          path: multi-exchange-fallback.json
+          retention-days: 7
+          if-no-files-found: ignore
