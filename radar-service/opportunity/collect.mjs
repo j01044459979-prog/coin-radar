@@ -7,10 +7,10 @@ import {restrictMarket,scopeInst} from '../binance-scope.mjs';
 import { scanMarket } from '../universe.mjs';
 import { parseCandleVolume } from '../volume.mjs';
 import { H1, H4 } from './indicators.mjs';
+import { candleGate, CollectionPaused } from '../candle-pacing.mjs';
 
 const BASE = 'https://www.okx.com/api/v5';
 export const LIMITS = Object.freeze({ c1h: 150, c4h: 300, minTurnover: 1000000, defaultTop: 20, maxTop: 30, graceMs: 30 * 60000 });
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function data(body, what) {
   if (body?.code === '50011') throw Object.assign(new Error(`${what} 요청 한도 초과(code 50011)`), { status: 429 });
@@ -54,10 +54,11 @@ export function freshness(c1h, c4h, now, graceMs = LIMITS.graceMs) {
 
 // 수집. ids가 있으면 그 종목만(확정 대기 재시도), 없으면 시세 상위 topN. 반환:
 //  { universe, coins: { [instId]: { symbol, status: 'fresh'|'pending'|'stale'|'error', c1h, c4h, reason, notes } }, btc4h, stopped, calls, fatal }
-export async function collectOpportunity({ fetcher = fetch, now, ids = null, topN = LIMITS.defaultTop, budgetMs = 60000, gapMs = 260, shouldStop = () => false, scope = null, tracking = null } = {}) {
+export async function collectOpportunity({ fetcher = fetch, now, ids = null, topN = LIMITS.defaultTop, budgetMs = 60000, gapMs = 260, shouldStop = () => false, scope = null, tracking = null, concurrency = 1 } = {}) {
   if(Array.isArray(ids)&&scope!=null)ids=ids.filter(id=>scopeInst(scope,id)||tracking?.has(id.replace('-USDT-SWAP','USDT')));
   const started = Date.now(), out = { universe: ids, coins: {}, btc4h: null, stopped: null, calls: 0, fatal: null };
-  const get = async path => { out.calls++; const body = await jsonRequest(BASE + path, {}, fetcher); if (gapMs) await pause(gapMs); return body; };
+  const gate = candleGate({gapMs,budgetMs,shouldStop,stopped:()=>out.stopped,started,concurrency});
+  const get = path => gate.request(timeoutMs=>{ out.calls++; return jsonRequest(BASE + path, {timeoutMs}, fetcher); });
   try {
     if (!ids) {
       const instruments = data(await get('/public/instruments?instType=SWAP'), '계약 목록'), tickers = data(await get('/market/tickers?instType=SWAP'), '티커');
@@ -68,8 +69,7 @@ export async function collectOpportunity({ fetcher = fetch, now, ids = null, top
     }
   } catch (error) { out.fatal = { message: error.message, status: error.status ?? null, retryAfter: error.retryAfter ?? 0 }; return out; }
   const fetchList = [...new Set(['BTC-USDT-SWAP', ...out.universe])];                // BTC는 맥락용으로 항상 필요
-  for (const id of fetchList) {
-    if (shouldStop() || Date.now() - started > budgetMs) { if (out.universe.includes(id)) out.coins[id] = { symbol: id.replace(/-USDT-SWAP$/, 'USDT'), status: 'pending', reason: '수집 시간 예산 초과(다음 실행에서 재시도)' }; continue; }   // 호출 쪽의 제한 시간이 지나면 새 요청을 보내지 않는다
+  const collect = async id => {
     const symbol = id.replace(/-USDT-SWAP$/, 'USDT');
     try {
       const r1 = data(await get(`/market/candles?instId=${id}&bar=1H&limit=${LIMITS.c1h}`), '1H 캔들');
@@ -79,10 +79,14 @@ export async function collectOpportunity({ fetcher = fetch, now, ids = null, top
       if (id === 'BTC-USDT-SWAP' && fr.status === 'fresh') { out.btc4h = b.candles; out.btc1h = a.candles; }
       if (out.universe.includes(id)) out.coins[id] = { symbol, status: fr.status, reason: fr.reason ?? null, c1h: a.candles, c4h: b.candles, notes: [...a.notes, ...b.notes] };
     } catch (error) {
-      if (RESTRICTED.includes(error.status)) { out.stopped = { status: error.status, retryAfter: error.retryAfter || 0, at: id }; break; }     // 제한 응답이면 즉시 중단(남은 종목은 다음에)
+      if (RESTRICTED.includes(error.status)) { out.stopped ??= { status: error.status, retryAfter: error.retryAfter || 0, at: id }; }
+      if (out.stopped || error instanceof CollectionPaused) { if (out.universe.includes(id)) out.coins[id] = { symbol, status: 'pending', reason: out.stopped ? '제한 응답으로 중단(대기 후 재시도)' : '수집 시간 예산 초과(다음 실행에서 재시도)' }; return; }
       if (out.universe.includes(id)) out.coins[id] = { symbol, status: 'error', reason: String(error.message).slice(0, 80) };
     }
-  }
-  for (const id of out.universe) if (!out.coins[id] && out.stopped) out.coins[id] = { symbol: id.replace(/-USDT-SWAP$/, 'USDT'), status: 'pending', reason: '제한 응답으로 중단(대기 후 재시도)' };
+  };
+  // Finish BTC context first; then bounded workers preserve the original priority queue.
+  await collect(fetchList[0]);
+  await gate.run(fetchList.slice(1), collect);
+  out.coins = Object.fromEntries(out.universe.filter(id=>out.coins[id]).map(id=>[id,out.coins[id]]));
   return out;
 }

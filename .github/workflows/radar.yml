@@ -53,7 +53,8 @@ jobs:
       RADAR_INDEPENDENT_ENTRY: ${{ vars.RADAR_INDEPENDENT_ENTRY || 'on' }} # user-approved experimental candidates; preview/off remain rollback options
       RADAR_STRUCTURE_TARGETS: ${{ vars.RADAR_STRUCTURE_TARGETS || 'on' }} # approved: nearest confirmed structure, no fabricated R targets; off rollback
       RADAR_RESEARCH_ENTRY: ${{ vars.RADAR_RESEARCH_ENTRY || 'on' }} # user-approved live candidate alerts; preview/off remain rollback options
-      RADAR_EXPANDED_COVERAGE: ${{ vars.RADAR_EXPANDED_COVERAGE || 'on' }} # bounded 48-target pilot, unchanged time budget
+      RADAR_EXPANDED_COVERAGE: ${{ vars.RADAR_EXPANDED_COVERAGE || 'on' }} # expanded rotating pool, unchanged time budget
+      RADAR_SIGNAL_DETAIL_LIMIT: ${{ vars.RADAR_SIGNAL_DETAIL_LIMIT || '80' }} # 48 rollback; 80 when runtime permits
       RADAR_SHORT_TF_PAPER_ONLY: ${{ vars.RADAR_SHORT_TF_PAPER_ONLY || 'off' }} # opt back to paper-only at any time
       RADAR_SIGNAL_VALID_MIN: ${{ vars.RADAR_SIGNAL_VALID_MIN || '45' }}
       RADAR_MIN_RR_SOURCE: ${{ vars.RADAR_SIGNAL_MIN_RR && 'variable' || 'default' }}
