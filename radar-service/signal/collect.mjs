@@ -3,6 +3,7 @@
 import { jsonRequest, RESTRICTED } from '../service.mjs';
 import { parseCandles } from '../opportunity/collect.mjs';
 import { M15 } from './evaluate.mjs';
+import { candleGate, CollectionPaused } from '../candle-pacing.mjs';
 
 const BASE = 'https://www.okx.com/api/v5', pause = ms => new Promise(r => setTimeout(r, ms));
 export const LIMIT15 = 120;
@@ -15,23 +16,23 @@ export function freshness15(c15, now, graceMs = 180000) {
   return last === expected - M15 && now - slot < graceMs ? { status: 'pending', reason: '직전 15분봉 확정 대기' } : { status: 'stale', reason: `15분봉이 오래됨(마지막 ${new Date(last).toISOString().slice(0, 16)}Z)` };
 }
 
-export async function collect15({ fetcher = fetch, now, ids, gapMs = 260, budgetMs = 30000, shouldStop = () => false } = {}) {
-  const started = Date.now(), out = { coins: {}, stopped: null, calls: 0 };
-  for (const id of ids) {
-    if (shouldStop() || Date.now() - started > budgetMs) { out.coins[id] = { status: 'pending', reason: '수집 시간 예산 초과(다음 실행에서 재시도)' }; continue; }
-    if (out.stopped) { out.coins[id] = { status: 'pending', reason: '제한 응답으로 중단' }; continue; }
+export async function collect15({ fetcher = fetch, now, ids, gapMs = 260, budgetMs = 30000, shouldStop = () => false, concurrency = 1 } = {}) {
+  const out = { coins: {}, stopped: null, calls: 0 };
+  const gate = candleGate({gapMs,budgetMs,shouldStop,stopped:()=>out.stopped,concurrency});
+  await gate.run(ids, async id => {
     try {
-      out.calls++;
-      const body = await jsonRequest(`${BASE}/market/candles?instId=${id}&bar=15m&limit=${LIMIT15}`, {}, fetcher);
-      if (gapMs) await pause(gapMs);
+      const body = await gate.request(timeoutMs=>{ out.calls++; return jsonRequest(`${BASE}/market/candles?instId=${id}&bar=15m&limit=${LIMIT15}`, {timeoutMs}, fetcher); });
+      if (body?.code === '50011') throw Object.assign(new Error('15분봉 요청 한도 초과'),{status:429});
       if (body?.code !== '0' || !Array.isArray(body.data)) throw new Error(`15분봉 응답 오류(code ${body?.code})`);
       const { candles, notes } = parseCandles(body.data, M15), fr = freshness15(candles, now);
       out.coins[id] = { status: fr.status, reason: fr.reason ?? null, c15: candles, notes };
     } catch (error) {
-      if (RESTRICTED.includes(error.status)) { out.stopped = { status: error.status, retryAfter: error.retryAfter || 0, at: id }; out.coins[id] = { status: 'pending', reason: '제한 응답' }; }
+      if (RESTRICTED.includes(error.status)) out.stopped ??= { status: error.status, retryAfter: error.retryAfter || 0, at: id };
+      if (out.stopped || error instanceof CollectionPaused) out.coins[id] = {status:'pending',reason:out.stopped?'제한 응답으로 중단':'수집 시간 예산 초과(다음 실행에서 재시도)'};
       else out.coins[id] = { status: 'error', reason: String(error.message).slice(0, 80) };
     }
-  }
+  });
+  out.coins = Object.fromEntries(ids.map(id=>[id,out.coins[id]]));
   return out;
 }
 

@@ -84,8 +84,16 @@ const instOf = symbol => symbol.replace(/USDT$/, '-USDT-SWAP');
 export const SIGNAL_WATCH_LIMIT = 32;
 export const SIGNAL_MARKET_LIMIT = 80;
 export const EXPANDED_SIGNAL_LIMIT = 48;
+export const EXTENDED_SIGNAL_LIMIT = 80;
 export const COVERAGE_MAJORS = ['BTC','ETH','SOL','XRP','BNB','DOGE','ADA','AVAX','LINK','LTC'].map(s=>s+'USDT');
 const expandedCoverage = env => String(env?.RADAR_EXPANDED_COVERAGE ?? 'off').toLowerCase() === 'on';
+// Expansion consumes no extra overall runtime budget; roll back via RADAR_SIGNAL_DETAIL_LIMIT=48.
+export function detailCoverage(env, market, remainingMs, budgetMs) {
+  if (!expandedCoverage(env) || !market?.symbols?.length || remainingMs < 50000 || budgetMs < 30000) return SIGNAL_WATCH_LIMIT;
+  const requested = Number(env?.RADAR_SIGNAL_DETAIL_LIMIT ?? EXTENDED_SIGNAL_LIMIT);
+  const cap = Number.isInteger(requested) ? Math.max(EXPANDED_SIGNAL_LIMIT,Math.min(EXTENDED_SIGNAL_LIMIT,requested)) : EXTENDED_SIGNAL_LIMIT;
+  return remainingMs >= 75000 && budgetMs >= 40000 ? cap : EXPANDED_SIGNAL_LIMIT;
+}
 
 // 암호화폐 선형 USDT 무기한만 포함. 전체 시세를 우선 훑고(2회 API), 1H/4H는 여기서 받지 않는다.
 export async function scanSignalMarket({ fetcher = fetch, now, sg = {}, env = {}, scope = null } = {}) {
@@ -254,14 +262,16 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     catch (error) { marketError = String(error.message).slice(0, 100); }
   }
   if (expired('afterMarket')) return { mode, timedOut: true };
-  const coverageLimit = expandedCoverage(env) && market?.symbols?.length && deadline-clock()>=50000 && budgetMs>=30000 ? EXPANDED_SIGNAL_LIMIT : SIGNAL_WATCH_LIMIT;
+  const coverageLimit = detailCoverage(env,market,deadline-clock(),budgetMs);
+  const concurrency = coverageLimit > EXPANDED_SIGNAL_LIMIT ? 3 : 1;
+  const candleGap = concurrency > 1 ? 160 : gapMs;
   const watch = scanAll ? null : expandedWatchlist(state, sg, now, watchPaper, market?.symbols, coverageLimit, emaEnabled, env, market).filter(monitored);
   if (!scanAll && !watch.length) return { mode, skipped: 'no-watchlist' };
 
   const base = { mode, targetModel:structure?'structure-v1':'legacy', watching: watch?.length ?? 0, analyzed: 0, candidates: 0, observing: 0, invalidated: 0, pending: 0, excluded: 0,
-    calls: market?.calls ?? 0, marketPool: market?.symbols?.length ?? 0, marketEligible: market?.eligible ?? null, marketError, coverageLimit, expandedCoverage: expandedCoverage(env),
+    calls: market?.calls ?? 0, marketPool: market?.symbols?.length ?? 0, marketEligible: market?.eligible ?? null, marketError, coverageLimit, candleConcurrency: concurrency, expandedCoverage: expandedCoverage(env),
     sendError: null, saveError: null, sentMessages: 0, held: 0, timedOut: false };
-  const hourData = await collectHour({ fetcher, now, ids: watch ? watch.map(instOf) : null, scope, tracking, topN, budgetMs, gapMs, shouldStop: () => clock() > deadline });
+  const hourData = await collectHour({ fetcher, now, ids: watch ? watch.map(instOf) : null, scope, tracking, topN, budgetMs, gapMs: candleGap, concurrency, shouldStop: () => clock() > deadline });
   if (expired('afterCollect')) return { mode, timedOut: true };
   base.calls += hourData.calls ?? 0;
   if (hourData.fatal) {
@@ -293,7 +303,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   const need = rows.filter(r => r.a?.status === 'ok' && (r.independent?.length || r.a.stage >= 2 || sg.coins[r.symbol]?.status === 'active' || watchPaper?.open.some(t => t.symbol === r.symbol) || paper?.coins[r.symbol]?.status === 'active' ||
     (emaEnabled && (r.ema || sg.emaCoins[r.symbol]?.status === 'active' || paper?.emaCoins?.[r.symbol]?.status === 'active'))));
-  const m15 = need.length ? await collectM15({ fetcher, now, ids: need.map(r => r.instId), gapMs, budgetMs: Math.max(5000, budgetMs / 2), shouldStop: () => clock() > deadline }) : { coins: {}, calls: 0, stopped: null };
+  const m15 = hourData.stopped ? { coins: Object.fromEntries(need.map(r=>[r.instId,{status:'pending',reason:'상위 시간봉 수집 제한으로 중단'}])), calls: 0, stopped: hourData.stopped } : need.length ? await collectM15({ fetcher, now, ids: need.map(r => r.instId), gapMs: candleGap, concurrency, budgetMs: Math.max(5000, budgetMs / 2), shouldStop: () => clock() > deadline }) : { coins: {}, calls: 0, stopped: null };
   if (expired('afterCollect15')) return { ...base, timedOut: true };
   base.calls += m15.calls ?? 0;
 
