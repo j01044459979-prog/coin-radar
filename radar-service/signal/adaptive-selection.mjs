@@ -191,3 +191,55 @@ export function calibration(paper){
   }
   return result;
 }
+
+// Narrow live alert safety guard, not a profitable entry model. It holds only
+// new alerts with confirmed dual 1H/4H opposition AND opposite relative leadership.
+// Missing data, range/mixed, and an isolated opposition remain eligible.
+export const CONTEXT_GUARD = 'dual-opposed-relative-v1';
+export function contextGuardMode(env={},adaptive=adaptiveMode(env)){
+  const mode=['on','preview'].includes(env.RADAR_CONTEXT_GUARD)?env.RADAR_CONTEXT_GUARD:'off';
+  return adaptive==='off'?'off':adaptive==='preview'&&mode==='on'?'preview':mode;
+}
+export function contextGuardAssessment(q,dir,limited=false){
+  const s=direction(dir);
+  if(limited||!s||!q||!['UP','DOWN','MIXED','RANGE'].includes(q.btc)||!['UP','DOWN','MIXED','RANGE'].includes(q.coin))return 'unknown';
+  if(trendDir(q.btc)!==-s||trendDir(q.coin)!==-s)return 'clear';
+  if(q.relative==='opposed')return 'hold';
+  if(q.relative==='aligned'||q.relative==='neutral')return 'dual-opposed-unconfirmed';
+  return 'unknown';
+}
+// The caller supplies a still-valid in-flight key; do not interfere with the
+// existing ambiguous-delivery retry/assumption path or with position management.
+export function guardCandidates(items,qualities,mode,inflightKey=null){
+  const wouldHold=mode==='off'?[]:items.filter(i=>qualities.get(i)?.guardRule===CONTEXT_GUARD&&qualities.get(i)?.guardAssessment==='hold'&&i.event?.id+':candidate'!==inflightKey);
+  const held=mode==='on'?wouldHold:[];
+  const set=new Set(held);
+  return {eligible:items.filter(i=>!set.has(i)),wouldHold,held};
+}
+
+// Forward-only diagnostic, split by original strategy, side, target/fill model
+// and guarded/clear/unknown group. Do not treat old records as hypothetical holds.
+// A selected verified-limit record is NOT a matched next-open control.
+export function contextCalibration(paper,now){
+  const result={};
+  for(const [book,records] of [['primary',paper?.closed],['independent',paper?.independent?.closed]]){
+    const seen=new Set(),bins={};
+    for(const t of records??[]){
+      const q=t.selectionQuality,r=t.res?.wick,exit=t.reviewBars?.[1]*M15;
+      if(q?.guardRule!==CONTEXT_GUARD||!['hold','clear','unknown','dual-opposed-unconfirmed'].includes(q.guardAssessment)||
+        !['next-open','verified-limit'].includes(q.fillModel)||!t.targetModel||t.riskModel!=='entry-price-v2'||
+        !direction(t.dir)||!['stop','target','time'].includes(r?.kind)||!Number.isFinite(r.net)||!Number.isFinite(r.netStress)||
+        typeof t.id!=='string'||!t.id||seen.has(t.id)||!Number.isFinite(t.t)||!Number.isFinite(exit)||
+        exit<=t.t||exit>now||t.t<now-PERFORMANCE.windowMs)continue;
+      seen.add(t.id);
+      const k=[q.strategy,t.dir,t.targetModel,q.fillModel].join(':');
+      const b=bins[k]??={guard:{},score:{}};
+      for(const [dim,label] of [['guard',q.guardAssessment],['score',q.scoreBand??'unknown']]){
+        const x=b[dim][label]??={n:0,wins:0,sum:0,stress:0,days:new Set()};
+        x.n++;x.wins+=Number(r.net>0);x.sum+=r.net;x.stress+=r.netStress;x.days.add(Math.floor(t.t/86400000));
+      }
+    }
+    result[book]=Object.fromEntries(Object.entries(bins).map(([k,b])=>[k,Object.fromEntries(Object.entries(b).map(([dim,labels])=>[dim,Object.fromEntries(Object.entries(labels).map(([l,x])=>[l,{n:x.n,days:x.days.size,wins:x.wins,winRate:x.wins/x.n,meanNetR:x.sum/x.n,meanStressR:x.stress/x.n,smallSample:x.n<PERFORMANCE.minN||x.days.size<PERFORMANCE.minDays}]))]))]));
+  }
+  return {rule:CONTEXT_GUARD,windowDays:30,mode:'diagnostic-only; no automatic score changes or promotion',cohorts:result};
+}

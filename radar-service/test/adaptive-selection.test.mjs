@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptiveMode, qualityFor, marketPreference, chooseMarketRoute, performanceEvidence, prioritize, capDirection, earlyApproach, approachUpdate, approachSymbols, calibration, ADAPTIVE } from '../signal/adaptive-selection.mjs';
+import { adaptiveMode, qualityFor, marketPreference, chooseMarketRoute, performanceEvidence, prioritize, capDirection, earlyApproach, approachUpdate, approachSymbols, calibration, contextGuardMode, contextGuardAssessment, guardCandidates, contextCalibration, CONTEXT_GUARD, ADAPTIVE } from '../signal/adaptive-selection.mjs';
 import { crossCandidate,crossStudyStep } from '../signal/cross-study.mjs';
 import { H1,H4 } from '../opportunity/indicators.mjs';
 import { evaluateSignal,M15 } from '../signal/evaluate.mjs';
@@ -145,4 +145,73 @@ test('paper evidence uses only completed same route/direction/model/regime rows 
  assert.equal(performanceEvidence({closed:rows},q,ev,now).tier,0);
  const unknown={...q,fit:'unknown'};
  assert.equal(performanceEvidence({independent:{closed:rows}},unknown,ev,now).tier,0);
+});
+
+test('narrow guard is symmetric, requires both confirmed opposing regimes and adverse relative rank',()=>{
+ for(const [dir,opp,aligned] of [['LONG','DOWN','UP'],['SHORT','UP','DOWN']]){
+  const q={btc:opp,coin:opp,relative:'opposed'};
+  assert.equal(contextGuardAssessment(q,dir),'hold');
+  assert.equal(contextGuardAssessment(q,dir,true),'unknown');
+  assert.equal(contextGuardAssessment({...q,relative:'unknown'},dir),'unknown');
+  assert.equal(contextGuardAssessment({...q,relative:'neutral'},dir),'dual-opposed-unconfirmed');
+  assert.equal(contextGuardAssessment({...q,relative:'aligned'},dir),'dual-opposed-unconfirmed');
+  assert.equal(contextGuardAssessment({...q,coin:aligned},dir),'clear');
+  assert.equal(contextGuardAssessment({...q,coin:'RANGE'},dir),'clear');
+  assert.equal(contextGuardAssessment({...q,btc:'MIXED'},dir),'clear');
+  assert.equal(contextGuardAssessment({...q,btc:'UNKNOWN'},dir),'unknown');
+ }
+ assert.equal(contextGuardMode({RADAR_CONTEXT_GUARD:'on',RADAR_ADAPTIVE_SELECTION:'on'}),'on');
+ assert.equal(contextGuardMode({RADAR_CONTEXT_GUARD:'on',RADAR_ADAPTIVE_SELECTION:'preview'}),'preview');
+ assert.equal(contextGuardMode({RADAR_CONTEXT_GUARD:'on'}),'off');
+ assert.equal(contextGuardMode({RADAR_CONTEXT_GUARD:'off',RADAR_ADAPTIVE_SELECTION:'on'}),'off');
+});
+test('new guard only removes tagged entry candidates before the cap, preview/off and inflight retry preserved',()=>{
+ const a=item('AUSDT'),b=item('BUSDT'),c=item('CUSDT','SHORT');
+ const q=new Map([[a,{guardRule:CONTEXT_GUARD,guardAssessment:'hold'}],[b,{guardRule:CONTEXT_GUARD,guardAssessment:'clear'}],[c,{guardAssessment:'hold'}]]);
+ assert.deepEqual(guardCandidates([a,b,c],q,'on'),{eligible:[b,c],held:[a],wouldHold:[a]});
+ assert.deepEqual(guardCandidates([a,b,c],q,'preview'),{eligible:[a,b,c],held:[],wouldHold:[a]});
+ assert.deepEqual(guardCandidates([a,b,c],q,'off'),{eligible:[a,b,c],held:[],wouldHold:[]});
+ assert.deepEqual(guardCandidates([a,b,c],q,'on',a.event.id+':candidate').eligible,[a,b,c]);
+});
+test('new diagnostic calibration excludes old, future, duplicate and invalid outcomes, splits both fill and target models',()=>{
+ const now=Date.UTC(2026,11,25),t=now-10*M15;
+ const q={strategy:'ind-level',guardRule:CONTEXT_GUARD,guardAssessment:'hold',scoreBand:'>=80',fillModel:'next-open'};
+ const a={id:'a',dir:'LONG',t,reviewBars:[t/M15,t/M15+1],riskModel:'entry-price-v2',targetModel:'structure-v1',selectionQuality:q,res:{wick:{kind:'stop',net:-1.1,netStress:-1.2}}};
+ const b={...a,id:'b',selectionQuality:{...q,fillModel:'verified-limit',guardAssessment:'clear'}};
+ const c={...a,id:'c',targetModel:'legacy'};
+ const future={...a,id:'future',reviewBars:[t/M15,now/M15+1]};
+ const old={...a,id:'old',selectionQuality:{...q,guardRule:undefined}};
+ const invalid={...a,id:'invalid',res:{wick:{kind:'unfilled',net:0,netStress:0}}};
+ const got=contextCalibration({closed:[a],independent:{closed:[a,a,b,c,future,old,invalid]}},now).cohorts;
+ assert.equal(got.primary['ind-level:LONG:structure-v1:next-open'].guard.hold.n,1);
+ assert.equal(got.independent['ind-level:LONG:structure-v1:next-open'].guard.hold.n,1);
+ assert.equal(got.independent['ind-level:LONG:structure-v1:next-open'].score['>=80'].meanNetR,-1.1);
+ assert.equal(got.independent['ind-level:LONG:structure-v1:verified-limit'].guard.clear.n,1);
+ assert.equal(got.independent['ind-level:LONG:legacy:next-open'].guard.hold.smallSample,true);
+});
+test('signal pipeline guard holds confirmed adverse new entry, but keeps paper candidate and collection intact',async()=>{
+ const symbol='TESTUSDT',peers=Array.from({length:14},(_,i)=>'P'+i+'USDT'),symbols=[symbol,...peers,'BTCUSDT'];
+ const target1=frame(H1,-.5,100,100,NOW),target4=frame(H4,-.5,100,100,NOW);
+ const btc1=frame(H1,-.13,100,100,NOW),btc4=frame(H4,-.13,100,100,NOW);
+ const coins=Object.fromEntries(symbols.map((sym,i)=>[sym.replace(/USDT$/,'-USDT-SWAP'),{
+  symbol:sym,status:'fresh',c1h:sym===symbol?target1:sym==='BTCUSDT'?btc1:frame(H1,.05+i*.01,100,100,NOW),
+  c4h:sym===symbol?target4:sym==='BTCUSDT'?btc4:frame(H4,.05+i*.01,100,100,NOW)}]));
+ const results=[];
+ for(const mode of ['off','preview','on']){
+  const state=oppState(symbols),sd=sender(),calls=[];
+  const collectHour=async({ids})=>{calls.push(['hour',ids]);return {coins,btc1h:btc1,btc4h:btc4,calls:symbols.length*2};};
+  const r=await signalStep({now:NOW,state,scanAll:true,force:true,send:sd.send,save:async()=>{},
+   env:{RADAR_SIGNAL:'on',RADAR_SIGNAL_PAPER:'on',RADAR_ADAPTIVE_SELECTION:'on',RADAR_CONTEXT_GUARD:mode,RADAR_EMA_PULLBACK:'off',RADAR_INDEPENDENT_ENTRY:'off',RADAR_RELATIVE_STRENGTH:'off',RADAR_FAILURE_REVIEW:'off',RADAR_MOMENTUM_5M:'off'},
+   getScope:async()=>new Set(symbols),analyze:h=>h===target1?mkA():mkA({stage:0}),...collectors({symbols,calls}),collectHour});
+  results.push({r,state,sd,calls});
+ }
+ assert.equal(results[0].sd.sent.length,1);
+ assert.equal(results[1].sd.sent.length,1);
+ assert.equal(results[1].r.contextGuard.wouldHold,1);
+ assert.equal(results[2].sd.sent.length,0);
+ assert.equal(results[2].r.contextGuard.held,1);
+ assert.equal(results[2].r.moveAudit.rows[symbol].candidates[0].route,'dual-context-guard');
+ assert.deepEqual(results[0].calls,results[2].calls);
+ assert.equal(results[0].state.signal.paper.open.length,results[2].state.signal.paper.open.length);
+ assert.equal(results[2].state.signal.paper.open[0].selectionQuality.guardAssessment,'hold');
 });

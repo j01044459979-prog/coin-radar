@@ -72,3 +72,23 @@ Never change entry rules, forcibly disable a strategy, claim win probabilities,
 or graduate a research route from this evidence. The verified alert caption
 shows the BTC/coin context; chart reasons retain the setup and confirmed trigger,
 stop and target, without adding panels or expanding collection.
+
+## 2026-12-24 narrow countertrend alert guard (risk-control pilot)
+The strict all-aligned research admitted no trades in the retained Dec 24 run.
+Do not enable the whole BTC gate or relax route triggers. When the adaptive
+selector is on, hold a *new candidate alert* only if both BTC and the coin
+have confirmed 1H/4H trends against the candidate AND relative rank is opposed
+(confirmed eligible cross-section, 24/72h excess returns). Mixed/range or
+missing data do not constitute an opposition confirmation; a throttled
+collection does not authorize a hold. Do not interfere with an unresolved
+existing send reservation. The guard applies before dispatch caps, not paper,
+invalidation, quote verification, SHOCK/watch, manual position or GAS paths.
+`RADAR_CONTEXT_GUARD=preview` observes without suppressing; `off` rolls back;
+adaptive preview/off also cannot activate the hold. Main workflow default on
+is a conservative alert exposure decision, NOT evidence of better expectancy.
+Audit distinguishes `dual-context-guard` from existing BTC/cluster/dispatch limits.
+Forward-only paper calibration tags the rule version, separates book, strategy,
+direction, target and fill models, excludes incomplete/old/duplicate outcomes,
+and reports small samples. Guarded next-open and selected verified-limit results
+are not equivalent matched controls. Existing paper histories, scores, risk,
+RR thresholds, and existing research promotion restrictions remain unchanged.
