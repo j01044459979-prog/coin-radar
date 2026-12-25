@@ -17,6 +17,8 @@ export const INDEPENDENT_LABELS=Object.freeze({
 export const independentMode=env=>['on','preview'].includes(env?.RADAR_INDEPENDENT_ENTRY)?env.RADAR_INDEPENDENT_ENTRY:'off';
 export const RESEARCH_ROUTES=Object.freeze({'ind-rsi':'RSI','ind-bollinger':'Bollinger','ind-wavetrend':'WaveTrend'});
 export const isResearchRoute=k=>Object.hasOwn(RESEARCH_ROUTES,k);
+// Explicit temporary quarantine: continue the same paper book; never veto another route.
+export const observationOnlyRoute=k=>isResearchRoute(k)||['ind-failed','ind-accum'].includes(k);
 export const researchMode=env=>['on','preview'].includes(env?.RADAR_RESEARCH_ENTRY)?env.RADAR_RESEARCH_ENTRY:'off';
 const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
 const hi=a=>Math.max(...a.map(b=>b.h)),lo=a=>Math.min(...a.map(b=>b.l));
@@ -168,3 +170,4 @@ export function researchSummary(book,model=null){
    gateLong:researchGate(book,k,'LONG',model),gateShort:researchGate(book,k,'SHORT',model)}];
  }));
 }
+

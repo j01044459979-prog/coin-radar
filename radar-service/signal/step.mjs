@@ -14,7 +14,7 @@ import { evaluateMomentum5m, momentumMessage, momentumMode, allocateLongSlots, M
 import { ema as emaSeries } from '../opportunity/indicators.mjs';
 import { evaluateSignal, M15, SIG } from './evaluate.mjs';
 import {structureMode,structureCohort} from './structure-targets.mjs';
-import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary, isResearchRoute, researchMode, researchGate, researchSummary } from './independent-entry.mjs';
+import { independentMode, independentSetups, independentCandidates, chooseIndependent, independentPaper, independentSummary, isResearchRoute, observationOnlyRoute, researchMode, researchGate, researchSummary } from './independent-entry.mjs';
 import { btcContext, btcContextLines } from './btc-context.mjs';
 import { briefingSymbols } from './top5-briefing.mjs';
 import { btcGate, btcGateMode, btcGateLines, btcHardConflict } from './btc-gate.mjs';
@@ -34,7 +34,7 @@ import { evaluateFibPullback, applyFibGate } from './fib-pullback.mjs';
 import { candidateMessage, summaryLine, strategyLabel, compactEntryCaption } from './message.mjs';
 import { r9Decorate, r9Caption } from './rich300.mjs';
 import { signalTransition } from './transition.mjs';
-import { normalizePaper, paperStep, paperSummary } from './paper.mjs';
+import { normalizePaper, paperStep, paperSummary, deliveryBook, recordDelivery, advanceDeliveryBook, deliverySummary } from './paper.mjs';
 import { studyStep } from './entry-study.mjs';
 import { regimeStudyStep, regime } from './regime-research.mjs';
 import { failureReviewStep, dueReviewSymbols } from './failure-review.mjs';
@@ -246,7 +246,8 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const paperOn = cfg.paper || shortPaperOnly, paper = paperOn ? normalizePaper(sg.paper) : null;
   const indMode=independentMode(env), pilotMode=researchMode(env), indOpen=Array.isArray(paper?.independent?.open)?paper.independent.open:[];
   const comparison = compareTf ? comparisonOpen(paper?.comparison) : [];
-  const watchPaper = comparison.length || indOpen.length ? {...paper,open:[...(paper?.open??[]),...comparison,...indOpen]} : paper;                    // 모의매매 추적(기본 off)
+  const deliveries=paperOn?deliveryBook(paper.deliveries):null;
+  const watchPaper = comparison.length || indOpen.length || deliveries?.open.length ? {...paper,open:[...(paper?.open??[]),...comparison,...indOpen,...(deliveries?.open??[])]} : paper;                    // 모의매매 추적(기본 off)
   let saveError = null;
   const safeSave = async () => { try { await save(state); return true; } catch (error) { saveError = String(error.message).slice(0, 80); sg.lastError = `state save: ${saveError}`; return false; } };
 
@@ -317,6 +318,15 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     return {...q,...(guardMode!=='off'?{guardRule:CONTEXT_GUARD,guardAssessment:contextGuardAssessment(q,ev.dir,Boolean(hourData.stopped||m15.stopped))}:{}),performance:performanceEvidence(paper,q,ev,now,performanceCache)};
   };
   const routeChoices=[];
+  if(adaptive!=='off'&&scope?.has('BTCUSDT')){
+    try{
+      const breadth=relativeRanks(rows,btc1h,now,scope).ranked;
+      const n=breadth.length;
+      const count=key=>({up:breadth.filter(r=>r[key]>0).length,down:breadth.filter(r=>r[key]<0).length,flat:breadth.filter(r=>r[key]===0).length});
+      base.sampleBreadth={mode:'rotating eligible detailed sample; diagnostic only',n,scope:scope.size,
+        r24:count('r24'),r72:count('r72'),excess24:count('e24'),excess72:count('e72')};
+    }catch{base.sampleBreadthError=true;}
+  }
   const independentRows=[]; base.independent={mode:indMode,setups:rows.reduce((n,r)=>n+(r.independent?.length??0),0),candidates:0,selected:0,conflicts:0,research:{mode:pilotMode,eligible:0,paused:0,selected:0}};
   base.emaObserved = 0; base.emaCandidates = 0; base.emaSetups = rows.filter(r => r.ema).length;
   for (const r of rows) {
@@ -360,15 +370,15 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     for(const ev of alternatives)independentRows.push({symbol:r.symbol,ev});
     base.independent.candidates+=alternatives.length;
     // Preview/paused research routes never block the existing live strategies.
-    const oldRoutes=alternatives.filter(e=>!isResearchRoute(e.strategy));
+    const oldRoutes=alternatives.filter(e=>!observationOnlyRoute(e.strategy));
+    base.independent.observationOnly=(base.independent.observationOnly??0)+alternatives.filter(e=>observationOnlyRoute(e.strategy)).length;
     const pilotRoutes=alternatives.filter(e=>isResearchRoute(e.strategy));
-    const allowedPilot=pilotRoutes.filter(e=>{
+    for(const e of pilotRoutes){
       const gate=researchGate(paper?.independent,e.strategy,e.dir,structure?'structure-v1':null);
-      if(!gate.ok){base.independent.research.paused++;return false;}
+      if(!gate.ok){base.independent.research.paused++;continue;}
       base.independent.research.eligible++;
-      return pilotMode==='on'&&paperOn;
-    });
-    const liveRoutes=[...oldRoutes,...allowedPilot];
+    } // Forward observation only until explicit reviewed promotion.
+    const liveRoutes=oldRoutes;
     const directions=new Set([...oldRoutes.map(e=>e.dir),...(original.status==='CANDIDATE'?[original.dir]:[])]);
     const conflict=directions.size>1; if(conflict)base.independent.conflicts++;
     const independentLive=indMode==='on'&&fibSetting!=='on';
@@ -611,10 +621,6 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       seen.add(plan.sid);
       const {entry,stop,t1,t2}=plan.ev;
       x.i={...x.i,event:{...event,ev:plan.ev},committed:{...x.i.committed,entry,stop,t1:t1.price,t2:t2?.price??null}};
-      for(const record of [...evaluations,...independentRows]){
-        if(record.symbol===symbol && record.ev?.triggerT===plan.ev.triggerT && record.ev.dir===plan.ev.dir &&
-           record.ev.strategy===plan.ev.strategy)record.ev={...plan.ev,...(record.ev.selectionQuality?{selectionQuality:assess(symbol,plan.ev,'verified-limit')}:{})};
-      }
       x.m=r9Decorate({kind:'candidate',quoteUntil:plan.quoteUntil,verified:plan.sid,text:escHtml(plan.summary),plain:plan.summary,html:true,
         scale:{priceOnly:true,reference:plan.ref}},symbol,plan.ev,env,{sid:plan.sid});
     }
@@ -661,6 +667,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     if(r.ev?.status==='CANDIDATE')r.ev={...r.ev,reviewBtcRegime:regime(btc1h,hourData.btc4h,r.ev.triggerCloseT)};
   }
   if (paperOn) {
+    if(deliveries)try{advanceDeliveryBook(deliveries,barsMap,now);paper.deliveries=deliveries;base.deliveryPerformance=deliverySummary(deliveries);}catch{base.deliveryPerformanceError=true;}
     try { paperRunner(paper, { evaluations, bars: barsMap, now }); if(indMode!=='off'||indOpen.length){paper.independent=independentPaper(paper.independent,independentRows,barsMap,now);base.independent.performance=independentSummary(paper.independent);base.independent.research.performance=researchSummary(paper.independent,structure?'structure-v1':null);} if (base.pending === 0 && !m15.stopped) paper.slot = slot; sg.paper = paper; base.paper = paperSummary(paper, now); if(structure){base.structurePerformance=structureCohort([...(paper.closed??[]),...(paper.independent?.closed??[])]);base.structurePerformanceCorrected=structureCohort((paper.closed??[]).filter(t=>t.riskModel==='entry-price-v2'));} paperChanged = true;
       if(compareTf) { const comparison=comparisonStep(paper.comparison,higherEvaluations,barsMap,now); paper.comparison=comparison.books; base.timeframeComparison=comparison.summary; } }
     catch (error) { base.paperError = String(error.message).slice(0, 80); }
@@ -937,7 +944,13 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
         base.donchian.sent = (base.donchian.sent ?? 0) + 1;
         return; // separate live alert only: no trade journal, EMA state, RICH300 feed or auto-order
       }
-      if(m.verified)sg.entryReceipts[m.verified]=now;
+      if(m.verified){
+        sg.entryReceipts[m.verified]=now;
+        if(paperChanged&&deliveries)try{
+          recordDelivery(deliveries,i.symbol,i.event.ev,m.verified,clock(),assumed);
+          base.deliveryPerformance=deliverySummary(deliveries);
+        }catch{base.deliveryPerformanceError=true;}
+      }
       (i.channel === 'ema' ? sg.emaCoins : sg.coins)[i.symbol] = i.committed;
       dy.candidates += 1;
       if (feedEnabled(env)) {                                                                    // RICH300 피드: Telegram 전달이 *확인된* 알림만. 두 번 시도해도 확정되지 않아 '전달된 것으로 간주'한 경우(assumed)는 자동 추적 대상에서 제외한다.
@@ -992,3 +1005,4 @@ export async function runSignalSafe(args) {
   } catch (error) { return { mode: signalSettings(args.env).mode, failed: String(error.message).slice(0, 120) }; }
   finally { timers.clear(timer); }
 }
+

@@ -53,8 +53,9 @@ const result = (m, dir) => {
 
 // 새 모의 거래(진입 후보 이벤트). ev는 evaluateSignal의 CANDIDATE 결과.
 export function openTrade(symbol, ev, now) {
+  const fillModel=ev.snapshot?'verified-limit':'next-open';
   const model=(target,kind)=>({...newModel(ev.stop,target,kind),...(ev.snapshot?{limit:ev.entry,validUntil:ev.validUntil}:{})});
-  return { ...(ev.selectionQuality?{selectionQuality:ev.selectionQuality}:{}), riskModel: 'entry-price-v2', ...(ev.reviewBtcRegime?{reviewBtcRegime:ev.reviewBtcRegime}:{}), id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(ev.targetModel?{targetModel:ev.targetModel}:{}), symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
+  return { ...(ev.selectionQuality||ev.snapshot?{fillModel}:{}), ...(ev.selectionQuality?{selectionQuality:{...ev.selectionQuality,fillModel}}:{}), riskModel: 'entry-price-v2', ...(ev.reviewBtcRegime?{reviewBtcRegime:ev.reviewBtcRegime}:{}), id: (ev.strategy === 'ema-pullback' ? 'EMA:' : '') + `${symbol}:${ev.dir}:${ev.zoneKey}:${ev.triggerT}`, strategy: ev.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(ev.targetModel?{targetModel:ev.targetModel}:{}), symbol, dir: ev.dir, signalAt: now, triggerT: ev.triggerT, startT: ev.triggerCloseT, lastBarT: 0, stop: ev.stop, t1: ev.t1.price, t2: ev.t2?.price ?? null, rr1: ev.t1.rr, net1: ev.t1.net, volRel: ev.volRel, score: ev.score, btcAlign: ev.btcAlign,
     m: { wick: model(ev.t1.price,'wick'), close: model(ev.t1.price,'close'), wickT2: model(ev.t2?.price ?? ev.t1.price,'wick') } };
 }
 
@@ -77,7 +78,7 @@ const reviewMeta=trade=>{
  if(m.kind==='skipped'||!Number.isFinite(m.exitClose)||!Number.isFinite(m.entry)||!(m.risk>0))return {};
  return {reviewBars:[Number.isFinite(m.fillBar)?m.fillBar/M15:null,m.exitClose/M15],...(trade.reviewBtcRegime?{reviewBtcRegime:trade.reviewBtcRegime}:{})};
 };
-export const closedRecord = trade => ({ ...(trade.selectionQuality?{selectionQuality:trade.selectionQuality}:{}), ...reviewMeta(trade), ...(trade.riskModel?{riskModel:trade.riskModel}:{}), id: trade.id, strategy: trade.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(trade.targetModel?{targetModel:trade.targetModel}:{}), symbol: trade.symbol, dir: trade.dir, triggerT: trade.triggerT, t: trade.startT, entry: trade.m.wick.entry === null ? null : p8(trade.m.wick.entry), riskPct: trade.m.wick.risk > 0 ? r4(trade.m.wick.risk / trade.m.wick.entry * 100) : null, rr1: r4(trade.rr1), net1: r4(trade.net1), volRel: r4(trade.volRel), score: trade.score, btcAlign: trade.btcAlign, stop: p8(trade.stop), t1: p8(trade.t1), t2: trade.t2 === null ? null : p8(trade.t2), res: Object.fromEntries(MODELS.map(k => [k, result(trade.m[k], trade.dir)])) });
+export const closedRecord = trade => ({ ...(trade.fillModel?{fillModel:trade.fillModel}:{}), ...(trade.selectionQuality?{selectionQuality:trade.selectionQuality}:{}), ...reviewMeta(trade), ...(trade.riskModel?{riskModel:trade.riskModel}:{}), id: trade.id, strategy: trade.strategy === 'ema-pullback' ? 'ema-pullback' : 'legacy', ...(trade.targetModel?{targetModel:trade.targetModel}:{}), symbol: trade.symbol, dir: trade.dir, triggerT: trade.triggerT, t: trade.startT, entry: trade.m.wick.entry === null ? null : p8(trade.m.wick.entry), riskPct: trade.m.wick.risk > 0 ? r4(trade.m.wick.risk / trade.m.wick.entry * 100) : null, rr1: r4(trade.rr1), net1: r4(trade.net1), volRel: r4(trade.volRel), score: trade.score, btcAlign: trade.btcAlign, stop: p8(trade.stop), t1: p8(trade.t1), t2: trade.t2 === null ? null : p8(trade.t2), res: Object.fromEntries(MODELS.map(k => [k, result(trade.m[k], trade.dir)])) });
 
 // 한 번의 실행에서 호출: 새 후보 기록 + 열린 거래 진행. candidates: [{ symbol, ev, a, c15 }] (모든 점검 코인의 평가 결과), bars: { SYMBOL: 확정 15분봉[] }
 export function paperStep(paper, { evaluations, bars, now }) {
@@ -179,4 +180,54 @@ export function emaDiagnostics(paper) {
     byVolume: group(t => !Number.isFinite(t.volRel) ? 'unknown' : t.volRel < 1.2 ? '<1.2x' : t.volRel < 1.5 ? '1.2-1.49x' : '>=1.5x'),
     byScore: group(t => !Number.isFinite(t.score) ? 'unknown' : t.score < 70 ? '<70' : t.score < 80 ? '70-79' : '>=80'),
   };
+}
+
+
+// Separate prospective outcomes for confirmed Telegram deliveries. No actual fills
+// are inferred; assumed delivery is counted only, never simulated as confirmed.
+export function deliveryBook(raw){
+  return {open:Array.isArray(raw?.open)?raw.open:[],closed:Array.isArray(raw?.closed)?raw.closed:[],
+    seen:raw?.seen??{},confirmed:raw?.confirmed??0,assumed:raw?.assumed??0,
+    gaps:raw?.gaps??0,skipped:raw?.skipped??0,dropped:raw?.dropped??0};
+}
+export function recordDelivery(book,symbol,ev,sid,at,assumed){
+  if(!sid||!Number.isFinite(at)||Object.hasOwn(book.seen,sid))return;
+  book.seen[sid]=at;
+  if(assumed){book.assumed++;return;}
+  book.confirmed++;
+  const start=Math.ceil(at/M15)*M15;
+  if(!ev.snapshot||!Number.isFinite(ev.validUntil)||start+M15>ev.validUntil||book.open.length>=16){
+    book.skipped++;return;
+  }
+  const t=openTrade(symbol,ev,at);
+  t.id=sid;t.strategy=ev.strategy??'legacy';t.startT=start;
+  t.quoteSource=ev.snapshot.venue??'unknown';
+  book.open.push(t);
+}
+export function advanceDeliveryBook(book,bars,now){
+  const next=[];
+  for(const t of book.open){
+    const r=bars[t.symbol]?advanceTrade(t,bars[t.symbol]):'open';
+    if(r==='closed')book.closed.push({...closedRecord(t),strategy:t.strategy,quoteSource:t.quoteSource});
+    else if(r==='gap'||now-t.startT>(PAPER.horizon15+8)*M15)book.gaps++;
+    else next.push(t);
+  }
+  book.open=next;
+  if(book.closed.length>150){book.dropped+=book.closed.length-150;book.closed=book.closed.slice(-150);}
+  for(const [id,t] of Object.entries(book.seen))if(now-t>7*86400000)delete book.seen[id];
+}
+export function deliverySummary(book){
+  const groups={};
+  for(const t of book.closed){
+    const k=[t.strategy,t.dir,t.targetModel??'unknown',t.quoteSource].join(':');
+    const g=groups[k]??={n:0,wins:0,net:0,stress:0,noFill:0};
+    const r=t.res.wick;
+    if(!Number.isFinite(r?.net)||!Number.isFinite(r?.netStress)){g.noFill++;continue;}
+    g.n++;g.wins+=Number(r.net>0);g.net+=r.net;g.stress+=r.netStress;
+  }
+  return {mode:'confirmed alert / conservative full-candle E1 simulation only; not actual fills',
+    confirmed:book.confirmed,assumed:book.assumed,open:book.open.length,retained:book.closed.length,
+    skipped:book.skipped,gaps:book.gaps,dropped:book.dropped,
+    groups:Object.fromEntries(Object.entries(groups).map(([k,g])=>[k,{n:g.n,noFill:g.noFill,
+      winRate:g.n?g.wins/g.n:null,meanNetR:g.n?g.net/g.n:null,meanStressR:g.n?g.stress/g.n:null}]))};
 }

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PAPER, blankPaper, normalizePaper, openTrade, advanceTrade, paperStep, paperSummary, paperLine, closedRecord } from '../signal/paper.mjs';
+import { PAPER, blankPaper, normalizePaper, openTrade, advanceTrade, paperStep, paperSummary, paperLine, closedRecord, deliveryBook, recordDelivery, advanceDeliveryBook, deliverySummary } from '../signal/paper.mjs';
 import { pathOutcome } from '../signal/backtest.mjs';
 import { evaluateSignal, M15 } from '../signal/evaluate.mjs';
 import { signalStep } from '../signal/step.mjs';
@@ -215,4 +215,29 @@ test('failure review is read-only for live routes; optional bounded public follo
  assert.equal(runs[0].out.failureReviewExtra.calls,1);
  assert.equal(runs[0].out.failureReview.byBookStrategy['primary:ema-pullback'].windows['1h'].stopThenTarget,1);
  assert.equal(runs[1].out.failureReview,undefined);
+});
+
+
+test('confirmed delivery cohort never uses pre-delivery candles or assumed receipts',()=>{
+ const ev={...fakeEv([{t:T-M15},{t:T}],'LONG',98,104,null),entry:100,validUntil:T+3*M15,snapshot:{venue:'Binance Futures'},targetModel:'structure-v1',strategy:'ind-box'};
+ const book=deliveryBook();
+ recordDelivery(book,'ETHUSDT',ev,'a',T+20000,false);
+ recordDelivery(book,'ETHUSDT',ev,'a',T+20000,false);
+ recordDelivery(book,'ETHUSDT',ev,'b',T+20000,true);
+ recordDelivery(book,'ETHUSDT',{...ev,validUntil:T+M15},'c',T+20000,false);
+ assert.equal(book.confirmed,2);assert.equal(book.assumed,1);assert.equal(book.skipped,1);assert.equal(book.open.length,1);
+ assert.equal(book.open[0].startT,T+M15);
+ const pre={t:T,o:100,h:105,l:90,c:100};
+ advanceDeliveryBook(book,{ETHUSDT:[pre]},T+M15);
+ assert.equal(book.open[0].m.wick.entry,null);
+ const after={t:T+M15,o:100,h:101,l:99,c:100},goal={t:T+2*M15,o:100,h:105,l:99,c:104};
+ advanceDeliveryBook(book,{ETHUSDT:[pre,after,goal]},T+3*M15);
+ assert.equal(book.open.length,0);assert.equal(book.closed[0].fillModel,'verified-limit');
+ assert.equal(book.closed[0].res.wick.kind,'target');
+ assert.equal(deliverySummary(book).groups['ind-box:LONG:structure-v1:Binance Futures'].n,1);
+});
+test('new paper metadata reflects simulator rather than caller label',()=>{
+ const ev={...fakeEv([{t:T-M15},{t:T}],'LONG',98,104,null),entry:100,selectionQuality:{fillModel:'verified-limit'}};
+ const t=openTrade('ETHUSDT',ev,T);assert.equal(t.fillModel,'next-open');assert.equal(t.selectionQuality.fillModel,'next-open');
+ const legacy=openTrade('ETHUSDT',{...ev,snapshot:{}},T);assert.equal(legacy.fillModel,'verified-limit');
 });
