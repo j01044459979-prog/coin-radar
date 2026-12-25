@@ -39,7 +39,7 @@ import { studyStep } from './entry-study.mjs';
 import { regimeStudyStep, regime } from './regime-research.mjs';
 import { failureReviewStep, dueReviewSymbols } from './failure-review.mjs';
 import { relativeRanks, relativeStudyStep, dueRelativeSymbols } from './relative-strength.mjs';
-import { adaptiveMode, qualityFor, chooseMarketRoute, performanceEvidence, prioritize, capDirection, approachUpdate, approachSymbols, calibration, contextGuardMode, contextGuardAssessment, guardCandidates, contextCalibration, CONTEXT_GUARD, ADAPTIVE } from './adaptive-selection.mjs';
+import { adaptiveMode, qualityFor, chooseMarketRoute, performanceEvidence, prioritize, capDirection, approachUpdate, approachSymbols, calibration, contextGuardMode, contextGuardAssessment, guardCandidates, contextCalibration, matchedRouteCalibration, CONTEXT_GUARD, ADAPTIVE } from './adaptive-selection.mjs';
 import { crossStudyStep } from './cross-study.mjs';
 import { compareHigherFrames, comparisonOpen, comparisonStep } from './timeframe-comparison.mjs';
 import { renderSignalChart, signalCaption } from './chart.mjs';
@@ -312,8 +312,8 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   const adaptive=adaptiveMode(env), guardMode=contextGuardMode(env,adaptive), rankCache=new Map(), performanceCache=new Map();
   const btcHour=hourData.coins?.['BTC-USDT-SWAP'];
   const btc1h=hourData.btc1h??(btcHour?.status==='fresh'?btcHour.c1h:null);
-  const assess=(symbol,ev)=>{
-    const q={...qualityFor(symbol,ev,rows,btc1h,hourData.btc4h,scope,rankCache),fillModel:env.RADAR_BINANCE_ONLY==='on'?'verified-limit':'next-open'};
+  const assess=(symbol,ev,fillModel=env.RADAR_BINANCE_ONLY==='on'?'verified-limit':'next-open')=>{
+    const q={...qualityFor(symbol,ev,rows,btc1h,hourData.btc4h,scope,rankCache),fillModel};
     return {...q,...(guardMode!=='off'?{guardRule:CONTEXT_GUARD,guardAssessment:contextGuardAssessment(q,ev.dir,Boolean(hourData.stopped||m15.stopped))}:{}),performance:performanceEvidence(paper,q,ev,now,performanceCache)};
   };
   const routeChoices=[];
@@ -548,7 +548,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
     try{
       for(const i of cand)quality.set(i,assess(i.symbol,i.event.ev));
       for(const r of [...evaluations,...independentRows])if(r.ev?.status==='CANDIDATE'&&scope?.has(r.symbol))
-        r.ev={...r.ev,selectionQuality:{...assess(r.symbol,r.ev),fillModel:'next-open'}};
+        r.ev={...r.ev,selectionQuality:assess(r.symbol,r.ev,'next-open')};
       const ranked=prioritize(eligible,quality,{gateScore:gateMode==='on'?i=>gates.get(i).score:null});
       const activeKey=sg.inflight&&Number.isFinite(sg.inflight.at)&&sg.inflight.at<=now&&now-sg.inflight.at<INFLIGHT_TTL_MS?sg.inflight.key:null;
       const guarded=guardCandidates(ranked,quality,guardMode,activeKey);
@@ -558,7 +558,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       const capped=capDirection(guarded.eligible,sg,now);
       if(adaptive==='on'){rankedEligible=capped.selected;clusterHeld=new Set(capped.held);}
       approaches=approachUpdate(sg.adaptive?.approaches,rows,now,scope);
-      base.adaptive={mode:adaptive,priority:'regime/strategy-fit/relative/paper-evidence/fee-adjusted-RR; not win probability',routeChoices,maxSameDirection:ADAPTIVE.maxSameDirection,
+      base.adaptive={mode:adaptive,priority:'regime/negative-matched-evidence/strategy-fit/relative/paper-evidence/fee-adjusted-RR; not win probability',routeChoices,maxSameDirection:ADAPTIVE.maxSameDirection,
         windowMinutes:ADAPTIVE.windowMs/60000,wouldHold:capped.held.length,held:clusterHeld.size,approaches:Object.values(approaches),
         candidates:ranked.map(i=>({symbol:i.symbol,dir:i.event.ev.dir,...quality.get(i),wouldHold:capped.held.includes(i),contextHeld:guardHeld.has(i)}))};
     }catch{
@@ -613,7 +613,7 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
       x.i={...x.i,event:{...event,ev:plan.ev},committed:{...x.i.committed,entry,stop,t1:t1.price,t2:t2?.price??null}};
       for(const record of [...evaluations,...independentRows]){
         if(record.symbol===symbol && record.ev?.triggerT===plan.ev.triggerT && record.ev.dir===plan.ev.dir &&
-           record.ev.strategy===plan.ev.strategy)record.ev={...plan.ev,...(record.ev.selectionQuality?{selectionQuality:{...record.ev.selectionQuality,fillModel:'verified-limit'}}:{})};
+           record.ev.strategy===plan.ev.strategy)record.ev={...plan.ev,...(record.ev.selectionQuality?{selectionQuality:assess(symbol,plan.ev,'verified-limit')}:{})};
       }
       x.m=r9Decorate({kind:'candidate',quoteUntil:plan.quoteUntil,verified:plan.sid,text:escHtml(plan.summary),plain:plan.summary,html:true,
         scale:{priceOnly:true,reference:plan.ref}},symbol,plan.ev,env,{sid:plan.sid});
@@ -704,7 +704,8 @@ export async function signalStep({ now, state, observeFrames = null, env = proce
   }
   if(adaptive!=='off'&&paperChanged){
     try{
-      base.adaptive.calibration=calibration(paper);
+      base.adaptive.calibration=calibration(paper); // legacy mixed-model diagnostic
+      base.adaptive.matchedRouteCalibration=matchedRouteCalibration(paper,now);
       if(guardMode!=='off')base.adaptive.contextCalibration=contextCalibration(paper,now);
       const study=crossStudyStep(paper.crossStudy,rows,barsMap,now,scope,{minRR:cfg.minRR,validMin:cfg.validMin});
       paper.crossStudy=study.state;base.adaptive.crossStudy=study.summary;

@@ -56,7 +56,10 @@ export function qualityFor(symbol,ev,rows,btc1h,btc4h,scope,rankCache=new Map())
 }
 export const scoreBand=x=>!Number.isFinite(x)?'unknown':x<70?'<70':x<80?'70-79':'>=80';
 const fitRank={aligned:2,neutral:1,unknown:0,opposed:-1};
-const scoreOf=q=>[fitRank[q?.fit??'unknown'],q?.preference??0,fitRank[q?.relative??'unknown'],q?.performance?.tier??0];
+// A robust negative matched cohort should not win purely on a heuristic preference
+// within the SAME market-fit class. Never promote opposed/unknown fit or use
+// positive evidence as a new gate. Uncertain/missing cohorts remain neutral.
+const scoreOf=q=>[fitRank[q?.fit??'unknown'],q?.performance?.tier===-1?-1:0,q?.preference??0,fitRank[q?.relative??'unknown'],q?.performance?.tier??0];
 function compareContext(a,b){
   const x=scoreOf(a),y=scoreOf(b);
   for(let i=0;i<x.length;i++)if(x[i]!==y[i])return y[i]-x[i];
@@ -242,4 +245,44 @@ export function contextCalibration(paper,now){
     result[book]=Object.fromEntries(Object.entries(bins).map(([k,b])=>[k,Object.fromEntries(Object.entries(b).map(([dim,labels])=>[dim,Object.fromEntries(Object.entries(labels).map(([l,x])=>[l,{n:x.n,days:x.days.size,wins:x.wins,winRate:x.wins/x.n,meanNetR:x.sum/x.n,meanStressR:x.stress/x.n,smallSample:x.n<PERFORMANCE.minN||x.days.size<PERFORMANCE.minDays}]))]))]));
   }
   return {rule:CONTEXT_GUARD,windowDays:30,mode:'diagnostic-only; no automatic score changes or promotion',cohorts:result};
+}
+
+// Comparable, forward paper-only score audit. Unlike the historical mixed-model
+// calibration, each book/route/side/target/fill model has its own denominator.
+// Retained observations are not necessarily representative of all signals.
+export function matchedRouteCalibration(paper,now){
+  const result={};
+  for(const [book,records] of [['primary',paper?.closed],['independent',paper?.independent?.closed]]){
+    const seen=new Set(),groups={},excluded={invalid:0,duplicate:0,outsideWindow:0};
+    for(const t of records??[]){
+      const q=t.selectionQuality,r=t.res?.wick,exit=t.reviewBars?.[1]*M15;
+      if(!q||typeof q.strategy!=='string'||!q.strategy||!direction(t.dir)||
+        !['next-open','verified-limit'].includes(q.fillModel)||typeof t.targetModel!=='string'||!t.targetModel||
+        t.riskModel!=='entry-price-v2'||!['stop','target','time'].includes(r?.kind)||
+        !Number.isFinite(r.net)||!Number.isFinite(r.netStress)||typeof t.id!=='string'||!t.id||
+        !Number.isFinite(t.t)||!Number.isFinite(exit)||exit<=t.t){excluded.invalid++;continue;}
+      if(!Number.isFinite(now)||exit>now||t.t<now-PERFORMANCE.windowMs){excluded.outsideWindow++;continue;}
+      if(seen.has(t.id)){excluded.duplicate++;continue;}seen.add(t.id);
+      const k=[q.strategy,t.dir,t.targetModel,q.fillModel].join(':');
+      (groups[k]??=[]).push(t);
+    }
+    const summarize=rows=>{
+      const n=rows.length,days=new Set(rows.map(t=>Math.floor(t.t/86400000))).size;
+      const net=rows.map(t=>t.res.wick.net),stress=rows.map(t=>t.res.wick.netStress);
+      const sum=net.reduce((a,b)=>a+b,0),wins=net.filter(v=>v>0).length;
+      const grossWin=net.filter(v=>v>0).reduce((a,b)=>a+b,0),grossLoss=-net.filter(v=>v<0).reduce((a,b)=>a+b,0);
+      let equity=0,peak=0,drawdown=0;
+      for(const t of [...rows].sort((a,b)=>a.reviewBars[1]-b.reviewBars[1]||a.id.localeCompare(b.id))){equity+=t.res.wick.net;peak=Math.max(peak,equity);drawdown=Math.max(drawdown,peak-equity);}
+      return {n,days,wins,winRate:wins/n,meanNetR:sum/n,meanStressR:stress.reduce((a,b)=>a+b,0)/n,
+        profitFactor:grossLoss>0?grossWin/grossLoss:null,closedSequenceDrawdownR:drawdown,
+        smallSample:n<PERFORMANCE.minN||days<PERFORMANCE.minDays};
+    };
+    const cohorts={};
+    for(const [key,rows] of Object.entries(groups)){
+      const score={};for(const t of rows){const label=['<70','70-79','>=80'].includes(t.selectionQuality.scoreBand)?t.selectionQuality.scoreBand:'unknown';(score[label]??=[]).push(t);}
+      cohorts[key]={all:summarize(rows),score:Object.fromEntries(Object.entries(score).map(([k,v])=>[k,summarize(v)]))};
+    }
+    result[book]={retained:records?.length??0,accepted:seen.size,excluded,cohorts};
+  }
+  return {windowDays:30,mode:'diagnostic-only; retained paper, matched models; no promotion',books:result};
 }

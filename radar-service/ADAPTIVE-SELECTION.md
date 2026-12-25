@@ -60,7 +60,7 @@ breakout in range/mixed regimes, major level reversal in a range, and a confirme
 failed breakout in range/mixed regimes. These are fixed hypotheses, not empirical
 win-rate claims. Preview only records hypothetical route choices.
 
-Performance can only break a context/relative-strength tie. Use at most 60 closed
+Positive performance can only break a context/relative-strength tie. A robust negative exact-match cohort is demoted within the same market-fit class before heuristic preference and relative strength; no candidate is blocked or promoted across fit classes. Use at most 60 closed
 prospective paper cases from the last 30 days, exact strategy/direction/target
 model/BTC and coin regimes, matching paper fill method (verified limit versus
 next-open, never mixed), corrected risk model, with actual confirmed exit
@@ -92,3 +92,6 @@ direction, target and fill models, excludes incomplete/old/duplicate outcomes,
 and reports small samples. Guarded next-open and selected verified-limit results
 are not equivalent matched controls. Existing paper histories, scores, risk,
 RR thresholds, and existing research promotion restrictions remain unchanged.
+
+## 2026-12-25 matched route and score audit
+The retained live runner's EMA paper score bins were weak even above 80 (e.g. SHORT 14/69 wins, mean -0.490R); the EMA live route remains off. Do not infer real execution performance or mix next-open with quote-verified-limit outcomes. The legacy mixed-model diagnostic remains for backward compatibility. The new matchedRouteCalibration separates books, direction, strategy, target and fill model, corrected risk, 30-day eligible closed records, duplicates and invalid/future rows; per-score and all summaries report net/stress means, profit factor, closed-sequence drawdown (not account MDD), number of distinct days and small-sample flags. Paper assessment now uses the actual simulation fill model at each stage, including repriced verified records. No new strategy, trade alerts, orders, position changes, data calls, or thresholds. Only the existing stable negative evidence tier changes priority within the same fit; no claim of improved profit.
