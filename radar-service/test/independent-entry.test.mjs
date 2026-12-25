@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {independentSetups,independentCandidates,chooseIndependent,independentPaper,independentSummary,INDEPENDENT_LABELS,RESEARCH_ROUTES,researchGate,researchSummary} from '../signal/independent-entry.mjs';
+import {independentSetups,independentCandidates,chooseIndependent,independentPaper,independentSummary,INDEPENDENT_LABELS,RESEARCH_ROUTES,observationOnlyRoute,researchGate,researchSummary} from '../signal/independent-entry.mjs';
 const H=3600000,M=900000,N=200*H;
 const make=(n,tf,price=100)=>Array.from({length:n},(_,i)=>({t:N-(n-i)*tf,o:price,h:price+1,l:price-1,c:price,q:100}));
 test('independent box breakout does not require 4H trend or 1H pullback',()=>{
@@ -81,7 +81,7 @@ test('pilot gate uses only current research-model outcomes, direction, fees, and
  const summary=researchSummary({closed:recovered})[key];
  assert.equal(summary.long[30].wins,30);assert.equal(summary.all[50].n,35);assert.equal(summary.short[100].n,0);
 });
-test('research mode preview tracks without delivery; on routes one signal through normal buttons and feed',async()=>{
+test('research routes stay observation-only in preview and on, never entering feed',async()=>{
  const {h,f,m,now}=researchFrames();
  for(const mode of ['preview','on']){
   const state=oppState(['ETHUSDT'],'LONG',1,N-H),sd=sender(),sv=store();
@@ -91,7 +91,14 @@ test('research mode preview tracks without delivery; on routes one signal throug
    analyze:()=>({status:'ok',stage:0,dir:null,metrics:{atr1:2},checks:[]}),renderChart:null});
   assert.ok(out.independent.research.eligible>=1);
   assert.ok(state.signal.paper.independent.open.some(x=>Object.hasOwn(RESEARCH_ROUTES,x.strategy)));
-  assert.equal(sd.sent.length,mode==='on'?1:0);
-  if(mode==='on'){assert.match(sd.sent[0].text,/실험 전략/);assert.match(sd.sent[0].text,/종료 표본 없음/);assert.equal(state.signal.feed.length,1);}
+  assert.equal(sd.sent.length,0);
+  assert.equal(state.signal.feed?.length??0,0);
+  assert.ok(out.independent.observationOnly>=1);
  }
+});
+
+
+test('temporary observation routes are isolated from the remaining live routes',()=>{
+ for(const k of ['ind-failed','ind-accum',...Object.keys(RESEARCH_ROUTES)])assert.equal(observationOnlyRoute(k),true);
+ for(const k of ['ind-box','ind-squeeze','ind-level','ind-donchian'])assert.equal(observationOnlyRoute(k),false);
 });

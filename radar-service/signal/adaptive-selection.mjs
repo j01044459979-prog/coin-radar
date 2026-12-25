@@ -82,6 +82,9 @@ export const PERFORMANCE = Object.freeze({minN:30,minDays:7,maxN:60,windowMs:30*
 // agree. A negative result merely lowers dispatch priority; never blocks or promotes.
 export function performanceEvidence(paper,q,ev,now,cache=new Map()){
   if(!q||q.fit==='unknown'||!['next-open','verified-limit'].includes(q.fillModel)||!ev?.targetModel||!Number.isFinite(now)||!Number.isFinite(ev.triggerCloseT))return {tier:0,n:0,days:0,reason:'unmatched'};
+  // Historical verified-limit candidates predate the confirmed-delivery cohort.
+  // Do not rank on them (or blend the new delivery model with the old one).
+  if(q.fillModel==='verified-limit')return {tier:0,n:0,days:0,reason:'delivery-model-under-observation'};
   const at=Math.min(now,ev.triggerCloseT);
   const key=[q.strategy,ev.dir,ev.targetModel,q.btc,q.coin,q.fillModel,at].join(':');
   if(cache.has(key))return cache.get(key);
@@ -89,7 +92,7 @@ export function performanceEvidence(paper,q,ev,now,cache=new Map()){
   const seen=new Set();
   const matched=rows.filter(t=>{
     const p=t.selectionQuality,r=t.res?.wick,exit=t.reviewBars?.[1]*M15;
-    return p?.strategy===q.strategy&&p.btc===q.btc&&p.coin===q.coin&&p.fillModel===q.fillModel&&t.dir===ev.dir&&t.targetModel===ev.targetModel&&
+    return p?.strategy===q.strategy&&p.btc===q.btc&&p.coin===q.coin&&p.fillModel===q.fillModel&&(!t.fillModel||t.fillModel===p.fillModel)&&t.dir===ev.dir&&t.targetModel===ev.targetModel&&
       t.riskModel==='entry-price-v2'&&['stop','target','time'].includes(r?.kind)&&Number.isFinite(r.net)&&Number.isFinite(r.netStress)&&
       Number.isFinite(t.t)&&t.t>=at-PERFORMANCE.windowMs&&t.t<at&&Number.isFinite(exit)&&exit>t.t&&exit<=at&&typeof t.id==='string'&&t.id.length>0;
   }).sort((a,b)=>a.reviewBars[1]-b.reviewBars[1]||a.t-b.t)
@@ -230,7 +233,7 @@ export function contextCalibration(paper,now){
     for(const t of records??[]){
       const q=t.selectionQuality,r=t.res?.wick,exit=t.reviewBars?.[1]*M15;
       if(q?.guardRule!==CONTEXT_GUARD||!['hold','clear','unknown','dual-opposed-unconfirmed'].includes(q.guardAssessment)||
-        !['next-open','verified-limit'].includes(q.fillModel)||!t.targetModel||t.riskModel!=='entry-price-v2'||
+        !['next-open','verified-limit'].includes(q.fillModel)||(t.fillModel&&t.fillModel!==q.fillModel)||!t.targetModel||t.riskModel!=='entry-price-v2'||
         !direction(t.dir)||!['stop','target','time'].includes(r?.kind)||!Number.isFinite(r.net)||!Number.isFinite(r.netStress)||
         typeof t.id!=='string'||!t.id||seen.has(t.id)||!Number.isFinite(t.t)||!Number.isFinite(exit)||
         exit<=t.t||exit>now||t.t<now-PERFORMANCE.windowMs)continue;
@@ -257,7 +260,7 @@ export function matchedRouteCalibration(paper,now){
     for(const t of records??[]){
       const q=t.selectionQuality,r=t.res?.wick,exit=t.reviewBars?.[1]*M15;
       if(!q||typeof q.strategy!=='string'||!q.strategy||!direction(t.dir)||
-        !['next-open','verified-limit'].includes(q.fillModel)||typeof t.targetModel!=='string'||!t.targetModel||
+        !['next-open','verified-limit'].includes(q.fillModel)||(t.fillModel&&t.fillModel!==q.fillModel)||typeof t.targetModel!=='string'||!t.targetModel||
         t.riskModel!=='entry-price-v2'||!['stop','target','time'].includes(r?.kind)||
         !Number.isFinite(r.net)||!Number.isFinite(r.netStress)||typeof t.id!=='string'||!t.id||
         !Number.isFinite(t.t)||!Number.isFinite(exit)||exit<=t.t){excluded.invalid++;continue;}
@@ -286,3 +289,4 @@ export function matchedRouteCalibration(paper,now){
   }
   return {windowDays:30,mode:'diagnostic-only; retained paper, matched models; no promotion',books:result};
 }
+

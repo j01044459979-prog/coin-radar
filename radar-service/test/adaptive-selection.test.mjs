@@ -76,7 +76,7 @@ test('calibration keeps strategy and direction separate and does not backfill le
  const ev={...evaluateSignal({a:mkA(),c15:mk15(),now:NOW}),selectionQuality:base.selectionQuality};
  const t=openTrade('ETHUSDT',ev,NOW);
  advanceTrade(t,[{t:t.startT,o:ev.entry,h:ev.entry+.1,l:ev.stop-1,c:ev.stop-1,q:1}]);
- assert.deepEqual(closedRecord(t).selectionQuality,base.selectionQuality);
+ assert.deepEqual(closedRecord(t).selectionQuality,{...base.selectionQuality,fillModel:'next-open'});
 });
 test('Hull/MACD forward research: real structure target, directional symmetric, low volume/wrong input rejected',()=>{
  const h=frame(H1,.16,99.5),f=frame(H4,.21,99.5),m=mk15({closeT:Math.floor(at/M15)*M15,level:100.0,a1:.8,volLast:2000,lastClose:100.14,lastOpen:99.84});
@@ -128,17 +128,18 @@ test('market-specific priority is symmetric, requires known context and retains 
 
 test('paper evidence uses only completed same route/direction/model/regime rows with seven days and 30 cases',()=>{
  const now=Date.UTC(2026,11,21),day=86400000;
- const q={strategy:'ind-squeeze',btc:'RANGE',coin:'MIXED',fit:'neutral',fillModel:'verified-limit'};
+ const q={strategy:'ind-squeeze',btc:'RANGE',coin:'MIXED',fit:'neutral',fillModel:'next-open'};
  const ev={dir:'LONG',targetModel:'structure-v1',triggerCloseT:now};
  const rec=(i,net=1.3)=>{const t=now-(10-Math.floor(i/4))*day+(i%4)*M15;return {
   id:'x'+i,t,reviewBars:[t/M15,t/M15+1],dir:'LONG',targetModel:'structure-v1',riskModel:'entry-price-v2',
   selectionQuality:q,res:{wick:{kind:net>0?'target':'stop',net,netStress:net-.2}}
  };};
  const rows=Array.from({length:32},(_,i)=>rec(i));
- const wrong=[{...rec(40),id:'future',reviewBars:[(now-day)/M15,now/M15+1]},{...rec(5),id:'short',dir:'SHORT'},{...rec(7),id:'oldmodel',targetModel:'legacy'},{...rec(9),id:'other',selectionQuality:{...q,coin:'UP'}},{...rec(11),id:'oldrisk',riskModel:'old'},{...rec(13),id:'differentfill',selectionQuality:{...q,fillModel:'next-open'}},{...rec(12),id:'noclose',reviewBars:undefined},rows[0]];
+ const wrong=[{...rec(40),id:'future',reviewBars:[(now-day)/M15,now/M15+1]},{...rec(5),id:'short',dir:'SHORT'},{...rec(7),id:'oldmodel',targetModel:'legacy'},{...rec(9),id:'other',selectionQuality:{...q,coin:'UP'}},{...rec(11),id:'oldrisk',riskModel:'old'},{...rec(13),id:'differentfill',selectionQuality:{...q,fillModel:'verified-limit'}},{...rec(12),id:'noclose',reviewBars:undefined},rows[0]];
  const calc=records=>performanceEvidence({independent:{closed:records}},q,ev,now);
  assert.equal(calc([...rows,...wrong]).n,32);
  assert.equal(calc(rows).tier,1);
+ assert.equal(performanceEvidence({independent:{closed:rows}},{...q,fillModel:'verified-limit'},ev,now).reason,'delivery-model-under-observation');
  assert.equal(calc(rows.slice(0,29)).tier,0);
  assert.equal(calc(rows.map((r,i)=>rec(i,-1.2))).tier,-1);
  assert.equal(calc(rows.map((r,i)=>rec(i,i<16?2:-1))).tier,0);
@@ -236,3 +237,4 @@ test('matched route audit preserves model and book denominators, rejects invalid
  assert.equal(r.primary.cohorts['ema-pullback:LONG:legacy:next-open'].all.n,1);assert.equal(r.independent.cohorts[k].all.n,1);
  assert.deepEqual(r.primary.excluded,{invalid:1,duplicate:1,outsideWindow:1});assert.equal(r.primary.accepted,4);
 });
+
