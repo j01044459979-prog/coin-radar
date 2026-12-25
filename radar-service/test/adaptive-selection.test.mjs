@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptiveMode, qualityFor, marketPreference, chooseMarketRoute, performanceEvidence, prioritize, capDirection, earlyApproach, approachUpdate, approachSymbols, calibration, contextGuardMode, contextGuardAssessment, guardCandidates, contextCalibration, CONTEXT_GUARD, ADAPTIVE } from '../signal/adaptive-selection.mjs';
+import { adaptiveMode, qualityFor, marketPreference, chooseMarketRoute, performanceEvidence, prioritize, capDirection, earlyApproach, approachUpdate, approachSymbols, calibration, contextGuardMode, contextGuardAssessment, guardCandidates, contextCalibration, matchedRouteCalibration, CONTEXT_GUARD, ADAPTIVE } from '../signal/adaptive-selection.mjs';
 import { crossCandidate,crossStudyStep } from '../signal/cross-study.mjs';
 import { H1,H4 } from '../opportunity/indicators.mjs';
 import { evaluateSignal,M15 } from '../signal/evaluate.mjs';
@@ -214,4 +214,25 @@ test('signal pipeline guard holds confirmed adverse new entry, but keeps paper c
  assert.deepEqual(results[0].calls,results[2].calls);
  assert.equal(results[0].state.signal.paper.open.length,results[2].state.signal.paper.open.length);
  assert.equal(results[2].state.signal.paper.open[0].selectionQuality.guardAssessment,'hold');
+});
+
+test('robust negative paper evidence loses a heuristic tie within same fit, not across fit classes',()=>{
+ const a=item('AUSDT'),b=item('BUSDT'),c=item('CUSDT');
+ const q=new Map([[a,{fit:'aligned',preference:3,relative:'aligned',performance:{tier:-1}}],[b,{fit:'aligned',preference:1,relative:'neutral',performance:{tier:0}}],[c,{fit:'opposed',preference:3,relative:'aligned',performance:{tier:1}}]]);
+ assert.deepEqual(prioritize([a,b,c],q),[b,a,c]);
+ const orig={dir:'LONG',strategy:'legacy'},alt={dir:'LONG',strategy:'ind-box'};
+ assert.equal(chooseMarketRoute([orig,alt],orig,e=>q.get(e===orig?a:b)),alt);
+});
+
+test('matched route audit preserves model and book denominators, rejects invalid duplicate and future records',()=>{
+ const now=Date.UTC(2026,11,25),t=now-5*M15;
+ const q={strategy:'ema-pullback',scoreBand:'>=80',fillModel:'next-open'};
+ const rec=(id,net,quality=q,extras={})=>({id,dir:'LONG',t,reviewBars:[t/M15,t/M15+1],riskModel:'entry-price-v2',targetModel:'structure-v1',selectionQuality:quality,res:{wick:{kind:net>0?'target':'stop',net,netStress:net-.1}},...extras});
+ const a=rec('a',2),b=rec('b',-1),v=rec('c',-1,{...q,fillModel:'verified-limit'}),old=rec('d',1,q,{targetModel:'legacy'}),future=rec('e',1,q,{reviewBars:[t/M15,now/M15+1]}),invalid=rec('f',1,q,{riskModel:'legacy'});
+ const r=matchedRouteCalibration({closed:[a,b,v,old,future,invalid,a],independent:{closed:[b]}},now).books;
+ const k='ema-pullback:LONG:structure-v1:next-open';
+ assert.equal(r.primary.cohorts[k].all.n,2);assert.equal(r.primary.cohorts[k].all.meanNetR,.5);assert.equal(r.primary.cohorts[k].all.profitFactor,2);assert.equal(r.primary.cohorts[k].all.closedSequenceDrawdownR,1);
+ assert.equal(r.primary.cohorts[k].score['>=80'].smallSample,true);assert.equal(r.primary.cohorts['ema-pullback:LONG:structure-v1:verified-limit'].all.n,1);
+ assert.equal(r.primary.cohorts['ema-pullback:LONG:legacy:next-open'].all.n,1);assert.equal(r.independent.cohorts[k].all.n,1);
+ assert.deepEqual(r.primary.excluded,{invalid:1,duplicate:1,outsideWindow:1});assert.equal(r.primary.accepted,4);
 });
